@@ -204,6 +204,14 @@ impl Tps53647Config {
         ot_warn_c: 95.0,
         ot_fault_c: 125.0,
     };
+
+    /// Settings for the NerdQX: the same three-phase 90 A rail as the
+    /// NerdQAxe++, with a higher fault threshold for the upgraded
+    /// (AiO / high-OC) power envelope.
+    pub const NERDQX: Self = Self {
+        ifault_a: 142.0,
+        ..Self::NERDQAXE_PP
+    };
 }
 
 /// TPS53647 driver, generic over the I2C implementation.
@@ -406,6 +414,16 @@ impl<I: I2c> Tps53647<I> {
         self.read_linear11(PmbusCommand::ReadVin.as_u8()).await
     }
 
+    /// Read the input power, in watts.
+    pub async fn read_pin(&mut self) -> DriverResult<f32> {
+        self.read_linear11(PmbusCommand::ReadPin.as_u8()).await
+    }
+
+    /// Read the input current, in amps.
+    pub async fn read_iin(&mut self) -> DriverResult<f32> {
+        self.read_linear11(PmbusCommand::ReadIin.as_u8()).await
+    }
+
     /// Read the output current, in amps.
     pub async fn iout(&mut self) -> DriverResult<f32> {
         self.read_linear11(PmbusCommand::ReadIout.as_u8()).await
@@ -555,5 +573,21 @@ mod tests {
         // The operating point has to sit inside the clamp.
         assert!(c.vout_min_v < 1.15 && 1.15 < c.vout_max_v);
         assert!(c.ifault_a > c.imax_a as f32);
+    }
+
+    #[test]
+    fn nerdqx_config_matches_the_board() {
+        let c = Tps53647Config::NERDQX;
+        assert_eq!((c.phases, c.imax_a), (3, 90));
+        assert_eq!(c.ifault_a, 142.0);
+        assert_eq!((c.vout_min_v, c.vout_max_v), (0.80, 1.40));
+        assert_eq!((c.ot_warn_c, c.ot_fault_c), (95.0, 125.0));
+        assert!(c.ifault_a > c.imax_a as f32);
+    }
+
+    #[test]
+    fn input_power_commands_use_the_pmbus_codes() {
+        assert_eq!(PmbusCommand::ReadIin.as_u8(), 0x89);
+        assert_eq!(PmbusCommand::ReadPin.as_u8(), 0x97);
     }
 }

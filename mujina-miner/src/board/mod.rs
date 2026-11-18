@@ -3,6 +3,7 @@ pub(crate) mod cpu;
 pub(crate) mod emberone00;
 pub(crate) mod fan_control;
 pub(crate) mod nerdqaxe_pp;
+pub(crate) mod nerdqx;
 pub mod pattern;
 
 use anyhow::Result;

@@ -353,6 +353,188 @@ pub fn hashrate_target_range(chip: chip_profile::ChipProfile, chip_count: u32) -
     }
 }
 
+/// How the board is cooled. `Aio` is only honoured once the operator has
+/// confirmed a fuse/PSU upgrade (see [`PowerCoolingConfig::upgraded`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CoolingMode {
+    /// Stock air cooling.
+    #[default]
+    Air,
+    /// AiO liquid cooling / high-OC.
+    Aio,
+}
+
+/// Avalon Nano 3S-style power & cooling settings: how much input power the
+/// PSU, fuse and cooling can safely carry, and the ceiling the operator
+/// picked inside that envelope.
+///
+/// Defaults are the out-of-the-box air-cooled preset: a stock 15 A fuse caps
+/// the board at 180 W (15 A x 12 V), derated 80% to 144 W.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, ToSchema)]
+pub struct PowerCoolingConfig {
+    pub cooling_mode: CoolingMode,
+    /// Nameplate PSU output, in watts.
+    pub psu_rated_w: f32,
+    /// Share of the maximum ceiling used as the default (1-100).
+    pub derate_pct: f32,
+    /// Fuse rating in the input path, in amps.
+    pub fuse_rating_a: u8,
+    /// Operator confirmation that the stock fuse was replaced.
+    pub fuse_upgrade_confirmed: bool,
+    /// Operator-chosen ceiling, in watts. `None` uses the preset default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_ceiling_w: Option<f32>,
+}
+
+impl Default for PowerCoolingConfig {
+    /// `#1A Out-of-the-Box Air`.
+    fn default() -> Self {
+        Self {
+            cooling_mode: CoolingMode::Air,
+            psu_rated_w: 240.0,
+            derate_pct: 80.0,
+            fuse_rating_a: STOCK_FUSE_A,
+            fuse_upgrade_confirmed: false,
+            power_ceiling_w: None,
+        }
+    }
+}
+
+/// Stock input fuse, in amps.
+const STOCK_FUSE_A: u8 = 15;
+/// Most power a stock-fuse board may draw (15 A x 12 V), in watts.
+const STOCK_MAX_W: f32 = 180.0;
+/// Lowest selectable power ceiling, in watts.
+const MIN_CEILING_W: f32 = 60.0;
+/// Smallest fuse that supports the upgraded envelope, in amps.
+const UPGRADED_FUSE_A: u8 = 20;
+/// Estimated AiO pump/fan draw on the un-metered M3 header, in watts.
+const AIO_PUMP_W: f32 = 15.0;
+
+impl PowerCoolingConfig {
+    /// `#1B Upgraded Air`: 20 A fuse confirmed, 192 W default, 240 W max.
+    pub fn upgraded_air() -> Self {
+        Self {
+            fuse_rating_a: UPGRADED_FUSE_A,
+            fuse_upgrade_confirmed: true,
+            ..Self::default()
+        }
+    }
+
+    /// `#2 AiO Liquid / High-OC`: upgraded fuse, 240 W unlocked.
+    pub fn aio() -> Self {
+        Self {
+            cooling_mode: CoolingMode::Aio,
+            derate_pct: 100.0,
+            ..Self::upgraded_air()
+        }
+    }
+
+    /// Whether the operator confirmed a fuse able to carry the upgraded envelope.
+    pub fn upgraded(&self) -> bool {
+        self.fuse_upgrade_confirmed && self.fuse_rating_a >= UPGRADED_FUSE_A
+    }
+
+    /// Preset label this configuration corresponds to.
+    pub fn preset(&self) -> &'static str {
+        match (self.upgraded(), self.cooling_mode) {
+            (false, _) => "1A",
+            (true, CoolingMode::Air) => "1B",
+            (true, CoolingMode::Aio) => "2",
+        }
+    }
+
+    /// Lowest ceiling the slider offers.
+    pub fn min_ceiling_w(&self) -> f32 {
+        MIN_CEILING_W
+    }
+
+    /// Highest ceiling the slider offers.
+    pub fn max_ceiling_w(&self) -> f32 {
+        if self.upgraded() {
+            self.psu_rated_w
+        } else {
+            STOCK_MAX_W.min(self.psu_rated_w)
+        }
+    }
+
+    /// Ceiling used when the operator picked none.
+    pub fn default_ceiling_w(&self) -> f32 {
+        (self.max_ceiling_w() * self.derate_pct / 100.0).max(MIN_CEILING_W)
+    }
+
+    /// Un-metered load on the input rail, in watts: the AiO pump/fan on M3
+    /// draws from +12 V but is not seen by the TPS53647.
+    pub fn pump_w(&self) -> f32 {
+        if self.upgraded() && self.cooling_mode == CoolingMode::Aio {
+            AIO_PUMP_W
+        } else {
+            0.0
+        }
+    }
+
+    /// The input-power limit actually enforced, in watts: the chosen (or
+    /// default) ceiling held inside the slider range, then clamped to what
+    /// the fuse carries at the measured input voltage: `15 A * vin` on the
+    /// stock fuse, `fuse_a * vin` less the un-metered pump once upgraded.
+    ///
+    /// With no usable input-voltage reading (`None`, non-finite, or `<= 0`)
+    /// this fails closed to [`MIN_CEILING_W`], matching `mujina-esp32`.
+    pub fn effective_ceiling_w(&self, vin_v: Option<f32>) -> f32 {
+        let max = self.max_ceiling_w();
+        let raw = self
+            .power_ceiling_w
+            .unwrap_or_else(|| self.default_ceiling_w());
+        if !self.psu_rated_w.is_finite()
+            || !raw.is_finite()
+            || !max.is_finite()
+            || max < MIN_CEILING_W
+        {
+            return MIN_CEILING_W;
+        }
+        let ceiling = raw.clamp(MIN_CEILING_W, max);
+        let Some(vin) = vin_v.filter(|v| v.is_finite() && *v > 0.0) else {
+            return MIN_CEILING_W;
+        };
+        let wall = if self.upgraded() {
+            self.fuse_rating_a as f32 * vin - self.pump_w()
+        } else {
+            STOCK_FUSE_A as f32 * vin
+        };
+        ceiling.min(wall).max(MIN_CEILING_W)
+    }
+
+    /// Reject configurations that would exceed the stock envelope without a
+    /// confirmed upgrade, or whose numbers are out of range.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !(self.psu_rated_w.is_finite()
+            && self.psu_rated_w >= MIN_CEILING_W
+            && self.derate_pct > 0.0
+            && self.derate_pct <= 100.0)
+        {
+            return Err("psu_rated_w or derate_pct out of range");
+        }
+        if !self.upgraded() {
+            if self.fuse_upgrade_confirmed {
+                return Err("fuse_upgrade_confirmed requires fuse_rating_a >= 20");
+            }
+            if self.fuse_rating_a > STOCK_FUSE_A {
+                return Err("fuse_rating_a above 15 requires fuse_upgrade_confirmed");
+            }
+            if self.cooling_mode == CoolingMode::Aio {
+                return Err("aio cooling requires fuse_upgrade_confirmed");
+            }
+        }
+        if let Some(w) = self.power_ceiling_w
+            && !(w >= self.min_ceiling_w() && w <= self.max_ceiling_w())
+        {
+            return Err("power_ceiling_w outside the allowed range for this fuse");
+        }
+        Ok(())
+    }
+}
+
 /// Efficiency in joules per terahash, or `None` when not hashing.
 fn efficiency_j_th(power_w: f32, hashrate_ths: f32) -> Option<f32> {
     (hashrate_ths > 0.0).then(|| power_w / hashrate_ths)
@@ -417,6 +599,14 @@ pub struct AutoTuner {
     /// (mirroring `pending_reject_mhz`'s noise tolerance elsewhere in this
     /// file) trips `TunePhase::Unreachable` rather than stepping forever.
     stuck_at_limit_cycles: u32,
+    /// Power/cooling envelope for this board, set through the `/psu` API.
+    psu: PowerCoolingConfig,
+    /// Whether the board has such an envelope (`BoardTelemetry::psu_limited`).
+    /// Only then is `psu` enforced; other boards keep their profile caps.
+    psu_enforced: bool,
+    /// Measured input voltage and power, updated from telemetry each cycle.
+    input_voltage_v: Option<f32>,
+    input_power_w: Option<f32>,
     log: VecDeque<TuneEvent>,
 }
 
@@ -438,6 +628,10 @@ impl Default for AutoTuner {
             last_commanded_fan_min_pct: None,
             last_efficiency: None,
             stuck_at_limit_cycles: 0,
+            psu: PowerCoolingConfig::default(),
+            psu_enforced: false,
+            input_voltage_v: None,
+            input_power_w: None,
             log: VecDeque::with_capacity(LOG_CAPACITY),
         }
     }
@@ -498,8 +692,50 @@ impl AutoTuner {
         self.chip_count = count;
     }
 
+    /// Set the power/cooling envelope for this board.
+    pub fn set_psu(&mut self, psu: PowerCoolingConfig) {
+        self.psu = psu;
+    }
+
+    pub fn psu(&self) -> PowerCoolingConfig {
+        self.psu
+    }
+
+    /// Update the measured input voltage and power, and whether the board
+    /// has a managed envelope, looked up by the supervisor from the board's
+    /// telemetry each cycle.
+    pub fn set_input(&mut self, voltage_v: Option<f32>, power_w: Option<f32>, enforced: bool) {
+        self.input_voltage_v = voltage_v;
+        self.input_power_w = power_w;
+        self.psu_enforced = enforced;
+    }
+
+    /// Input voltage last seen in telemetry.
+    pub fn input_voltage_v(&self) -> Option<f32> {
+        self.input_voltage_v
+    }
+
+    /// Input power last seen in telemetry.
+    pub fn input_power_w(&self) -> Option<f32> {
+        self.input_power_w
+    }
+
+    /// The board power ceiling currently enforced, in watts.
+    pub fn effective_ceiling_w(&self) -> f32 {
+        self.psu.effective_ceiling_w(self.input_voltage_v)
+    }
+
+    /// The enforced ceiling, or infinity on a board with no managed envelope.
+    fn board_limit_w(&self) -> f32 {
+        if self.psu_enforced {
+            self.effective_ceiling_w()
+        } else {
+            f32::INFINITY
+        }
+    }
+
     /// Retrieve the safety caps for the current mode, scaled dynamically
-    /// by the board's chip count.
+    /// by the board's chip count and held under the board power ceiling.
     fn caps(&self) -> Caps {
         let mut caps = self.mode.caps();
         // Scale profile caps and default hashrate target ceiling by chip count.
@@ -507,6 +743,7 @@ impl AutoTuner {
         if !matches!(self.mode, TuneMode::Target(TuneTarget::Power(_))) {
             caps.power_w *= self.chip_count as f32;
         }
+        caps.power_w = caps.power_w.min(self.board_limit_w());
         caps
     }
 
@@ -586,7 +823,12 @@ impl AutoTuner {
         //    instantaneous). A breach is treated as a transient condition,
         //    never as permanent evidence the silicon can't run this clock —
         //    nothing here narrows the search space for future attempts.
-        if m.asic_temp_c > caps.temp_c || m.power_w > caps.power_w {
+        // The ceiling is an input-power limit (the fuse sees wall power), so it
+        // is also checked against the measured input, not just core power.
+        let over_input = self
+            .input_power_w
+            .is_some_and(|p| p > self.board_limit_w());
+        if m.asic_temp_c > caps.temp_c || m.power_w > caps.power_w || over_input {
             self.phase = TunePhase::BackedOff;
 
             // Temperature breaches get the fan pushed to 100% first — the
@@ -642,6 +884,12 @@ impl AutoTuner {
             self.cycles_since_change = 0;
             let why = if m.asic_temp_c > caps.temp_c {
                 format!("temp {:.1}C over {:.0}C cap", m.asic_temp_c, caps.temp_c)
+            } else if over_input {
+                format!(
+                    "input {:.1}W over {:.0}W ceiling",
+                    self.input_power_w.unwrap_or_default(),
+                    self.effective_ceiling_w()
+                )
             } else {
                 format!("power {:.1}W over {:.0}W cap", m.power_w, caps.power_w)
             };
@@ -1235,6 +1483,9 @@ struct BoardSnapshot {
     sender: mpsc::Sender<BoardCommand>,
     chip: Option<chip_profile::ChipProfile>,
     chip_count: u32,
+    input_voltage_v: Option<f32>,
+    input_power_w: Option<f32>,
+    psu_limited: bool,
 }
 
 /// Per-board bookkeeping the supervisor carries between ticks.
@@ -1301,6 +1552,7 @@ fn snapshot_boards(
             .and_then(|t| t.temperature)
             .map(|t| t.as_degrees_c());
         let core = board.powers.iter().find(|p| p.name == "core");
+        let input = board.powers.iter().find(|p| p.name == "input");
         let (Some(temp), Some(freq), Some(core)) = (temp, board.frequency_mhz, core) else {
             continue;
         };
@@ -1324,6 +1576,9 @@ fn snapshot_boards(
                 .as_deref()
                 .and_then(chip_profile::profile_for),
             chip_count: board.chip_count.unwrap_or(1),
+            input_voltage_v: input.and_then(|p| p.voltage_v),
+            input_power_w: input.and_then(|p| p.power_w),
+            psu_limited: board.psu_limited,
             name: board.name.clone(),
             serial: board.serial.clone(),
             sender,
@@ -1398,6 +1653,9 @@ fn tune_one_board(
         sender,
         chip,
         chip_count,
+        input_voltage_v,
+        input_power_w,
+        psu_limited,
     } = snapshot;
     let book = bookkeeping.entry(name.clone()).or_default();
 
@@ -1406,6 +1664,7 @@ fn tune_one_board(
         let t = all.get_mut(name);
         t.set_chip(*chip);
         t.set_chip_count(*chip_count);
+        t.set_input(*input_voltage_v, *input_power_w, *psu_limited);
     }
 
     // Boot-time resume: if this board was actively auto-tuning when it was
@@ -2250,5 +2509,169 @@ mod tests {
         assert_eq!(t.evaluate(&hot_metrics_updated), Some(TuneAction::SetFanMinPercent(43)));
         assert!(!t.fan_forced_full);
     }
-}
 
+    #[test]
+    fn preset_1a_out_of_the_box_air() {
+        let c = PowerCoolingConfig::default();
+        assert_eq!(c.preset(), "1A");
+        assert_eq!(c.default_ceiling_w(), 144.0); // 80% of 180 W
+        assert_eq!((c.min_ceiling_w(), c.max_ceiling_w()), (60.0, 180.0));
+        assert_eq!(c.effective_ceiling_w(Some(12.0)), 144.0);
+        // Without a valid input-voltage reading, effective ceiling fails closed.
+        assert_eq!(c.effective_ceiling_w(None), MIN_CEILING_W);
+        assert_eq!(c.validate(), Ok(()));
+    }
+
+    #[test]
+    fn preset_1a_ceiling_follows_the_fuse_at_the_measured_input_voltage() {
+        let c = PowerCoolingConfig {
+            power_ceiling_w: Some(180.0),
+            ..Default::default()
+        };
+        assert_eq!(c.effective_ceiling_w(Some(12.0)), 180.0);
+        assert_eq!(c.effective_ceiling_w(Some(11.0)), 165.0); // 15 A x 11 V
+        // Missing or unusable readings fail closed.
+        assert_eq!(c.effective_ceiling_w(None), 60.0);
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(c.effective_ceiling_w(Some(bad)), 60.0);
+        }
+        // Slider range holds even when asked for more.
+        let over = PowerCoolingConfig {
+            power_ceiling_w: Some(400.0),
+            ..Default::default()
+        };
+        assert_eq!(over.effective_ceiling_w(Some(12.0)), 180.0);
+        let under = PowerCoolingConfig {
+            power_ceiling_w: Some(10.0),
+            ..Default::default()
+        };
+        assert_eq!(under.effective_ceiling_w(Some(12.0)), 60.0);
+    }
+
+    #[test]
+    fn preset_1b_upgraded_air() {
+        let c = PowerCoolingConfig::upgraded_air();
+        assert_eq!(c.preset(), "1B");
+        assert_eq!(c.default_ceiling_w(), 192.0); // 80% of 240 W
+        assert_eq!((c.min_ceiling_w(), c.max_ceiling_w()), (60.0, 240.0));
+        assert_eq!(c.validate(), Ok(()));
+    }
+
+    #[test]
+    fn preset_2_aio_is_unlocked() {
+        let c = PowerCoolingConfig::aio();
+        assert_eq!(c.preset(), "2");
+        assert_eq!(c.cooling_mode, CoolingMode::Aio);
+        assert_eq!(c.default_ceiling_w(), 240.0);
+        assert_eq!(c.validate(), Ok(()));
+        // 20 A at 12 V is 240 W, and the un-metered pump takes 15 W of it.
+        assert_eq!(c.pump_w(), 15.0);
+        assert_eq!(c.effective_ceiling_w(Some(12.0)), 225.0);
+        // A 25 A fuse leaves room for the full 240 W.
+        let bigger = PowerCoolingConfig {
+            fuse_rating_a: 25,
+            ..c
+        };
+        assert_eq!(bigger.effective_ceiling_w(Some(12.0)), 240.0);
+        // Air cooling has no pump to budget for.
+        let air = PowerCoolingConfig::upgraded_air();
+        assert_eq!(air.pump_w(), 0.0);
+        assert_eq!(air.effective_ceiling_w(Some(12.0)), 192.0);
+    }
+
+    #[test]
+    fn unconfirmed_upgrades_are_rejected() {
+        let stock = PowerCoolingConfig::default();
+        let bigger_fuse = PowerCoolingConfig {
+            fuse_rating_a: 20,
+            ..stock
+        };
+        let hot = PowerCoolingConfig {
+            power_ceiling_w: Some(181.0),
+            ..stock
+        };
+        let aio = PowerCoolingConfig {
+            cooling_mode: CoolingMode::Aio,
+            ..stock
+        };
+        for c in [bigger_fuse, hot, aio] {
+            assert!(c.validate().is_err(), "{c:?}");
+        }
+        // Confirmation without a fuse that can carry it is refused too.
+        let weak = PowerCoolingConfig {
+            fuse_upgrade_confirmed: true,
+            ..stock
+        };
+        assert!(weak.validate().is_err());
+        // The stock envelope's edge is fine.
+        let edge = PowerCoolingConfig {
+            power_ceiling_w: Some(180.0),
+            ..stock
+        };
+        assert_eq!(edge.validate(), Ok(()));
+    }
+
+    #[test]
+    fn bad_psu_or_ceiling_values_are_rejected_and_fail_closed() {
+        let stock = PowerCoolingConfig::default();
+        for bad in [
+            PowerCoolingConfig {
+                psu_rated_w: 30.0,
+                ..stock
+            },
+            PowerCoolingConfig {
+                psu_rated_w: f32::NAN,
+                ..stock
+            },
+            PowerCoolingConfig {
+                psu_rated_w: f32::INFINITY,
+                ..stock
+            },
+            PowerCoolingConfig {
+                power_ceiling_w: Some(f32::NAN),
+                ..stock
+            },
+            PowerCoolingConfig {
+                power_ceiling_w: Some(f32::INFINITY),
+                ..stock
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+            assert_eq!(bad.effective_ceiling_w(Some(12.0)), MIN_CEILING_W);
+            assert_eq!(bad.effective_ceiling_w(None), MIN_CEILING_W);
+        }
+    }
+
+    #[test]
+    fn a_default_tuner_is_capped_by_the_stock_ceiling() {
+        let mut t = AutoTuner::default();
+        t.enable_profile(TuneProfile::MaxHash);
+        t.set_chip_count(10); // 10 x 22 W would otherwise allow 220 W
+        // A board without a managed envelope keeps its profile caps.
+        assert_eq!(t.caps().power_w, 220.0);
+        t.set_input(None, None, true);
+        assert_eq!(t.caps().power_w, MIN_CEILING_W);
+        t.set_input(Some(12.0), None, true);
+        assert_eq!(t.caps().power_w, 144.0);
+        t.set_psu(PowerCoolingConfig::aio());
+        assert_eq!(t.caps().power_w, 220.0);
+        t.set_input(Some(10.0), None, true);
+        assert_eq!(t.caps().power_w, 185.0); // 20 A x 10 V, less the 15 W pump
+    }
+
+    #[test]
+    fn input_power_over_the_ceiling_backs_off() {
+        let mut t = AutoTuner::default();
+        t.enable_profile(TuneProfile::MaxHash);
+        t.set_chip_count(4);
+        // Core power is under every cap; only the wall-side input is over.
+        t.set_input(Some(12.0), Some(150.0), true);
+        let metrics = m(50.0, 60.0, 4.0, 600.0, 1150);
+        let mut action = None;
+        for _ in 0..SAFETY_SETTLE_CYCLES {
+            action = t.evaluate(&metrics);
+        }
+        assert_eq!(action, Some(TuneAction::SetFrequency(575.0)));
+        assert_eq!(t.phase, TunePhase::BackedOff);
+    }
+}

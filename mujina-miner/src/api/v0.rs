@@ -13,12 +13,15 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::autotune::{self, AutoTuneStatus, TargetRange, TuneProfile, TuneSetpoint};
+use super::autotune::{
+    self, AutoTuneStatus, PowerCoolingConfig, TargetRange, TuneProfile, TuneSetpoint,
+};
 use super::commands::{BoardCommand, FanControlUpdate, SchedulerCommand};
 use super::server::SharedState;
 use crate::api_client::types::{
     AutoTuneRequest, BoardTelemetry, FanControlRequest, MinerPatchRequest, MinerTelemetry,
-    PoolSettingsView, SettingsPatch, SettingsResponse, SourceTelemetry, TuningRequest,
+    PoolSettingsView, PsuPatchRequest, PsuStatusResponse, SettingsPatch, SettingsResponse,
+    SourceTelemetry, TuningRequest,
 };
 use crate::asic::bm13xx::chip_profile;
 use crate::config::{MinerSettings, PoolSettings, validate_pool_url};
@@ -35,6 +38,7 @@ pub fn routes() -> OpenApiRouter<SharedState> {
         .routes(routes!(patch_board_fan))
         .routes(routes!(patch_board_tuning))
         .routes(routes!(get_board_autotune, patch_board_autotune))
+        .routes(routes!(get_board_psu, patch_board_psu))
         .routes(routes!(get_sources))
         .routes(routes!(get_source))
 }
@@ -505,6 +509,118 @@ async fn patch_board_autotune(
         tuner.disable();
     }
     Json(tuner.status(setpoint, range))
+}
+
+/// Measured input (voltage, power) of a board, or `None` if it is not
+/// connected or has no managed power envelope.
+fn board_input(state: &SharedState, name: &str) -> Option<(Option<f32>, Option<f32>)> {
+    let board = state
+        .board_registry
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        // No thread data needed: only the power fields are read.
+        .boards(&[])
+        .into_iter()
+        .find(|b| b.name == name && b.psu_limited)?;
+    let input = board.powers.iter().find(|p| p.name == "input");
+    Some((
+        input.and_then(|p| p.voltage_v),
+        input.and_then(|p| p.power_w),
+    ))
+}
+
+fn psu_status(
+    config: PowerCoolingConfig,
+    vin: Option<f32>,
+    pin: Option<f32>,
+) -> PsuStatusResponse {
+    PsuStatusResponse {
+        preset: config.preset().into(),
+        min_ceiling_w: config.min_ceiling_w(),
+        max_ceiling_w: config.max_ceiling_w(),
+        default_ceiling_w: config.default_ceiling_w(),
+        effective_ceiling_w: config.effective_ceiling_w(vin),
+        input_voltage_v: vin,
+        input_power_w: pin,
+        config,
+    }
+}
+
+/// Get a board's power and cooling envelope.
+#[utoipa::path(
+    get,
+    path = "/boards/{name}/psu",
+    tag = "boards",
+    params(("name" = String, Path, description = "Board name")),
+    responses(
+        (status = OK, description = "Power and cooling settings", body = PsuStatusResponse),
+        (status = NOT_FOUND, description = "Board not found or has no managed power envelope"),
+    ),
+)]
+async fn get_board_psu(
+    State(state): State<SharedState>,
+    Path(name): Path<String>,
+) -> Result<Json<PsuStatusResponse>, StatusCode> {
+    let (vin, pin) = board_input(&state, &name).ok_or(StatusCode::NOT_FOUND)?;
+    let config = state
+        .autotuner
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(&name)
+        .psu();
+    Ok(Json(psu_status(config, vin, pin)))
+}
+
+/// Update a board's power and cooling envelope.
+///
+/// Anything beyond the stock 15 A / 180 W envelope (a larger fuse, a higher
+/// ceiling, AiO cooling) is rejected unless `fuse_upgrade_confirmed` is set
+/// together with a fuse of 20 A or more.
+#[utoipa::path(
+    patch,
+    path = "/boards/{name}/psu",
+    tag = "boards",
+    params(("name" = String, Path, description = "Board name")),
+    request_body = PsuPatchRequest,
+    responses(
+        (status = OK, description = "Updated power and cooling settings", body = PsuStatusResponse),
+        (status = BAD_REQUEST, description = "Settings exceed the confirmed envelope"),
+        (status = NOT_FOUND, description = "Board not found or has no managed power envelope"),
+    ),
+)]
+async fn patch_board_psu(
+    State(state): State<SharedState>,
+    Path(name): Path<String>,
+    Json(req): Json<PsuPatchRequest>,
+) -> Result<Json<PsuStatusResponse>, (StatusCode, &'static str)> {
+    let (vin, pin) =
+        board_input(&state, &name).ok_or((StatusCode::NOT_FOUND, "board not found"))?;
+    let mut all = state.autotuner.lock().unwrap_or_else(|e| e.into_inner());
+    let tuner = all.get_mut(&name);
+
+    // Built as a candidate and committed only once it validates.
+    let mut candidate = tuner.psu();
+    if let Some(mode) = req.cooling_mode {
+        candidate.cooling_mode = mode;
+    }
+    if let Some(pct) = req.derate_pct {
+        candidate.derate_pct = pct;
+    }
+    if let Some(a) = req.fuse_rating_a {
+        candidate.fuse_rating_a = a;
+    }
+    if let Some(confirmed) = req.fuse_upgrade_confirmed {
+        candidate.fuse_upgrade_confirmed = confirmed;
+    }
+    if let Some(w) = req.power_ceiling_w {
+        candidate.power_ceiling_w = Some(w);
+    }
+    candidate
+        .validate()
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    tuner.set_psu(candidate);
+    info!(board = %name, preset = candidate.preset(), "Power/cooling settings updated");
+    Ok(Json(psu_status(candidate, vin, pin)))
 }
 
 /// Return all registered job sources.

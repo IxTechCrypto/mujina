@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::api::autotune::TuneTarget;
+use crate::api::autotune::{CoolingMode, PowerCoolingConfig, TuneTarget};
 use crate::types::Temperature;
 
 /// Full miner telemetry snapshot.
@@ -74,6 +74,11 @@ pub struct BoardTelemetry {
     /// daemon, which a client cannot distinguish from a genuine zero.
     #[serde(default)]
     pub thread_count: u32,
+    /// Whether the board draws from a fused PSU rail whose power/cooling
+    /// envelope is managed through `/boards/{name}/psu` and enforced by the
+    /// auto-tuner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub psu_limited: bool,
 }
 
 /// Fan status.
@@ -265,6 +270,41 @@ pub struct AutoTuneRequest {
     /// cap-based profile. When set, takes priority over `profile`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<TuneTarget>,
+}
+
+/// Request body for `PATCH /boards/{name}/psu`. Fields left out are unchanged.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct PsuPatchRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooling_mode: Option<CoolingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derate_pct: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuse_rating_a: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuse_upgrade_confirmed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_ceiling_w: Option<f32>,
+}
+
+/// Response body for `GET`/`PATCH /boards/{name}/psu`.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PsuStatusResponse {
+    #[serde(flatten)]
+    pub config: PowerCoolingConfig,
+    /// Preset the configuration matches: `1A`, `1B` or `2`.
+    pub preset: String,
+    /// Slider bounds and default for `power_ceiling_w`, in watts.
+    pub min_ceiling_w: f32,
+    pub max_ceiling_w: f32,
+    pub default_ceiling_w: f32,
+    /// Limit the tuner enforces now, after the fuse/input-voltage clamp.
+    pub effective_ceiling_w: f32,
+    /// Measured input voltage and power, when the board reports them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_voltage_v: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_power_w: Option<f32>,
 }
 
 /// Job source telemetry.

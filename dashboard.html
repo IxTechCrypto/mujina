@@ -949,6 +949,59 @@
     body.theme-parasite .menubar .menubtn:hover, body.theme-parasite .menubar .menubtn.on { background: #fff !important; color: #000 !important; }
     body.theme-parasite .modebadge { color: #fff; border: 3px double #fff; border-radius: 0; }
     body.theme-parasite .sysnotice { color: #fff; border: 3px double #fff; }
+
+    /* NerdQX Power & Cooling Delivery */
+    .qx-psu-status {
+      font-size: 11px; color: var(--ink); background: rgba(0, 240, 255, .06);
+      border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px;
+      margin-bottom: 12px; line-height: 1.5;
+    }
+    .qx-slider-wrap { display: flex; align-items: center; gap: 10px; flex: 1; max-width: 260px; }
+    .qx-slider-wrap input[type=range] { flex: 1; accent-color: var(--cyan); cursor: pointer; }
+    .qx-ceiling-val {
+      font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 13px;
+      color: var(--cyan); min-width: 56px; text-align: right; font-variant-numeric: tabular-nums;
+    }
+    .qx-confirm-box {
+      display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+      border-radius: 6px; border: 1px solid var(--line); background: rgba(10, 17, 32, .7);
+      margin: 10px 0 12px; cursor: pointer;
+    }
+    .qx-confirm-box input[type=checkbox] { margin-top: 2px; width: 16px; height: 16px; flex: 0 0 auto; accent-color: var(--cyan); cursor: pointer; }
+    .qx-confirm-box .qx-confirm-text { font-size: 11px; line-height: 1.45; color: var(--ink); }
+    .qx-confirm-box .qx-confirm-text small { display: block; color: var(--dim); margin-top: 3px; }
+    .qx-warn-amber {
+      margin-top: 10px; padding: 9px 11px; border-radius: 6px; font-size: 11px; line-height: 1.45;
+      background: rgba(255, 176, 0, .12); border: 1px solid rgba(255, 176, 0, .45); color: var(--amber);
+    }
+    .qx-warn-gate {
+      margin-top: 10px; padding: 9px 11px; border-radius: 6px; font-size: 11px; line-height: 1.45;
+      background: rgba(255, 46, 151, .12); border: 1px solid rgba(255, 46, 151, .5); color: var(--mag);
+    }
+    .qx-info-m3 {
+      margin-top: 10px; padding: 9px 11px; border-radius: 6px; font-size: 11px; line-height: 1.45;
+      background: rgba(0, 240, 255, .07); border: 1px dashed rgba(0, 240, 255, .35); color: var(--dim);
+    }
+    .qx-info-m3 strong { color: var(--ink); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    body.theme-minimal .qx-psu-status { background: rgba(255, 255, 255, .55) !important; border-color: rgba(0, 102, 204, .25) !important; color: #2d3e50 !important; border-radius: 10px !important; }
+    body.theme-minimal .qx-ceiling-val { color: #0066cc !important; }
+    body.theme-minimal .qx-slider-wrap input[type=range] { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; accent-color: #0066cc; }
+    body.theme-minimal .qx-confirm-box { background: rgba(255, 255, 255, .55) !important; border: 1.5px solid rgba(255, 255, 255, .75) !important; border-radius: 12px !important; }
+    body.theme-minimal .qx-confirm-box input[type=checkbox] { border-radius: 4px !important; accent-color: #0066cc; }
+    body.theme-minimal .qx-confirm-box .qx-confirm-text { color: #2d3e50 !important; }
+    body.theme-minimal .qx-confirm-box .qx-confirm-text small { color: #5b6b82 !important; }
+    body.theme-minimal .qx-warn-amber { background: rgba(255, 149, 0, .14) !important; border-color: rgba(255, 149, 0, .45) !important; color: #9a5700 !important; border-radius: 10px !important; }
+    body.theme-minimal .qx-warn-gate { background: rgba(255, 45, 85, .12) !important; border-color: rgba(255, 45, 85, .4) !important; color: #b71c1c !important; border-radius: 10px !important; }
+    body.theme-minimal .qx-info-m3 { background: rgba(0, 102, 204, .07) !important; border-color: rgba(0, 102, 204, .3) !important; color: #475569 !important; border-radius: 10px !important; }
+    body.theme-minimal .qx-info-m3 strong { color: #1e293b !important; }
+    body.theme-parasite .qx-psu-status,
+    body.theme-parasite .qx-confirm-box,
+    body.theme-parasite .qx-info-m3 { background: #000 !important; border: 2px solid #fff !important; border-radius: 0 !important; color: #fff !important; }
+    body.theme-parasite .qx-warn-amber { background: #000 !important; border: 2px dashed #fff !important; border-radius: 0 !important; color: #fff !important; }
+    body.theme-parasite .qx-warn-gate { background: #000 !important; border: 2px solid var(--mag) !important; border-radius: 0 !important; color: var(--mag) !important; }
+    body.theme-parasite .qx-ceiling-val { color: #fff !important; }
+    body.theme-parasite .qx-confirm-box .qx-confirm-text small { color: #aaa !important; }
   </style>
 <script src="/auth.js"></script>
 </head>
@@ -1082,6 +1135,54 @@
       <div class="msg" id="ownMsg"></div>
       <div class="note">Using any Live Tuning control below switches the auto tuner off.</div>
       </div>
+
+  <!-- NerdQX Power & Cooling Delivery -->
+  <div id="qxPsuSection" style="display:none">
+  <div class="sec">Power &amp; Cooling Delivery<span class="sec-sub">NerdQX 12V XT60 rail · 3-tier fuse gate &amp; ceiling</span></div>
+  <div class="card qx-psu-card" id="qxPsuCard" style="max-width:560px">
+    <div class="qx-psu-status" id="qxPsuStatus">Loading board power &amp; cooling envelope…</div>
+    <div class="row">
+      <label for="qxPsuPreset">Cooling Preset</label>
+      <select id="qxPsuPreset" style="background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;max-width:65%">
+        <option value="1A">#1A Stock Air (15A Fuse · 144W Default)</option>
+        <option value="1B">#1B Upgraded Air (20A+ Fuse · 192W Default)</option>
+        <option value="2">#2 AiO Liquid / High-OC (240W Unlocked)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="qxFuseRating">Input Fuse Rating <small style="color:var(--dim)">Keystone F1</small></label>
+      <select id="qxFuseRating" style="background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit">
+        <option value="15">15A Stock</option>
+        <option value="20">20A</option>
+        <option value="25">25A</option>
+        <option value="30">30A</option>
+      </select>
+    </div>
+    <label class="qx-confirm-box" for="qxFuseConfirmed">
+      <input type="checkbox" id="qxFuseConfirmed">
+      <span class="qx-confirm-text">
+        <strong>Confirm physical fuse upgrade</strong> (<code>fuse_upgrade_confirmed</code>)
+        <small>Required before unlocking &gt; 180W, #1B Upgraded Air (192W), or #2 AiO Liquid (240W). Stock NerdQX ships with a 15A mini blade fuse (180W @ 12V, 165W @ 11V).</small>
+      </span>
+    </label>
+    <div class="row" style="margin-bottom:8px">
+      <label for="qxCeilingSlider">Power Ceiling <small style="color:var(--dim)" id="qxCeilingHint">60–180 W (15A cap)</small></label>
+      <div class="qx-slider-wrap">
+        <input type="range" id="qxCeilingSlider" min="60" max="240" step="1" value="144">
+        <span class="qx-ceiling-val" id="qxCeilingVal">144 W</span>
+      </div>
+    </div>
+    <div class="qx-warn-amber" id="qxNearFuseWarn" style="display:none"></div>
+    <div class="qx-warn-gate" id="qxFuseGateWarn" style="display:none"></div>
+    <div class="qx-info-m3" id="qxM3Note">
+      <strong>M3 Header (+12V/GND only) Note:</strong> AiO pump or 3rd fan load on <code>M3</code> is <strong>un-metered</strong> by the TPS53647 (<code>READ_PIN</code>/<code>READ_IIN</code>) while still drawing through the F1 fuse and 12V XT60 PSU. Reserve <strong>~10–15 W</strong> headroom when powering an AiO pump on M3.
+    </div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+      <button class="btn pri wbtn" id="qxPsuApplyBtn" type="button">Apply Power &amp; Cooling</button>
+    </div>
+    <div class="msg" id="qxPsuMsg"></div>
+  </div>
+  </div>
 
   <div id="manualSection" style="display:none">
   <div class="sec">Live Tuning<span class="sec-sub">clock frequency &amp; core voltage</span></div>
@@ -1400,6 +1501,7 @@ let PAUSE_AVAILABLE = false, DETAIL_STATE = 0, PAUSED = false, CHIP_OFFSETS = []
 let LAST_OWNER_STATUS = null, USER_EDITING_CONTINUOUS = false;
 let MOUSE_POS = { fleetChart: null, chart: null };
 let TICKS = 0;
+let QX_PSU_AVAILABLE = false, QX_PSU_DATA = null, PSU_FOR = null;
 
 // ---- themes (class on <body>, saved per browser; first applied before first paint) ----
 const THEMES = ['cyberpunk', 'minimal', 'parasite'];
@@ -1409,14 +1511,43 @@ function themeNow() {
 }
 function isTheme(n) { return themeNow() === n; }
 
-// Hardware model colour mapping (pink NerdQAxe++, amber Bitaxe/single chip, cyan default)
+function isNerdQxBoard(b) {
+  if (!b) return false;
+  const s = ((b.board_name || '') + ' ' + (b.model || '')).toLowerCase();
+  return /\bnerd\s*qx\b/.test(s);
+}
+
+// Extract per-chip TMP451 die temperatures (`asic-0`..`asic-3`) from board.temperatures.
+function extractBoardChipTemps(b) {
+  const map = new Map();
+  if (!b || !b.temperatures) return map;
+  if (Array.isArray(b.temperatures)) {
+    b.temperatures.forEach(s => {
+      if (!s || typeof s.name !== 'string') return;
+      const m = s.name.match(/^asic[-_]?(\d+)$/i);
+      if (!m) return;
+      const v = s.temperature_c != null ? s.temperature_c : s.temperature;
+      if (v != null && Number.isFinite(+v)) map.set(Number(m[1]), +v);
+    });
+  } else if (typeof b.temperatures === 'object') {
+    Object.keys(b.temperatures).forEach(k => {
+      const m = k.match(/^asic[-_]?(\d+)$/i);
+      if (!m) return;
+      const v = b.temperatures[k];
+      if (v != null && Number.isFinite(+v)) map.set(Number(m[1]), +v);
+    });
+  }
+  return map;
+}
+
+// Hardware model colour mapping (pink NerdQAxe++/NerdQX, amber Bitaxe/single chip, cyan default)
 function getBoardColor(b) {
   if (isTheme('parasite')) return '#ffffff';
   const minimal = isTheme('minimal');
   if (!b) return minimal ? '#0066cc' : '#00f0ff';
   const name = ((b.board_name || '') + ' ' + (b.model || '')).toLowerCase();
   const chipCount = (b.chips || []).length || b.thread_count || 1;
-  if (name.includes('nerdqaxe') || name.includes('nq++') || chipCount === 4) return '#ff2e97';
+  if (name.includes('nerdqaxe') || /\bnerd\s*qx\b/.test(name) || name.includes('nq++') || chipCount === 4) return '#ff2e97';
   if (name.includes('bitaxe') || name.includes('nerdaxe') || chipCount === 1) return '#ffb000';
   return minimal ? '#0066cc' : '#00f0ff';
 }
@@ -1650,7 +1781,7 @@ function applySystem() {
     const boards = SYS.boards || [], dev = SYS.device || {};
     const any = f => boards.some(b => b.caps && f(b.caps));
     on.power = !!(dev.can_reboot || dev.can_restart_miner || PAUSE_AVAILABLE);
-    on.tuning = any(c => c.tuner || c.manual_tuning);
+    on.tuning = any(c => c.tuner || c.manual_tuning) || QX_PSU_AVAILABLE;
     on.fan = any(c => c.fan && c.fan !== 'none');
     on.curve = any(c => c.fan_curve);
     on.pool = true;
@@ -1719,7 +1850,8 @@ function applyBoardCaps() {
     if (contChk) contChk.disabled = false;
   }
   show('manualSection', manual);
-  show('tuningNone', !!SYS && !tuner && !manual);
+  show('tuningNone', !!SYS && !tuner && !manual && !QX_PSU_AVAILABLE);
+  if (name && PSU_FOR !== name) { PSU_FOR = name; loadPsuConfig(); }
   const nano = hasCeiling();
   show('tunePresetRow', nano); show('tunePowerRow', nano); show('tuneTempRow', nano);
   $('tuneFreq').min = nano ? 100 : 50; $('tuneFreq').max = nano ? 500 : 1200;
@@ -1813,34 +1945,47 @@ function setActive(name) {
   ACTIVE_NAME = name;
   OWN_SYNCED = false;
   TUNE_FOR = null;
+  PSU_FOR = null;
   setMsg('ownMsg', '');
   setMsg('tuneMsg', '');
   setMsg('fanMsg', '');
+  setMsg('qxPsuMsg', '');
   if (LAST) render(LAST);
   renderModalBoardTabs('tuneBoardTabs');
   renderModalBoardTabs('fanBoardTabs');
   pollOwnerTune();
+  loadPsuConfig();
 }
 
-function renderChips(chips, perChip) {
+function renderChips(chips, perChip, board) {
   const card = $('chipcard');
-  if (!perChip || !chips || !chips.length) { card.style.display = 'none'; return; }
+  const b = board || activeBoard();
+  const boardChipTemps = extractBoardChipTemps(b);
+  let baseChips = Array.isArray(chips) ? chips : [];
+  if (!baseChips.length && boardChipTemps.size > 0) {
+    baseChips = Array.from(boardChipTemps.keys())
+      .sort((a, c) => a - c)
+      .map(idx => ({ index: idx, ghs: null, temp_c: boardChipTemps.get(idx) }));
+  }
+  const hasPerChip = perChip || boardChipTemps.size > 0;
+  if (!hasPerChip || !baseChips.length) { card.style.display = 'none'; return; }
   card.style.display = '';
-  const b = activeBoard();
   const caps = activeCaps();
   const isNano3sTuner = !!(caps && caps.tuner && b && b.model && b.model.indexOf('Nano3s') >= 0);
+  const isQx = isNerdQxBoard(b) || boardChipTemps.size > 0;
   const activeOffsets = isNano3sTuner ? CHIP_OFFSETS : [];
-  const peak = Math.max(...chips.map(c => c.ghs || 0)) || 1;
-  let list = chips;
-  if (CHIP_FILTER === 'lazy') list = chips.filter(c => (c.ghs || 0) < peak * 0.75);
+  const peak = Math.max(...baseChips.map(c => c.ghs || 0)) || 1;
+  let list = baseChips;
+  if (CHIP_FILTER === 'lazy') list = baseChips.filter(c => c.ghs != null && (c.ghs || 0) < peak * 0.75);
   const root = $('chips');
   root.textContent = '';
   if (!list.length) { const n = mk('div', null, 'No chips match filter.'); n.style.cssText = 'font-size:11px;color:var(--dim);padding:10px 0'; root.appendChild(n); return; }
   const grid = mk('div', 'chipgrid');
   list.forEach(c => {
-    const ghs = c.ghs || 0;
+    const ghs = c.ghs;
     const idx = Number(c.index);
-    const t = mk('div', 'chiptile' + (ghs < peak * 0.75 ? ' weak' : ''));
+    const isWeak = ghs != null && ghs < peak * 0.75;
+    const t = mk('div', 'chiptile' + (isWeak ? ' weak' : ''));
 
     // Header row: ASIC label and offset badge on the right
     const nameRow = mk('div', 'ctname');
@@ -1856,27 +2001,40 @@ function renderChips(chips, perChip) {
 
     // Primary Hashrate stat row
     const st = mk('div', 'ctstat');
-    st.appendChild(document.createTextNode((ghs / 1000).toFixed(2) + ' '));
-    st.appendChild(mk('small', null, 'TH/s'));
+    if (ghs != null && Number.isFinite(+ghs)) {
+      st.appendChild(document.createTextNode((+ghs / 1000).toFixed(2) + ' '));
+      st.appendChild(mk('small', null, 'TH/s'));
+    } else {
+      st.appendChild(document.createTextNode('— '));
+      st.appendChild(mk('small', null, 'TH/s'));
+    }
     t.appendChild(st);
 
-    // Detail lookup for temperature and SmartSpeed fail rate (DH)
+    // Detail lookup for temperature (chip payload -> board.temperatures TMP451 asic-0..3 -> Nano3S detail)
     let dChip = null;
     if (DETAIL_CACHE && Array.isArray(DETAIL_CACHE.chips)) {
       dChip = DETAIL_CACHE.chips.find(dc => Number(dc.chip) === idx || Number(dc.index) === idx) || DETAIL_CACHE.chips[idx];
     }
-    const tempVal = (c.temp_c != null && Number.isFinite(+c.temp_c))
-      ? +c.temp_c
-      : (dChip && dChip.temp_c != null && Number.isFinite(+dChip.temp_c) ? +dChip.temp_c : null);
+    const boardDieTemp = Number.isFinite(idx) && boardChipTemps.has(idx) ? boardChipTemps.get(idx) : null;
+    const rawChipTemp = c.temp_c != null ? c.temp_c : c.temperature_c;
+    const tempVal = (rawChipTemp != null && Number.isFinite(+rawChipTemp))
+      ? +rawChipTemp
+      : (boardDieTemp != null
+          ? boardDieTemp
+          : (dChip && dChip.temp_c != null && Number.isFinite(+dChip.temp_c) ? +dChip.temp_c : null));
     const dhVal = (c.spd_dh != null && Number.isFinite(+c.spd_dh))
       ? +c.spd_dh
       : (dChip && dChip.spd_dh != null && Number.isFinite(+dChip.spd_dh) ? +dChip.spd_dh : null);
 
-    // Secondary diagnostic row (live temp & DH warning)
+    // Secondary diagnostic row (live TMP451 / chip die temp & DH warning)
     const subRow = mk('div', 'ctsub');
     if (tempVal != null) {
-      const tBand = tempVal >= 85 ? ' t-hot' : tempVal >= 70 ? ' t-warm' : '';
-      subRow.appendChild(mk('span', 'cttemp' + tBand, tempVal.toFixed(1) + '°C'));
+      const hotAt = isQx ? 70 : 85;
+      const warmAt = isQx ? 63 : 70;
+      const tBand = tempVal >= hotAt ? ' t-hot' : tempVal >= warmAt ? ' t-warm' : '';
+      const tempSpan = mk('span', 'cttemp' + tBand, tempVal.toFixed(1) + '°C');
+      if (boardDieTemp != null) tempSpan.title = 'TMP451 die sensor (asic-' + idx + ')';
+      subRow.appendChild(tempSpan);
     } else {
       subRow.appendChild(mk('span', 'cttemp', ''));
     }
@@ -1892,14 +2050,27 @@ function renderChips(chips, perChip) {
   root.appendChild(grid);
 }
 
-// Per-chip temperature block map, from /data chips[].temp_c
-function renderChipTemps(chips, perChip) {
-  const has = perChip && chips && chips.some(c => typeof c.temp_c === 'number');
+// Per-chip temperature block map, from /data chips[].temp_c or board.temperatures (asic-0..asic-3)
+function renderChipTemps(chips, perChip, board) {
+  const b = board || activeBoard();
+  const boardChipTemps = extractBoardChipTemps(b);
+  let merged = Array.isArray(chips) ? chips.map(c => {
+    const idx = Number(c.index);
+    const rawT = c.temp_c != null ? c.temp_c : c.temperature_c;
+    const t = (rawT != null && Number.isFinite(+rawT)) ? +rawT : (boardChipTemps.has(idx) ? boardChipTemps.get(idx) : null);
+    return { index: idx, temp_c: t };
+  }) : [];
+  if (!merged.length && boardChipTemps.size > 0) {
+    merged = Array.from(boardChipTemps.keys())
+      .sort((a, c) => a - c)
+      .map(idx => ({ index: idx, temp_c: boardChipTemps.get(idx) }));
+  }
+  const has = (perChip || boardChipTemps.size > 0) && merged.some(c => typeof c.temp_c === 'number');
   show('chipTempSec', has); show('chipTempCard', has);
   if (!has) return;
   const grid = $('chipTempGrid');
   grid.textContent = '';
-  chips.forEach(c => {
+  merged.forEach(c => {
     const t = c.temp_c;
     const band = typeof t !== 'number' ? '' : t < 50 ? ' t-cool' : t < 70 ? ' t-normal' : t < 85 ? ' t-warm' : ' t-hot';
     const cell = mk('div', 'chip-cell' + band);
@@ -2126,8 +2297,8 @@ function renderBoard(b) {
   $('outlet').innerHTML = fx(b.outlet_c, '°C', 1);
   $('vr').innerHTML = fx(b.fail_rate_pct, '%', 2);
   renderFans(b.fans);
-  renderChips(b.chips, perChip);
-  renderChipTemps(b.chips, perChip);
+  renderChips(b.chips, perChip, b);
+  renderChipTemps(b.chips, perChip, b);
   $('boardmeta').textContent = (b.model || '—') + (b.serial ? (' · ' + b.serial) : '');
   drawChart('chart', b.series || [], getBoardColor(b));
 }
@@ -2370,7 +2541,131 @@ const rebootDevice = () => powerAction('/api/v0/reboot', 'rebootBtn', 'powerMsg'
 const restartMiner = () => powerAction('/api/v0/restart', 'restartBtn', 'powerMsg',
   'Restart the miner process now? Hashing pauses briefly.', 'restarting miner…');
 
-// ---- PSU Overclock & Power Delivery ----
+// ---- PSU Overclock & Power Delivery (Nano 3S USB-PD & NerdQX 12V XT60) ----
+function populateQxPsu(d) {
+  QX_PSU_DATA = d;
+  const preset = (d && d.preset) ? String(d.preset) : ((d && d.cooling_mode === 'aio' && d.fuse_upgrade_confirmed) ? '2' : (d && d.fuse_upgrade_confirmed && (d.fuse_rating_a || 15) >= 20 ? '1B' : '1A'));
+  const fuseA = (d && d.fuse_rating_a != null) ? Number(d.fuse_rating_a) : 15;
+  const confirmed = !!(d && d.fuse_upgrade_confirmed);
+  const ceiling = (d && d.power_ceiling_w != null)
+    ? Math.round(Number(d.power_ceiling_w))
+    : (d && d.default_ceiling_w != null ? Math.round(Number(d.default_ceiling_w)) : (preset === '2' ? 240 : preset === '1B' ? 192 : 144));
+
+  $('qxPsuPreset').value = ['1A', '1B', '2'].indexOf(preset) >= 0 ? preset : '1A';
+  $('qxFuseRating').value = ['15', '20', '25', '30'].indexOf(String(fuseA)) >= 0 ? String(fuseA) : '15';
+  $('qxFuseConfirmed').checked = confirmed;
+  $('qxCeilingSlider').value = String(Math.max(60, Math.min(240, ceiling)));
+
+  const vinStr = (d && d.input_voltage_v != null) ? Number(d.input_voltage_v).toFixed(2) + ' V' : '—';
+  const pinStr = (d && d.input_power_w != null) ? Number(d.input_power_w).toFixed(1) + ' W' : '—';
+  const effStr = (d && d.effective_ceiling_w != null) ? Number(d.effective_ceiling_w).toFixed(0) + ' W' : ceiling + ' W';
+  $('qxPsuStatus').innerHTML =
+    'Preset: <strong>#' + preset + '</strong> · Fuse: <strong>' + fuseA + 'A' + (confirmed ? ' (confirmed)' : ' stock') +
+    '</strong> · Vin: <strong>' + vinStr + '</strong> · Pin: <strong>' + pinStr +
+    '</strong> · Effective Ceiling: <strong>' + effStr + '</strong>';
+  syncQxPsuUi();
+}
+
+function syncQxPsuPreset() {
+  const preset = $('qxPsuPreset').value;
+  const fuseEl = $('qxFuseRating');
+  const slider = $('qxCeilingSlider');
+  if (preset === '1A') {
+    fuseEl.value = '15';
+    $('qxFuseConfirmed').checked = false;
+    slider.value = '144';
+  } else if (preset === '1B') {
+    if (Number(fuseEl.value) < 20) fuseEl.value = '20';
+    slider.value = '192';
+  } else if (preset === '2') {
+    if (Number(fuseEl.value) < 25) fuseEl.value = '25';
+    slider.value = '240';
+  }
+  syncQxPsuUi();
+}
+
+function syncQxPsuUi() {
+  const preset = $('qxPsuPreset').value;
+  const fuseA = Number($('qxFuseRating').value) || 15;
+  const confirmed = $('qxFuseConfirmed').checked;
+  const ceilingW = Math.max(60, Math.min(240, Number($('qxCeilingSlider').value) || 144));
+
+  $('qxCeilingVal').textContent = ceilingW + ' W';
+  const unlocked = confirmed && fuseA >= 20;
+  $('qxCeilingHint').textContent = unlocked ? '60–240 W (unlocked)' : '60–180 W (15A stock cap)';
+
+  const needsUpgrade = (preset === '1B' || preset === '2' || fuseA > 15 || ceilingW > 180);
+  const fuseTooSmall = (preset === '1B' || preset === '2' || ceilingW > 180) && fuseA < 20;
+  const gateBlocked = (needsUpgrade && !confirmed) || fuseTooSmall;
+
+  const gateEl = $('qxFuseGateWarn');
+  if (fuseTooSmall) {
+    gateEl.innerHTML = '🔒 <strong>20A+ Fuse Required:</strong> Select a <strong>20A, 25A, or 30A</strong> fuse rating and confirm the physical upgrade to unlock <code>&gt; 180W</code>, <strong>#1B Upgraded Air (192W)</strong>, or <strong>#2 AiO Liquid (240W)</strong>.';
+    show(gateEl, true);
+  } else if (needsUpgrade && !confirmed) {
+    gateEl.innerHTML = '🔒 <strong>Fuse Upgrade Confirmation Required:</strong> Stock 15A fuse is capped at 180W (15A × Vin). Check <strong>Confirm physical fuse upgrade</strong> (<code>fuse_upgrade_confirmed</code>) to unlock <code>&gt; 180W</code>, <strong>#1B (192W)</strong>, or <strong>#2 AiO (240W)</strong>.';
+    show(gateEl, true);
+  } else {
+    show(gateEl, false);
+  }
+
+  const amberEl = $('qxNearFuseWarn');
+  if (fuseA === 15 && ceilingW > 144 && ceilingW <= 180) {
+    amberEl.innerHTML = '⚠️ <strong>Near-Fuse Warning (15A Stock):</strong> ' + ceilingW + ' W exceeds the 80% continuous rating (<strong>144 W</strong>) on the stock 15A mini blade fuse (180 W @ 12V; dynamically clamped to <code>15A × Vin</code>, e.g. 165 W @ 11V).';
+    show(amberEl, true);
+  } else if (preset === '2' && fuseA === 20 && confirmed) {
+    amberEl.innerHTML = '⚠️ <strong>Continuous Fuse Margin:</strong> 240 W at 12V draws 20A before un-metered <code>M3</code> pump/fan load. A <strong>25A–30A</strong> mini blade fuse is recommended for continuous AiO 240W operation.';
+    show(amberEl, true);
+  } else {
+    show(amberEl, false);
+  }
+
+  const btn = $('qxPsuApplyBtn');
+  if (btn) {
+    btn.disabled = gateBlocked || (Date.now() < WRITE_UNTIL);
+    btn.dataset.dead = gateBlocked ? '1' : '';
+  }
+}
+
+async function applyQxPsu() {
+  const name = activeName();
+  if (!name || writeBusy('qxPsuMsg')) return;
+  const preset = $('qxPsuPreset').value;
+  const fuseA = Number($('qxFuseRating').value) || 15;
+  const confirmed = $('qxFuseConfirmed').checked;
+  const ceilingW = Math.max(60, Math.min(240, Number($('qxCeilingSlider').value) || 144));
+
+  const needsUpgrade = (preset === '1B' || preset === '2' || fuseA > 15 || ceilingW > 180);
+  if ((preset === '1B' || preset === '2' || ceilingW > 180) && fuseA < 20) {
+    setMsg('qxPsuMsg', 'Select a 20A+ fuse rating before unlocking > 180W or AiO mode');
+    return;
+  }
+  if (needsUpgrade && !confirmed) {
+    setMsg('qxPsuMsg', 'Confirm physical fuse upgrade (fuse_upgrade_confirmed) before unlocking > 180W or AiO mode');
+    return;
+  }
+
+  const body = {
+    cooling_mode: preset === '2' ? 'aio' : 'air',
+    derate_pct: preset === '2' ? 100 : 80,
+    fuse_rating_a: fuseA,
+    fuse_upgrade_confirmed: fuseA >= 20 ? confirmed : false,
+    power_ceiling_w: ceilingW,
+  };
+
+  setMsg('qxPsuMsg', 'Applying power & cooling settings…');
+  lockWrites();
+  try {
+    const r = await sendJson('PATCH', '/api/v0/boards/' + encodeURIComponent(name) + '/psu', body);
+    const updated = await r.json();
+    populateQxPsu(updated);
+    setMsg('qxPsuMsg', 'Saved ✓ (#' + (updated.preset || preset) + ' · ' + Math.round(updated.effective_ceiling_w || ceilingW) + ' W effective ceiling)', true);
+    if (typeof pollOwnerTune === 'function') setTimeout(pollOwnerTune, 1200);
+  } catch (e) {
+    setMsg('qxPsuMsg', 'Failed: ' + e.message);
+  }
+}
+
 async function loadPsuConfig() {
   const name = activeName();
   if (!name) return;
@@ -2379,9 +2674,31 @@ async function loadPsuConfig() {
     if (!r.ok) {
       show('psuDeliverySec', false);
       show('psuDeliveryCard', false);
+      const qxFallback = isNerdQxBoard(activeBoard());
+      QX_PSU_AVAILABLE = qxFallback;
+      show('qxPsuSection', qxFallback);
+      if (qxFallback) {
+        populateQxPsu({ preset: '1A', cooling_mode: 'air', fuse_rating_a: 15, fuse_upgrade_confirmed: false, power_ceiling_w: 144, effective_ceiling_w: 144 });
+      }
       return;
     }
     const d = await r.json();
+    const isQxSchema = !!(d && ('cooling_mode' in d || 'fuse_rating_a' in d || 'preset' in d));
+    if (isQxSchema) {
+      QX_PSU_AVAILABLE = true;
+      show('qxPsuSection', true);
+      show('psuDeliverySec', false);
+      show('psuDeliveryCard', false);
+      populateQxPsu(d);
+      if (SYS) {
+        const tb = document.querySelector('.menubtn[data-menu="tuning"]');
+        if (tb) show(tb, true);
+      }
+      return;
+    }
+
+    QX_PSU_AVAILABLE = false;
+    show('qxPsuSection', false);
     show('psuDeliverySec', true);
     show('psuDeliveryCard', true);
 
@@ -2409,6 +2726,12 @@ async function loadPsuConfig() {
   } catch (e) {
     show('psuDeliverySec', false);
     show('psuDeliveryCard', false);
+    const qxFallback = isNerdQxBoard(activeBoard());
+    QX_PSU_AVAILABLE = qxFallback;
+    show('qxPsuSection', qxFallback);
+    if (qxFallback && !QX_PSU_DATA) {
+      populateQxPsu({ preset: '1A', cooling_mode: 'air', fuse_rating_a: 15, fuse_upgrade_confirmed: false, power_ceiling_w: 144, effective_ceiling_w: 144 });
+    }
   }
 }
 
@@ -2743,6 +3066,7 @@ function openMenu(key) {
     renderModalBoardTabs('tuneBoardTabs');
     applyBoardCaps();
     pollOwnerTune();
+    loadPsuConfig();
   }
   if (key === 'fan') {
     renderModalBoardTabs('fanBoardTabs');
@@ -2774,6 +3098,14 @@ $('rebootBtn').addEventListener('click', rebootDevice);
 $('restartBtn').addEventListener('click', restartMiner);
 $('psuModeSelect').addEventListener('change', syncPsuMode);
 $('psuApplyBtn').addEventListener('click', applyPsuProfile);
+$('qxPsuPreset').addEventListener('change', syncQxPsuPreset);
+$('qxFuseRating').addEventListener('change', () => {
+  if (Number($('qxFuseRating').value) < 20) $('qxFuseConfirmed').checked = false;
+  syncQxPsuUi();
+});
+$('qxFuseConfirmed').addEventListener('change', syncQxPsuUi);
+$('qxCeilingSlider').addEventListener('input', syncQxPsuUi);
+$('qxPsuApplyBtn').addEventListener('click', applyQxPsu);
 $('poolSave').addEventListener('click', savePool);
 $('poolReboot').addEventListener('click', poolApplyNow);
 $('ownApply').addEventListener('click', applyOwner);

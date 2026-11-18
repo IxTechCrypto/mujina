@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     BackplaneConnector, BoardDescriptor, BoardInfo,
     bitaxe::TracingReader,
+    nerdqx::{self, TempMux},
     pattern::{BoardPattern, Match},
 };
 use crate::{
@@ -42,7 +43,7 @@ use crate::{
         bm13xx::{
             self, chip_config,
             peripherals::{BoardPeripherals, ResetLine},
-            register::ChipModel,
+            register::{ChipModel, HashCountingNumber},
             thread::{BM13xxThread, FrequencyControl},
             topology::TopologySpec,
         },
@@ -62,7 +63,7 @@ use crate::{
         },
     },
     peripheral::{
-        emc2302::{Emc2302, Percent},
+        emc2302::{Channel, Emc2302, Percent},
         regulator::VoltageRegulator,
         tmp1075::Tmp1075,
         tps53647::{Tps53647, Tps53647Config, Vid},
@@ -72,7 +73,41 @@ use crate::{
         UsbDeviceInfo,
         serial::SerialStream,
     },
-    types::{Temperature, Voltage},
+    types::{Frequency, Temperature, Voltage},
+};
+
+/// What differs between boards built on this implementation: four BM1370
+/// on one parallel TPS53647 rail behind a bitaxe-raw ESP32 bridge.
+pub(super) struct Variant {
+    pub model: &'static str,
+    /// Prefix of the URL-friendly board name.
+    pub board_prefix: &'static str,
+    /// Prefix of the hash thread name.
+    pub thread_prefix: &'static str,
+    pub regulator: Tps53647Config,
+    /// Telemetry name and EMC2302 channel of each fan header.
+    pub fans: [(&'static str, Channel); 2],
+    /// Whether a TMP451 behind a GPIO mux reads the individual ASIC dies.
+    pub tmux: bool,
+    /// Whether the board has a managed power/cooling envelope.
+    pub psu_limited: bool,
+    /// Optional override for BM1370 reg 0x10 (`HashCountingNumber`).
+    pub hash_counting_number: Option<u32>,
+}
+
+/// The NerdQAxe++.
+const NERDQAXE_PP: Variant = Variant {
+    model: "NerdQAxe++",
+    board_prefix: "nerdqaxe-pp",
+    thread_prefix: "NerdQAxe-PP",
+    regulator: Tps53647Config::NERDQAXE_PP,
+    // The silkscreen labels and the silicon's channel numbering do not run
+    // in the same order, so the mapping is spelled out: M1 is the regulator
+    // fan, M2 the ASIC fan.
+    fans: [("M1", Channel::Fan1), ("M2", Channel::Fan2)],
+    tmux: false,
+    psu_limited: false,
+    hash_counting_number: None,
 };
 
 inventory::submit! {
@@ -92,7 +127,7 @@ inventory::submit! {
             serial_pattern: Match::Any,
         },
         name: "NerdQAxe++",
-        create_fn: |device| Box::pin(create_from_usb(device)),
+        create_fn: |device| Box::pin(create_from_usb(device, &NERDQAXE_PP)),
     }
 }
 
@@ -109,14 +144,19 @@ mod gpio_cmd {
 
 const EXPECTED_CHIPS: usize = 4;
 
-async fn create_from_usb(device: UsbDeviceInfo) -> Result<BackplaneConnector> {
+/// Bring up a board of the given [`Variant`].
+pub(super) async fn create_from_usb(
+    device: UsbDeviceInfo,
+    variant: &'static Variant,
+) -> Result<BackplaneConnector> {
     let serial_ports = device.get_serial_ports(2).await?;
 
     debug!(
         serial = ?device.serial_number,
         control = %serial_ports[0],
         data = %serial_ports[1],
-        "Opening NerdQAxe++ serial ports"
+        "Opening {} serial ports",
+        variant.model
     );
 
     let control_port = SerialStream::new(&serial_ports[0], 115200)
@@ -146,7 +186,7 @@ async fn create_from_usb(device: UsbDeviceInfo) -> Result<BackplaneConnector> {
     // never be reached.
     let mut i2c = BitaxeRawI2c::new(control.clone());
     i2c.set_frequency(I2C_FREQUENCY_HZ).await?;
-    let sensors = Sensors::new(i2c).await?;
+    let sensors = Sensors::new(i2c, gpio.clone(), variant).await?;
 
     let data_stream =
         SerialStream::new(&serial_ports[1], 115200).context("failed to open data port")?;
@@ -173,25 +213,37 @@ async fn create_from_usb(device: UsbDeviceInfo) -> Result<BackplaneConnector> {
     };
 
     let info = BoardInfo {
-        model: "NerdQAxe++".to_string(),
+        model: variant.model.to_string(),
         firmware_version: Some("bitaxe-raw".to_string()),
         serial_number: device.serial_number.clone(),
     };
 
     let board_name = format!(
-        "nerdqaxe-pp-{}",
+        "{}-{}",
+        variant.board_prefix,
         info.serial_number.as_deref().unwrap_or("unknown")
     );
 
     let (thread_shutdown_tx, thread_shutdown_rx) = watch::channel(());
     let thread_name = match &device.serial_number {
-        Some(serial) => format!("NerdQAxe-PP-{}", &serial[..8.min(serial.len())]),
-        None => "NerdQAxe-PP".to_string(),
+        Some(serial) => format!(
+            "{}-{}",
+            variant.thread_prefix,
+            &serial[..8.min(serial.len())]
+        ),
+        None => variant.thread_prefix.to_string(),
     };
 
+    // Bring-up clock, held under whatever the sensors allow this board to run.
+    let bringup_freq_mhz = bm13xx::thread::TARGET_FREQUENCY_MHZ.min(sensors.limits.max_freq_mhz);
+    let mut chip = chip_config::bm1370();
+    chip.default_freq = Frequency::from_mhz(bringup_freq_mhz);
+    if let Some(hcn) = variant.hash_counting_number {
+        chip.hash_counting_number = HashCountingNumber::from(hcn);
+    }
     let thread = BM13xxThread::new(
         thread_name,
-        chip_config::bm1370(),
+        chip,
         TopologySpec::single_domain(EXPECTED_CHIPS),
         data_reader,
         data_writer,
@@ -207,8 +259,9 @@ async fn create_from_usb(device: UsbDeviceInfo) -> Result<BackplaneConnector> {
         serial: info.serial_number.clone(),
         chip_model: Some("BM1370".into()),
         chip_count: Some(EXPECTED_CHIPS as u32),
-        frequency_mhz: Some(bm13xx::thread::TARGET_FREQUENCY_MHZ),
+        frequency_mhz: Some(bringup_freq_mhz),
         thread_count: threads.len() as u32,
+        psu_limited: variant.psu_limited,
         ..Default::default()
     };
     let (telemetry_tx, telemetry_rx) = watch::channel(telemetry);
@@ -217,6 +270,7 @@ async fn create_from_usb(device: UsbDeviceInfo) -> Result<BackplaneConnector> {
     let cancel = CancellationToken::new();
     let monitor = NerdQaxePp {
         sensors,
+        variant,
         board_name,
         board_serial: info.serial_number.clone(),
         // Starts manual at a deliberately loud duty rather than on the
@@ -228,7 +282,7 @@ async fn create_from_usb(device: UsbDeviceInfo) -> Result<BackplaneConnector> {
         fan_percent: DEFAULT_FAN_PERCENT,
         core_voltage_v: CORE_VOLTAGE_V,
         freq_control,
-        current_freq_mhz: bm13xx::thread::TARGET_FREQUENCY_MHZ,
+        current_freq_mhz: bringup_freq_mhz,
         thread_shutdown: thread_shutdown_tx,
     };
     let monitor_handle = tokio::spawn(monitor.run(telemetry_tx, command_rx, cancel.clone()));
@@ -290,18 +344,19 @@ mod i2c_addr {
     pub const TMP1075_VR: u8 = 0x49;
 }
 
-/// Fan header to EMC2302 channel mapping.
-///
-/// The silkscreen labels and the silicon's channel numbering do not run
-/// in the same order, so the mapping is spelled out rather than inferred
-/// from an index.
-mod fan {
-    use crate::peripheral::emc2302::Channel;
+/// Limits on what runtime tuning may command, in effect for this session.
+#[derive(Clone, Copy)]
+struct Limits {
+    max_freq_mhz: f32,
+    max_voltage_mv: u16,
+}
 
-    /// M1, the regulator fan.
-    pub const M1: Channel = Channel::Fan1;
-    /// M2, the ASIC fan.
-    pub const M2: Channel = Channel::Fan2;
+impl Limits {
+    /// The BM1370 envelope.
+    const NORMAL: Self = Self {
+        max_freq_mhz: bm13xx::thread::MAX_FREQUENCY_MHZ,
+        max_voltage_mv: MAX_CORE_VOLTAGE_MV,
+    };
 }
 
 /// The board's management peripherals, once identified.
@@ -309,6 +364,10 @@ struct Sensors {
     fans: Emc2302<BitaxeRawI2c>,
     temp_asic: Tmp1075<BitaxeRawI2c>,
     temp_vr: Tmp1075<BitaxeRawI2c>,
+    /// Per-die temperatures, on boards that have them and whose TMP451
+    /// answered at bring-up.
+    tmux: Option<TempMux>,
+    limits: Limits,
     /// Shared with [`NerdQaxePpAsicEnable`], which commands the core
     /// voltage on the power-up path while the monitor reads measurements
     /// from the same part.
@@ -320,7 +379,11 @@ impl Sensors {
     ///
     /// The regulator is configured but its output is left **off**: this
     /// function must not energize the core rail.
-    async fn new(i2c: BitaxeRawI2c) -> Result<Self> {
+    async fn new(
+        i2c: BitaxeRawI2c,
+        gpio: BitaxeRawGpioController,
+        variant: &Variant,
+    ) -> Result<Self> {
         // Temperature sensors first. They are the simplest transaction on
         // the bus, so a failure here means the bus itself is wrong rather
         // than any particular driver -- much easier to read in a log than
@@ -346,16 +409,42 @@ impl Sensors {
             "NerdQAxe++ temperature sensors online"
         );
 
+        // Without per-die readings the ASIC temperature is only a PCB-side
+        // estimate, so the chain is held to a conservative clock and voltage.
+        let (tmux, limits) = if variant.tmux {
+            match TempMux::new(gpio, i2c.clone()).await {
+                Ok(mux) => (Some(mux), Limits::NORMAL),
+                Err(e) => {
+                    warn!(
+                        error = %e,
+                        max_freq_mhz = nerdqx::SAFE_MAX_FREQ_MHZ,
+                        max_voltage_mv = nerdqx::SAFE_MAX_VOLTAGE_MV,
+                        "TMP451 behind the temperature mux not responding; using \
+                         TMP1075 + 10 C and clamping the chain"
+                    );
+                    let safe = Limits {
+                        max_freq_mhz: nerdqx::SAFE_MAX_FREQ_MHZ,
+                        max_voltage_mv: nerdqx::SAFE_MAX_VOLTAGE_MV,
+                    };
+                    (None, safe)
+                }
+            }
+        } else {
+            (None, Limits::NORMAL)
+        };
+
         let mut fans = Emc2302::new(i2c.clone());
         fans.init(false).await.context("EMC2302 init failed")?;
 
-        let mut regulator = Tps53647::new(i2c, Tps53647Config::NERDQAXE_PP);
+        let mut regulator = Tps53647::new(i2c, variant.regulator);
         regulator.init().await.context("TPS53647 init failed")?;
 
         Ok(Self {
             fans,
             temp_asic,
             temp_vr,
+            tmux,
+            limits,
             regulator: Arc::new(Mutex::new(regulator)),
         })
     }
@@ -364,6 +453,7 @@ impl Sensors {
 /// State owned by the board monitor task.
 struct NerdQaxePp {
     sensors: Sensors,
+    variant: &'static Variant,
     board_name: String,
     board_serial: Option<String>,
     /// Fan control policy and its PI state. Both headers run the same
@@ -448,7 +538,7 @@ impl NerdQaxePp {
                 // safety story here: the request is pulled into the
                 // BM1370's band before it reaches the regulator, and the
                 // automatic fan curve answers the extra heat.
-                let clamped = millivolts.clamp(MIN_CORE_VOLTAGE_MV, MAX_CORE_VOLTAGE_MV);
+                let clamped = millivolts.clamp(MIN_CORE_VOLTAGE_MV, self.sensors.limits.max_voltage_mv);
                 let volts = clamped as f32 / 1000.0;
                 let result = self
                     .sensors
@@ -471,6 +561,7 @@ impl NerdQaxePp {
                 let _ = reply.send(result);
             }
             BoardCommand::SetFrequency { mhz, reply } => {
+                let mhz = mhz.min(self.sensors.limits.max_freq_mhz);
                 let result = self.freq_control.set(mhz).await;
                 if result.is_ok() {
                     self.current_freq_mhz = mhz;
@@ -482,7 +573,7 @@ impl NerdQaxePp {
 
     async fn apply_fan_speed(&mut self) -> Result<()> {
         let percent = Percent::new_clamped(self.fan_percent);
-        for channel in [fan::M1, fan::M2] {
+        for (_, channel) in self.variant.fans {
             self.sensors
                 .fans
                 .set_fan_speed(channel, percent)
@@ -498,8 +589,23 @@ impl NerdQaxePp {
     /// own fields rather than blanking the whole snapshot, so a single
     /// flaky device does not make the board look disconnected.
     async fn publish(&mut self, tx: &watch::Sender<BoardTelemetry>) {
-        let asic_c = self.read_temp(true).await;
+        let pcb_asic_c = self.read_temp(true).await;
         let vr_c = self.read_temp(false).await;
+
+        // The hottest die drives the fan curve and the tuner; the PCB-side
+        // sensor stands in when no die could be read.
+        let dies = match &mut self.sensors.tmux {
+            Some(mux) => Some(mux.read_dies().await),
+            None => None,
+        };
+        let hottest_c = dies
+            .iter()
+            .flatten()
+            .flatten()
+            .copied()
+            .reduce(f32::max)
+            .map(Temperature::from_celsius);
+        let asic_c = hottest_c.or(pcb_asic_c);
 
         // Advance the fan curve before reading the tachometers, so the RPM
         // reported alongside a duty is measured after that duty was set.
@@ -517,7 +623,7 @@ impl NerdQaxePp {
         }
 
         let mut fans = Vec::with_capacity(2);
-        for (name, channel) in [("M1", fan::M1), ("M2", fan::M2)] {
+        for (name, channel) in self.variant.fans {
             let rpm = match self.sensors.fans.get_rpm(channel).await {
                 Ok(rpm) => rpm,
                 Err(e) => {
@@ -539,10 +645,12 @@ impl NerdQaxePp {
         // Held only for the duration of these four reads. The power-up path
         // takes the same lock to command the core voltage, and blocking a
         // rail bring-up behind a telemetry sweep would be a poor trade.
-        let (vin, vout, iout, vr_internal_c, commanded_v) = {
+        let (vin, iin, pin, vout, iout, vr_internal_c, commanded_v) = {
             let mut regulator = self.sensors.regulator.lock().await;
             (
                 regulator.vin().await.ok(),
+                regulator.read_iin().await.ok(),
+                regulator.read_pin().await.ok(),
                 regulator.vout().await.ok(),
                 regulator.iout().await.ok(),
                 regulator.temperature().await.ok(),
@@ -596,8 +704,8 @@ impl NerdQaxePp {
             PowerMeasurement {
                 name: "input".into(),
                 voltage_v: vin,
-                current_a: None,
-                power_w: None,
+                current_a: iin,
+                power_w: pin,
             },
             PowerMeasurement {
                 name: "core".into(),
@@ -615,11 +723,17 @@ impl NerdQaxePp {
                 name: "asic".into(),
                 temperature: asic_c,
             },
-            TemperatureSensor {
-                name: "vr".into(),
-                temperature: vr_c,
-            },
         ];
+        for (i, die) in dies.iter().flatten().enumerate() {
+            temperatures.push(TemperatureSensor {
+                name: format!("asic-{i}"),
+                temperature: die.map(Temperature::from_celsius),
+            });
+        }
+        temperatures.push(TemperatureSensor {
+            name: "vr".into(),
+            temperature: vr_c,
+        });
         if let Some(c) = vr_internal_c {
             temperatures.push(TemperatureSensor {
                 name: "vr-internal".into(),
@@ -629,7 +743,7 @@ impl NerdQaxePp {
 
         let _ = tx.send(BoardTelemetry {
             name: self.board_name.clone(),
-            model: "NerdQAxe++".into(),
+            model: self.variant.model.into(),
             serial: self.board_serial.clone(),
             chip_model: Some("BM1370".into()),
             chip_count: Some(EXPECTED_CHIPS as u32),
@@ -641,6 +755,7 @@ impl NerdQaxePp {
             // stays empty and `thread_count` carries the fact instead.
             threads: Vec::new(),
             thread_count: 1,
+            psu_limited: self.variant.psu_limited,
         });
     }
 
