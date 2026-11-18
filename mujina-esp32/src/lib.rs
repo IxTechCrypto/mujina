@@ -3,6 +3,8 @@
 
 pub mod bm1370;
 pub mod chip_tuner;
+#[cfg(feature = "esp32s3")]
+pub mod hud_render;
 pub mod hw_pins;
 #[cfg(feature = "esp32s3")]
 pub mod i2c_bus;
