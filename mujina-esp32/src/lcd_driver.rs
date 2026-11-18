@@ -84,7 +84,7 @@ impl St7789Panel {
             esp!(esp_lcd_panel_init(panel))?;
             esp!(esp_lcd_panel_invert_color(panel, true))?;
             esp!(esp_lcd_panel_swap_xy(panel, true))?;
-            esp!(esp_lcd_panel_mirror(panel, true, false))?;
+            esp!(esp_lcd_panel_mirror(panel, false, true))?;
             esp!(esp_lcd_panel_set_gap(panel, 0, 35))?;
             esp!(esp_lcd_panel_disp_on_off(panel, true))?;
 
@@ -112,11 +112,10 @@ impl St7789Panel {
     }
 }
 
-/// Pack 8-bit RGB into big-endian RGB565 for ST7789 i80 transfer.
+/// Pack 8-bit RGB into native RGB565 for ST7789 i80 transfer.
 #[inline]
 pub const fn rgb565(r: u8, g: u8, b: u8) -> u16 {
-    let v = (((r as u16) & 0xF8) << 8) | (((g as u16) & 0xFC) << 3) | ((b as u16) >> 3);
-    v.swap_bytes()
+    (((r as u16) & 0xF8) << 8) | (((g as u16) & 0xFC) << 3) | ((b as u16) >> 3)
 }
 
 /// Fill a rectangle in the 320x170 RGB565 framebuffer.
