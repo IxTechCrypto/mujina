@@ -93,5 +93,37 @@ class PatchAutotuneTests(unittest.TestCase):
         self.assertEqual(store["profile"], "quiet")
 
 
+class PsuProxyAndTempsTests(unittest.TestCase):
+    def test_extract_board_preserves_per_chip_temperatures_and_input_w(self):
+        board = {
+            "name": "nerdqx-1",
+            "model": "NerdQX",
+            "temperatures": [
+                {"name": "asic", "temperature_c": 61.1},
+                {"name": "asic-0", "temperature_c": 60.1},
+                {"name": "asic-1", "temperature_c": 48.6},
+                {"name": "vr", "temperature_c": 44.0},
+            ],
+            "powers": [
+                {"name": "input", "voltage_v": 12.3, "power_w": 142.0},
+                {"name": "core", "voltage_v": 1.25, "power_w": 130.0},
+            ],
+        }
+        out = dashboard._extract_board(board, [board], 7_670_000_000_000, False)
+        self.assertEqual(out["input_w"], 142.0)
+        self.assertEqual(len(out["temperatures"]), 4)
+
+    def test_psu_helpers_forward_status_and_body(self):
+        class _PsuResp:
+            status = 200
+            def read(self): return b'{"preset":"1A"}'
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        with mock.patch.object(dashboard.urllib.request, "urlopen", return_value=_PsuResp()):
+            self.assertEqual(dashboard.fetch_psu("nerdqx-1"), (200, b'{"preset":"1A"}'))
+            self.assertEqual(dashboard.patch_psu("nerdqx-1", {"fuse_rating_a": 15}), (200, b'{"preset":"1A"}'))
+
+
 if __name__ == "__main__":
     unittest.main()

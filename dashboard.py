@@ -82,6 +82,38 @@ def patch_tuning(board, payload):
         return False, str(e)
 
 
+def fetch_psu(board):
+    """Fetch a board's PSU/cooling envelope from mujina-minerd."""
+    if not board:
+        return 400, json.dumps({"error": "board required"}).encode()
+    url = f"{API_ROOT}/boards/{urllib.parse.quote(board)}/psu"
+    try:
+        with urllib.request.urlopen(url, timeout=4) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+    except Exception as e:
+        return 502, json.dumps({"error": str(e)}).encode()
+
+
+def patch_psu(board, payload):
+    """Forward a PSU/cooling configuration patch to mujina-minerd."""
+    if not board:
+        return 400, json.dumps({"error": "board required"}).encode()
+    url = f"{API_ROOT}/boards/{urllib.parse.quote(board)}/psu"
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode(), method="PATCH",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+    except Exception as e:
+        return 502, json.dumps({"error": str(e)}).encode()
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 AUTOTUNE_PATH = os.path.join(HERE, "mujina-autotune.json")
 _AUTOTUNE_LOCK = threading.Lock()
@@ -381,6 +413,7 @@ def _extract_board(board, all_boards, miner_hashrate_hs, record):
         "core_w": core_w,
         "core_a": _pick(powers, "core", "current_a"),
         "input_v": _pick(powers, "input", "voltage_v"),
+        "input_w": _pick(powers, "input", "power_w"),
         "efficiency_jth": (
             round(core_w / (bhr_ghs / 1000), 2)
             if core_w and bhr_ghs and bhr_ghs > 0
@@ -388,6 +421,7 @@ def _extract_board(board, all_boards, miner_hashrate_hs, record):
         ),
         "asic_c": _pick(temps, "asic", "temperature_c"),
         "vr_c": _pick(temps, "vr", "temperature_c"),
+        "temperatures": temps,
         # Per-ASIC breakdown, flattened across the board's threads. Only
         # chains whose silicon identifies the chip that found each nonce
         # report this, so single-chip boards give an empty list and the UI
@@ -682,6 +716,11 @@ class H(http.server.BaseHTTPRequestHandler):
                 self._send(404, json.dumps({"error": f"autotune not found for board {board}"}).encode())
         elif self.path.startswith("/minersettings"):
             self._send(200, json.dumps(fetch_settings() or {}).encode())
+        elif self.path.startswith("/api/v0/boards/") and self.path.split("?")[0].endswith("/psu"):
+            clean = self.path.split("?")[0]
+            board = urllib.parse.unquote(clean.split("/boards/")[1].split("/")[0])
+            status, body = fetch_psu(board)
+            self._send(status, body)
         elif self.path.startswith("/nano3s-detail") or self.path.startswith("/api/v0/"):
             self._send(404, json.dumps({"error": "endpoint not available on host proxy"}).encode())
         elif self.path.startswith("/logs"):
@@ -790,6 +829,10 @@ class H(http.server.BaseHTTPRequestHandler):
 
         if action == "autotune" or clean_path.startswith("/autotune"):
             ok, detail = patch_autotune(board, req)
+        elif action == "psu":
+            status, body = patch_psu(board, req)
+            self._send(status, body)
+            return
         elif action == "tuning" or clean_path.startswith("/tuning"):
             payload = {}
             for k in ("frequency_mhz", "core_voltage_mv"):
