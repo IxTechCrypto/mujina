@@ -8,10 +8,16 @@ publish = false
 # Standalone: not part of the parent mujina workspace.
 [workspace]
 
+[[bin]]
+name = "mujina-esp32"
+path = "src/main.rs"
+required-features = ["esp32s3"]
+
 [features]
 default = []
-# Enables the ESP-IDF target glue (needs the xtensa-esp32s3-espidf toolchain). Stub for Phase 2.
-esp32s3 = ["dep:esp-idf-svc"]
+# Enables the ESP-IDF target glue (needs the xtensa-esp32s3-espidf toolchain).
+esp32s3 = ["dep:esp-idf-svc", "dep:log"]
 
 [dependencies]
 esp-idf-svc = { version = "0.51", optional = true }
+log = { version = "0.4", optional = true }

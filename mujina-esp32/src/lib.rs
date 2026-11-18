@@ -3,6 +3,8 @@
 
 pub mod chip_tuner;
 pub mod hw_pins;
+#[cfg(feature = "esp32s3")]
+pub mod lcd_driver;
 pub mod lcd_hud;
 pub mod power_cooling;
 
