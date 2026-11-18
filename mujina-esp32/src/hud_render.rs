@@ -6,7 +6,7 @@ use crate::lcd_driver::{draw_ring, fill_rect, rgb565};
 use crate::lcd_hud::{CutoffDial, Rect, Screen, ScreenLayout, BOOT_SPLASH_LAYOUT, HEADER_HEIGHT};
 
 // Palette (deep obsidian + amber/cyan telemetry accents)
-const BG_OBSIDIAN: u16 = rgb565(10, 14, 20);
+const BG_OBSIDIAN: u16 = rgb565(0, 0, 0);
 const BG_HEADER: u16 = rgb565(15, 21, 30);
 const BG_CARD: u16 = rgb565(18, 26, 38);
 const BORDER_DIM: u16 = rgb565(36, 50, 68);
