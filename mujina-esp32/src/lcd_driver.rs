@@ -50,7 +50,7 @@ impl St7789Panel {
             bus_config.clk_src = sys::soc_periph_lcd_clk_src_t_LCD_CLK_SRC_DEFAULT;
             bus_config.data_gpio_nums = data_gpio_nums;
             bus_config.bus_width = 8;
-            bus_config.max_transfer_bytes = (LCD_WIDTH as usize) * 40 * 2;
+            bus_config.max_transfer_bytes = (LCD_WIDTH as usize) * (LCD_HEIGHT as usize) * 2;
             bus_config.psram_trans_align = 64;
             bus_config.sram_trans_align = 4;
 
