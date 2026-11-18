@@ -1,11 +1,16 @@
-//! NerdQX (ESP32-S3R8) portable firmware logic. `no_std` unless testing.
-#![cfg_attr(not(test), no_std)]
+//! NerdQX (ESP32-S3R8) portable firmware logic. `no_std` unless testing or targeting ESP-IDF.
+#![cfg_attr(not(any(test, feature = "esp32s3")), no_std)]
 
+pub mod bm1370;
 pub mod chip_tuner;
 pub mod hw_pins;
 #[cfg(feature = "esp32s3")]
+pub mod i2c_bus;
+#[cfg(feature = "esp32s3")]
 pub mod lcd_driver;
 pub mod lcd_hud;
+#[cfg(feature = "esp32s3")]
+pub mod net_web;
 pub mod power_cooling;
 
 #[cfg(test)]

@@ -1,0 +1,429 @@
+//! ESP-IDF Wi-Fi, embedded HTTP API, and Stratum V1 client for NerdQX (ESP32-S3).
+
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufRead, BufReader, Write as IoWrite};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use esp_idf_svc::eventloop::EspSystemEventLoop;
+use esp_idf_svc::hal::modem::Modem;
+use esp_idf_svc::http::server::{Configuration as HttpConfig, EspHttpServer};
+use esp_idf_svc::http::Method;
+use esp_idf_svc::io::{EspIOError, Write as EspWrite};
+use esp_idf_svc::nvs::EspDefaultNvsPartition;
+use esp_idf_svc::sys::EspError;
+use esp_idf_svc::wifi::{
+    AccessPointConfiguration, AuthMethod, BlockingWifi, ClientConfiguration, Configuration,
+    EspWifi,
+};
+
+/// Default fallback SoftAP SSID when no Wi-Fi credentials are configured.
+pub const FALLBACK_AP_SSID: &str = "Mujina-NerdQX";
+
+/// Live miner telemetry shared between the mining loop, HUD, and HTTP API.
+#[derive(Debug, Clone)]
+pub struct LiveTelemetry {
+    pub hashrate_ghs: f32,
+    pub chip_hashrates_ghs: [f32; 4],
+    pub chip_temps_c: [Option<f32>; 4],
+    pub vr_temp_c: f32,
+    pub vin_v: f32,
+    pub pin_w: f32,
+    pub fan_rpm: [Option<u16>; 2],
+    pub psu_preset: &'static str,
+    pub psu_budget_w: f32,
+    pub ip_addr: String,
+    pub shares_accepted: u64,
+}
+
+impl Default for LiveTelemetry {
+    fn default() -> Self {
+        Self {
+            hashrate_ghs: 0.0,
+            chip_hashrates_ghs: [0.0; 4],
+            chip_temps_c: [None; 4],
+            vr_temp_c: 0.0,
+            vin_v: 0.0,
+            pin_w: 0.0,
+            fan_rpm: [None; 2],
+            psu_preset: "stock",
+            psu_budget_w: 144.0,
+            ip_addr: String::from("0.0.0.0"),
+            shares_accepted: 0,
+        }
+    }
+}
+
+/// Thread-safe handle to [`LiveTelemetry`].
+pub type SharedTelemetry = Arc<Mutex<LiveTelemetry>>;
+
+/// Create a new [`SharedTelemetry`] initialized with defaults.
+pub fn new_shared_telemetry() -> SharedTelemetry {
+    Arc::new(Mutex::new(LiveTelemetry::default()))
+}
+
+/// Connect to Wi-Fi in STA mode using `ssid`/`password`, or fall back to SoftAP
+/// (`Mujina-NerdQX`) if `ssid` is empty or STA connection fails.
+///
+/// Returns the active [`BlockingWifi`] handle (keep alive for the lifetime of the
+/// network stack) and the assigned IPv4 address string.
+pub fn connect_wifi(
+    modem: Modem,
+    sysloop: EspSystemEventLoop,
+    nvs: EspDefaultNvsPartition,
+    ssid: &str,
+    password: &str,
+) -> Result<(BlockingWifi<EspWifi<'static>>, String), EspError> {
+    let esp_wifi = EspWifi::new(modem, sysloop.clone(), Some(nvs))?;
+    let mut wifi = BlockingWifi::wrap(esp_wifi, sysloop)?;
+
+    if !ssid.is_empty() {
+        let auth_method = if password.is_empty() {
+            AuthMethod::None
+        } else {
+            AuthMethod::WPA2Personal
+        };
+        let sta_cfg = ClientConfiguration {
+            ssid: ssid.try_into().unwrap_or_default(),
+            password: password.try_into().unwrap_or_default(),
+            auth_method,
+            ..Default::default()
+        };
+        wifi.set_configuration(&Configuration::Client(sta_cfg))?;
+        wifi.start()?;
+        match wifi.connect().and_then(|()| wifi.wait_netif_up()) {
+            Ok(()) => {
+                let ip = wifi.wifi().sta_netif().get_ip_info()?.ip.to_string();
+                log::info!("Wi-Fi STA connected: {ip}");
+                return Ok((wifi, ip));
+            }
+            Err(e) => {
+                log::warn!("Wi-Fi STA failed ({e:?}), falling back to AP {FALLBACK_AP_SSID}");
+                let _ = wifi.stop();
+            }
+        }
+    }
+
+    let ap_cfg = AccessPointConfiguration {
+        ssid: FALLBACK_AP_SSID.try_into().unwrap_or_default(),
+        auth_method: AuthMethod::None,
+        ..Default::default()
+    };
+    wifi.set_configuration(&Configuration::AccessPoint(ap_cfg))?;
+    wifi.start()?;
+    wifi.wait_netif_up()?;
+    let ip = wifi.wifi().ap_netif().get_ip_info()?.ip.to_string();
+    log::info!("Wi-Fi SoftAP active ({FALLBACK_AP_SSID}): {ip}");
+    Ok((wifi, ip))
+}
+
+/// Start the embedded HTTP server exposing Mujina v0 API endpoints and a compact status page.
+pub fn start_http_server(
+    telemetry: SharedTelemetry,
+) -> Result<EspHttpServer<'static>, EspIOError> {
+    let mut server = EspHttpServer::new(&HttpConfig::default())?;
+
+    let t_miner = Arc::clone(&telemetry);
+    server.fn_handler::<EspIOError, _>("/api/v0/miner", Method::Get, move |req| {
+        let snap = t_miner
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let body = format_miner_json(&snap);
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "application/json")],
+        )?;
+        resp.write_all(body.as_bytes())?;
+        Ok(())
+    })?;
+
+    let t_psu = Arc::clone(&telemetry);
+    server.fn_handler::<EspIOError, _>("/api/v0/boards/nerdqx/psu", Method::Get, move |req| {
+        let (preset, budget_w, vin_v, pin_w) = t_psu
+            .lock()
+            .map(|g| (g.psu_preset, g.psu_budget_w, g.vin_v, g.pin_w))
+            .unwrap_or(("stock", 144.0, 0.0, 0.0));
+        let body = format!(
+            "{{\"board\":\"nerdqx\",\"preset\":\"{preset}\",\"budget_w\":{budget_w:.1},\"vin_v\":{vin_v:.2},\"pin_w\":{pin_w:.1}}}"
+        );
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "application/json")],
+        )?;
+        resp.write_all(body.as_bytes())?;
+        Ok(())
+    })?;
+
+    let t_root = telemetry;
+    server.fn_handler::<EspIOError, _>("/", Method::Get, move |req| {
+        let snap = t_root
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let body = format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>Mujina NerdQX</title></head>\
+             <body style=\"font-family:monospace;background:#0a0e14;color:#e2e8f0;padding:16px\">\
+             <h2>Mujina NerdQX</h2>\
+             <p>Hashrate: {:.1} GH/s | Power: {:.1} W ({:.2} V) | VR: {:.1} C | Shares: {}</p>\
+             <p>PSU: {} ({:.0} W) | IP: {}</p>\
+             <p><a style=\"color:#38bdf8\" href=\"/api/v0/miner\">/api/v0/miner</a> | \
+             <a style=\"color:#38bdf8\" href=\"/api/v0/boards/nerdqx/psu\">/api/v0/boards/nerdqx/psu</a></p>\
+             </body></html>",
+            snap.hashrate_ghs,
+            snap.pin_w,
+            snap.vin_v,
+            snap.vr_temp_c,
+            snap.shares_accepted,
+            snap.psu_preset,
+            snap.psu_budget_w,
+            snap.ip_addr,
+        );
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "text/html; charset=utf-8")],
+        )?;
+        resp.write_all(body.as_bytes())?;
+        Ok(())
+    })?;
+
+    Ok(server)
+}
+
+fn fmt_opt_f32(v: Option<f32>) -> String {
+    match v {
+        Some(x) if x.is_finite() => format!("{x:.1}"),
+        _ => String::from("null"),
+    }
+}
+
+fn fmt_opt_u16(v: Option<u16>) -> String {
+    match v {
+        Some(x) => x.to_string(),
+        None => String::from("null"),
+    }
+}
+
+fn format_miner_json(t: &LiveTelemetry) -> String {
+    let mut s = String::with_capacity(320);
+    let _ = write!(
+        s,
+        "{{\"board\":\"nerdqx\",\"hashrate_ghs\":{:.2},\
+         \"chip_hashrates_ghs\":[{:.2},{:.2},{:.2},{:.2}],\
+         \"chip_temps_c\":[{},{},{},{}],\
+         \"vr_temp_c\":{:.1},\"vin_v\":{:.2},\"pin_w\":{:.1},\
+         \"fan_rpm\":[{},{}],\
+         \"psu_preset\":\"{}\",\"ip_addr\":\"{}\",\"shares_accepted\":{}}}",
+        t.hashrate_ghs,
+        t.chip_hashrates_ghs[0],
+        t.chip_hashrates_ghs[1],
+        t.chip_hashrates_ghs[2],
+        t.chip_hashrates_ghs[3],
+        fmt_opt_f32(t.chip_temps_c[0]),
+        fmt_opt_f32(t.chip_temps_c[1]),
+        fmt_opt_f32(t.chip_temps_c[2]),
+        fmt_opt_f32(t.chip_temps_c[3]),
+        t.vr_temp_c,
+        t.vin_v,
+        t.pin_w,
+        fmt_opt_u16(t.fan_rpm[0]),
+        fmt_opt_u16(t.fan_rpm[1]),
+        t.psu_preset,
+        t.ip_addr,
+        t.shares_accepted,
+    );
+    s
+}
+
+/// Parsed Stratum V1 `mining.notify` job parameters.
+#[derive(Debug, Clone)]
+pub struct StratumJob {
+    pub job_id: String,
+    pub prevhash: String,
+    pub coinb1: String,
+    pub coinb2: String,
+    pub version: String,
+    pub nbits: String,
+    pub ntime: String,
+    pub clean_jobs: bool,
+}
+
+/// Incoming Stratum V1 message decoded from a JSON-RPC line.
+#[derive(Debug, Clone)]
+pub enum StratumEvent {
+    Notify(StratumJob),
+    SetDifficulty(f64),
+    Response { id: u64, accepted: bool },
+    Raw(String),
+}
+
+/// Minimal Stratum V1 TCP JSON-RPC line client.
+pub struct StratumClient {
+    writer: TcpStream,
+    reader: BufReader<TcpStream>,
+    next_id: u64,
+}
+
+impl StratumClient {
+    /// Connect to a Stratum V1 pool (`host:port`) with connect and read timeouts.
+    pub fn connect(addr: &str, timeout: Duration) -> io::Result<Self> {
+        let sock = addr
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no socket address"))?;
+        let stream = TcpStream::connect_timeout(&sock, timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        let reader = BufReader::new(stream.try_clone()?);
+        Ok(Self {
+            writer: stream,
+            reader,
+            next_id: 1,
+        })
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        id
+    }
+
+    fn send_line(&mut self, line: &str) -> io::Result<()> {
+        self.writer.write_all(line.as_bytes())?;
+        self.writer.write_all(b"\n")?;
+        self.writer.flush()
+    }
+
+    /// Send `mining.subscribe` and return the JSON-RPC request ID.
+    pub fn subscribe(&mut self, user_agent: &str) -> io::Result<u64> {
+        let id = self.alloc_id();
+        let msg = format!(
+            "{{\"id\":{id},\"method\":\"mining.subscribe\",\"params\":[\"{user_agent}\"]}}"
+        );
+        self.send_line(&msg)?;
+        Ok(id)
+    }
+
+    /// Send `mining.authorize` and return the JSON-RPC request ID.
+    pub fn authorize(&mut self, worker: &str, password: &str) -> io::Result<u64> {
+        let id = self.alloc_id();
+        let msg = format!(
+            "{{\"id\":{id},\"method\":\"mining.authorize\",\"params\":[\"{worker}\",\"{password}\"]}}"
+        );
+        self.send_line(&msg)?;
+        Ok(id)
+    }
+
+    /// Send `mining.submit` and return the JSON-RPC request ID.
+    pub fn submit(
+        &mut self,
+        worker: &str,
+        job_id: &str,
+        extranonce2: &str,
+        ntime: &str,
+        nonce: &str,
+    ) -> io::Result<u64> {
+        let id = self.alloc_id();
+        let msg = format!(
+            "{{\"id\":{id},\"method\":\"mining.submit\",\"params\":[\"{worker}\",\"{job_id}\",\"{extranonce2}\",\"{ntime}\",\"{nonce}\"]}}"
+        );
+        self.send_line(&msg)?;
+        Ok(id)
+    }
+
+    /// Read and decode one JSON-RPC line. Returns `Ok(None)` on read timeout.
+    pub fn poll_event(&mut self) -> io::Result<Option<StratumEvent>> {
+        let mut line = String::new();
+        match self.reader.read_line(&mut line) {
+            Ok(0) => Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "stratum connection closed",
+            )),
+            Ok(_) => Ok(Some(parse_stratum_line(line.trim()))),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn parse_stratum_line(line: &str) -> StratumEvent {
+    if line.contains("\"mining.notify\"") {
+        if let Some(job) = parse_notify_job(line) {
+            return StratumEvent::Notify(job);
+        }
+    } else if line.contains("\"mining.set_difficulty\"") {
+        if let Some(params) = extract_bracket_slice(line, "\"params\"") {
+            if let Ok(diff) = params.trim().parse::<f64>() {
+                return StratumEvent::SetDifficulty(diff);
+            }
+        }
+    } else if let Some(id) = extract_u64_field(line, "\"id\"") {
+        let accepted = line.contains("\"result\":true") || line.contains("\"result\": true");
+        return StratumEvent::Response { id, accepted };
+    }
+    StratumEvent::Raw(line.to_string())
+}
+
+fn extract_u64_field(line: &str, key: &str) -> Option<u64> {
+    let idx = line.find(key)? + key.len();
+    let rest = line[idx..].trim_start().strip_prefix(':')?.trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+fn extract_bracket_slice<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let idx = line.find(key)? + key.len();
+    let start = line[idx..].find('[')? + idx + 1;
+    let end = line[start..].rfind(']')? + start;
+    Some(&line[start..end])
+}
+
+fn parse_notify_job(line: &str) -> Option<StratumJob> {
+    let params = extract_bracket_slice(line, "\"params\"")?;
+    let mut strings = Vec::with_capacity(8);
+    let mut in_str = false;
+    let mut depth = 0usize;
+    let mut cur = String::new();
+
+    for ch in params.chars() {
+        match ch {
+            '[' if !in_str => depth += 1,
+            ']' if !in_str => depth = depth.saturating_sub(1),
+            '"' if depth == 0 => {
+                if in_str {
+                    strings.push(core::mem::take(&mut cur));
+                }
+                in_str = !in_str;
+            }
+            c if in_str && depth == 0 => cur.push(c),
+            _ => {}
+        }
+    }
+
+    if strings.len() < 7 {
+        return None;
+    }
+
+    let clean_jobs = params.trim_end().ends_with("true");
+    Some(StratumJob {
+        job_id: strings[0].clone(),
+        prevhash: strings[1].clone(),
+        coinb1: strings[2].clone(),
+        coinb2: strings[3].clone(),
+        version: strings[4].clone(),
+        nbits: strings[5].clone(),
+        ntime: strings[6].clone(),
+        clean_jobs,
+    })
+}
