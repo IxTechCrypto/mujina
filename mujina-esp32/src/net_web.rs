@@ -11,7 +11,7 @@ use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::http::server::{Configuration as HttpConfig, EspHttpServer};
 use esp_idf_svc::http::Method;
 use esp_idf_svc::io::{EspIOError, Write as EspWrite};
-use esp_idf_svc::nvs::EspDefaultNvsPartition;
+use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use esp_idf_svc::sys::EspError;
 use esp_idf_svc::wifi::{
     AccessPointConfiguration, AuthMethod, BlockingWifi, ClientConfiguration, Configuration,
@@ -20,6 +20,82 @@ use esp_idf_svc::wifi::{
 
 /// Default fallback SoftAP SSID when no Wi-Fi credentials are configured.
 pub const FALLBACK_AP_SSID: &str = "Mujina-NerdQX";
+
+const NVS_NAMESPACE: &str = "mujina";
+const DEFAULT_POOL_HOST: &str = "parasite.wtf";
+const DEFAULT_POOL_PORT: u16 = 42069;
+const DEFAULT_POOL_PASS: &str = "x";
+const AP_MODE_IP: &str = "192.168.71.1";
+
+/// Persistent Wi-Fi and Stratum pool configuration stored in ESP-IDF NVS.
+#[derive(Clone, Debug, Default)]
+pub struct DeviceConfig {
+    pub wifi_ssid: String,
+    pub wifi_pass: String,
+    pub pool_host: String,
+    pub pool_port: u16,
+    pub pool_user: String,
+    pub pool_pass: String,
+}
+
+fn nvs_get_string(nvs: &EspNvs<NvsDefault>, key: &str) -> Option<String> {
+    let mut buf = [0u8; 256];
+    nvs.get_str(key, &mut buf).ok().flatten().map(str::to_owned)
+}
+
+/// Load [`DeviceConfig`] from the `"mujina"` NVS namespace, applying defaults
+/// for unset pool fields (`parasite.wtf:42069`, password `"x"`).
+pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
+    let default_cfg = DeviceConfig {
+        wifi_ssid: String::new(),
+        wifi_pass: String::new(),
+        pool_host: String::from(DEFAULT_POOL_HOST),
+        pool_port: DEFAULT_POOL_PORT,
+        pool_user: String::new(),
+        pool_pass: String::from(DEFAULT_POOL_PASS),
+    };
+
+    let Ok(store) = EspNvs::<NvsDefault>::new(nvs.clone(), NVS_NAMESPACE, false) else {
+        return default_cfg;
+    };
+
+    let wifi_ssid = nvs_get_string(&store, "wifi_ssid").unwrap_or_default();
+    let wifi_pass = nvs_get_string(&store, "wifi_pass").unwrap_or_default();
+    let pool_host = nvs_get_string(&store, "pool_host")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| String::from(DEFAULT_POOL_HOST));
+    let pool_port = store
+        .get_u16("pool_port")
+        .ok()
+        .flatten()
+        .filter(|&p| p != 0)
+        .unwrap_or(DEFAULT_POOL_PORT);
+    let pool_user = nvs_get_string(&store, "pool_user").unwrap_or_default();
+    let pool_pass = nvs_get_string(&store, "pool_pass")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| String::from(DEFAULT_POOL_PASS));
+
+    DeviceConfig {
+        wifi_ssid,
+        wifi_pass,
+        pool_host,
+        pool_port,
+        pool_user,
+        pool_pass,
+    }
+}
+
+/// Persist [`DeviceConfig`] into the `"mujina"` NVS namespace.
+pub fn save_config_nvs(nvs: &EspDefaultNvsPartition, cfg: &DeviceConfig) -> Result<(), EspError> {
+    let mut store = EspNvs::<NvsDefault>::new(nvs.clone(), NVS_NAMESPACE, true)?;
+    store.set_str("wifi_ssid", &cfg.wifi_ssid)?;
+    store.set_str("wifi_pass", &cfg.wifi_pass)?;
+    store.set_str("pool_host", &cfg.pool_host)?;
+    store.set_u16("pool_port", cfg.pool_port)?;
+    store.set_str("pool_user", &cfg.pool_user)?;
+    store.set_str("pool_pass", &cfg.pool_pass)?;
+    Ok(())
+}
 
 /// Live miner telemetry shared between the mining loop, HUD, and HTTP API.
 #[derive(Debug, Clone)]
@@ -118,11 +194,13 @@ pub fn connect_wifi(
     Ok((wifi, ip))
 }
 
-/// Start the embedded HTTP server exposing Mujina v0 API endpoints and a compact status page.
+/// Start the embedded HTTP server exposing Mujina v0 API endpoints, setup provisioning,
+/// and a compact status page.
 pub fn start_http_server(
     telemetry: SharedTelemetry,
-) -> Result<EspHttpServer<'static>, EspIOError> {
-    let mut server = EspHttpServer::new(&HttpConfig::default())?;
+    nvs: EspDefaultNvsPartition,
+) -> Result<EspHttpServer<'static>, EspError> {
+    let mut server = EspHttpServer::new(&HttpConfig::default()).map_err(|e| e.0)?;
 
     let t_miner = Arc::clone(&telemetry);
     server.fn_handler::<EspIOError, _>("/api/v0/miner", Method::Get, move |req| {
@@ -158,30 +236,87 @@ pub fn start_http_server(
         Ok(())
     })?;
 
+    let nvs_setup = nvs.clone();
+    server.fn_handler::<EspIOError, _>("/setup", Method::Get, move |req| {
+        let cfg = load_config_nvs(&nvs_setup);
+        let body = render_setup_html(&cfg);
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "text/html; charset=utf-8")],
+        )?;
+        resp.write_all(body.as_bytes())?;
+        Ok(())
+    })?;
+
+    let nvs_post = nvs.clone();
+    server.fn_handler::<EspIOError, _>("/api/v0/setup", Method::Post, move |mut req| {
+        let mut raw = Vec::with_capacity(512);
+        let mut buf = [0u8; 256];
+        while raw.len() < 2048 {
+            match req.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let take = n.min(2048 - raw.len());
+                    raw.extend_from_slice(&buf[..take]);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+
+        let body_str = String::from_utf8_lossy(&raw);
+        let cfg = parse_setup_form(&body_str, load_config_nvs(&nvs_post));
+        save_config_nvs(&nvs_post, &cfg)?;
+
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "text/html; charset=utf-8")],
+        )?;
+        resp.write_all(
+            b"<!doctype html><html><head><meta charset=\"utf-8\"><title>Mujina NerdQX</title></head>\
+              <body style=\"font-family:monospace;background:#0a0e14;color:#e2e8f0;padding:24px\">\
+              <h2>Saved! Rebooting NerdQX...</h2></body></html>",
+        )?;
+
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            esp_idf_svc::hal::reset::restart();
+        });
+        Ok(())
+    })?;
+
     let t_root = telemetry;
+    let nvs_root = nvs;
     server.fn_handler::<EspIOError, _>("/", Method::Get, move |req| {
         let snap = t_root
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default();
-        let body = format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"><title>Mujina NerdQX</title></head>\
-             <body style=\"font-family:monospace;background:#0a0e14;color:#e2e8f0;padding:16px\">\
-             <h2>Mujina NerdQX</h2>\
-             <p>Hashrate: {:.1} GH/s | Power: {:.1} W ({:.2} V) | VR: {:.1} C | Shares: {}</p>\
-             <p>PSU: {} ({:.0} W) | IP: {}</p>\
-             <p><a style=\"color:#38bdf8\" href=\"/api/v0/miner\">/api/v0/miner</a> | \
-             <a style=\"color:#38bdf8\" href=\"/api/v0/boards/nerdqx/psu\">/api/v0/boards/nerdqx/psu</a></p>\
-             </body></html>",
-            snap.hashrate_ghs,
-            snap.pin_w,
-            snap.vin_v,
-            snap.vr_temp_c,
-            snap.shares_accepted,
-            snap.psu_preset,
-            snap.psu_budget_w,
-            snap.ip_addr,
-        );
+        let body = if snap.ip_addr == AP_MODE_IP {
+            let cfg = load_config_nvs(&nvs_root);
+            render_setup_html(&cfg)
+        } else {
+            format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>Mujina NerdQX</title></head>\
+                 <body style=\"font-family:monospace;background:#0a0e14;color:#e2e8f0;padding:16px\">\
+                 <h2>Mujina NerdQX</h2>\
+                 <p>Hashrate: {:.1} GH/s | Power: {:.1} W ({:.2} V) | VR: {:.1} C | Shares: {}</p>\
+                 <p>PSU: {} ({:.0} W) | IP: {}</p>\
+                 <p><a style=\"color:#38bdf8\" href=\"/setup\">Wi-Fi &amp; Pool Setup</a> | \
+                 <a style=\"color:#38bdf8\" href=\"/api/v0/miner\">/api/v0/miner</a> | \
+                 <a style=\"color:#38bdf8\" href=\"/api/v0/boards/nerdqx/psu\">/api/v0/boards/nerdqx/psu</a></p>\
+                 </body></html>",
+                snap.hashrate_ghs,
+                snap.pin_w,
+                snap.vin_v,
+                snap.vr_temp_c,
+                snap.shares_accepted,
+                snap.psu_preset,
+                snap.psu_budget_w,
+                snap.ip_addr,
+            )
+        };
         let mut resp = req.into_response(
             200,
             Some("OK"),
@@ -192,6 +327,138 @@ pub fn start_http_server(
     })?;
 
     Ok(server)
+}
+
+fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn render_setup_html(cfg: &DeviceConfig) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>Mujina NerdQX Setup</title>\
+         <style>\
+         body{{font-family:monospace;background:#0a0e14;color:#e2e8f0;margin:0;padding:24px}}\
+         .card{{max-width:440px;margin:0 auto;background:#111827;border:1px solid #1f2937;border-radius:8px;padding:20px}}\
+         h2{{margin:0 0 16px;color:#38bdf8}}\
+         label{{display:block;margin:10px 0 4px;font-size:13px;color:#94a3b8}}\
+         input{{width:100%;box-sizing:border-box;padding:8px 10px;background:#0a0e14;color:#e2e8f0;border:1px solid #334155;border-radius:4px;font-family:monospace}}\
+         button{{margin-top:18px;width:100%;padding:10px;background:#0284c7;color:#fff;border:0;border-radius:4px;font-family:monospace;font-weight:bold;cursor:pointer}}\
+         </style></head><body><div class=\"card\">\
+         <h2>Mujina NerdQX Setup</h2>\
+         <form method=\"POST\" action=\"/api/v0/setup\" enctype=\"application/x-www-form-urlencoded\">\
+         <label for=\"wifi_ssid\">Wi-Fi SSID</label>\
+         <input id=\"wifi_ssid\" name=\"wifi_ssid\" value=\"{}\" required>\
+         <label for=\"wifi_pass\">Wi-Fi Password</label>\
+         <input id=\"wifi_pass\" name=\"wifi_pass\" type=\"password\" value=\"{}\">\
+         <label for=\"pool_host\">Pool Host</label>\
+         <input id=\"pool_host\" name=\"pool_host\" value=\"{}\" required>\
+         <label for=\"pool_port\">Pool Port</label>\
+         <input id=\"pool_port\" name=\"pool_port\" type=\"number\" min=\"1\" max=\"65535\" value=\"{}\" required>\
+         <label for=\"pool_user\">Pool User (BTC Address / Worker)</label>\
+         <input id=\"pool_user\" name=\"pool_user\" value=\"{}\">\
+         <label for=\"pool_pass\">Pool Password</label>\
+         <input id=\"pool_pass\" name=\"pool_pass\" value=\"{}\">\
+         <button type=\"submit\">Save &amp; Reboot</button>\
+         </form></div></body></html>",
+        html_escape(&cfg.wifi_ssid),
+        html_escape(&cfg.wifi_pass),
+        html_escape(&cfg.pool_host),
+        cfg.pool_port,
+        html_escape(&cfg.pool_user),
+        html_escape(&cfg.pool_pass),
+    )
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_setup_form(body: &str, mut cfg: DeviceConfig) -> DeviceConfig {
+    for pair in body.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = match pair.split_once('=') {
+            Some((k, v)) => (percent_decode(k), percent_decode(v)),
+            None => (percent_decode(pair), String::new()),
+        };
+        match k.as_str() {
+            "wifi_ssid" => cfg.wifi_ssid = v,
+            "wifi_pass" => cfg.wifi_pass = v,
+            "pool_host" => {
+                let trimmed = v.trim();
+                cfg.pool_host = if trimmed.is_empty() {
+                    String::from(DEFAULT_POOL_HOST)
+                } else {
+                    trimmed.to_owned()
+                };
+            }
+            "pool_port" => {
+                cfg.pool_port = v
+                    .trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|&p| p != 0)
+                    .unwrap_or(DEFAULT_POOL_PORT);
+            }
+            "pool_user" => cfg.pool_user = v.trim().to_owned(),
+            "pool_pass" => {
+                cfg.pool_pass = if v.is_empty() {
+                    String::from(DEFAULT_POOL_PASS)
+                } else {
+                    v
+                };
+            }
+            _ => {}
+        }
+    }
+    cfg
 }
 
 fn fmt_opt_f32(v: Option<f32>) -> String {

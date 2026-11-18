@@ -1,7 +1,7 @@
 //! NerdQX standalone embedded firmware entrypoint (ESP32-S3 / LilyGO T-Display-S3).
 
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::peripherals::Peripherals;
@@ -13,7 +13,10 @@ use mujina_esp32::hud_render::{draw_boot_splash, draw_main_hud};
 use mujina_esp32::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use mujina_esp32::i2c_bus::NerdqxI2c;
 use mujina_esp32::lcd_driver::{rgb565, St7789Panel};
-use mujina_esp32::net_web::{connect_wifi, new_shared_telemetry, start_http_server};
+use mujina_esp32::net_web::{
+    connect_wifi, load_config_nvs, new_shared_telemetry, start_http_server, StratumClient,
+    StratumEvent, StratumJob,
+};
 
 const BOOT_SPLASH_FRAMES: u32 = 30;
 const BOOT_SPLASH_FRAME_MS: u64 = 40;
@@ -21,6 +24,28 @@ const MAIN_LOOP_PERIOD_MS: u64 = 250;
 const DEFAULT_VCORE_MV: u16 = 1150;
 const DEFAULT_FAN_DUTY_PCT: u8 = 65;
 const DEFAULT_ASIC_FREQ_MHZ: u16 = 495;
+const STRATUM_TIMEOUT_MS: u64 = 500;
+const STRATUM_USER_AGENT: &str = "mujina-esp32/0.1";
+
+fn parse_hex_u32(s: &str) -> u32 {
+    u32::from_str_radix(s.trim(), 16).unwrap_or(0)
+}
+
+fn parse_hex_32(s: &str) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let bytes = s.trim().as_bytes();
+    for (i, slot) in out.iter_mut().enumerate() {
+        let idx = i * 2;
+        if idx + 2 <= bytes.len() {
+            if let Ok(hex_str) = core::str::from_utf8(&bytes[idx..idx + 2]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    *slot = val;
+                }
+            }
+        }
+    }
+    out
+}
 
 fn main() {
     esp_idf_svc::sys::link_patches();
@@ -107,20 +132,24 @@ fn main() {
         }
     };
 
-    // 4. Connect Wi-Fi (compile-time credentials or SoftAP fallback) and start HTTP API.
+    // 4. Load NVS config, connect Wi-Fi (STA or SoftAP fallback), and start HTTP API.
     let telemetry = new_shared_telemetry();
-    let wifi_ssid = option_env!("MUJINA_WIFI_SSID").unwrap_or("");
-    let wifi_pass = option_env!("MUJINA_WIFI_PASS").unwrap_or("");
+    let cfg = load_config_nvs(&nvs);
 
-    let (_wifi, ip_addr) = match connect_wifi(peripherals.modem, sysloop, nvs, wifi_ssid, wifi_pass)
-    {
+    let (_wifi, ip_addr, wifi_ok) = match connect_wifi(
+        peripherals.modem,
+        sysloop,
+        nvs.clone(),
+        cfg.wifi_ssid.as_str(),
+        cfg.wifi_pass.as_str(),
+    ) {
         Ok((wifi, ip)) => {
             log::info!("Network ready at {ip}");
-            (Some(wifi), ip)
+            (Some(wifi), ip, true)
         }
         Err(e) => {
             log::warn!("Wi-Fi init failed ({e:?}); continuing offline");
-            (None, String::from("0.0.0.0"))
+            (None, String::from("0.0.0.0"), false)
         }
     };
 
@@ -128,7 +157,7 @@ fn main() {
         guard.ip_addr = ip_addr.clone();
     }
 
-    let _http_server = match start_http_server(telemetry.clone()) {
+    let _http_server = match start_http_server(telemetry.clone(), nvs.clone()) {
         Ok(srv) => {
             log::info!("Embedded HTTP server started on http://{ip_addr}/");
             Some(srv)
@@ -139,9 +168,46 @@ fn main() {
         }
     };
 
-    // 5. Main runtime loop (~4 Hz): poll I2C + BM1370, update telemetry, render HUD.
+    // 5. Connect Stratum V1 client when STA Wi-Fi and pool credentials are configured.
+    let mut stratum: Option<StratumClient> = None;
+    let mut auth_req_id: u64 = 0;
+
+    if wifi_ok
+        && !cfg.wifi_ssid.is_empty()
+        && !cfg.pool_host.is_empty()
+        && !cfg.pool_user.is_empty()
+    {
+        let pool_addr = format!("{}:{}", cfg.pool_host, cfg.pool_port);
+        match StratumClient::connect(&pool_addr, Duration::from_millis(STRATUM_TIMEOUT_MS)) {
+            Ok(mut client) => {
+                log::info!("Stratum connected to {pool_addr}");
+                if let Err(e) = client.subscribe(STRATUM_USER_AGENT) {
+                    log::warn!("Stratum subscribe failed: {e:?}");
+                }
+                match client.authorize(&cfg.pool_user, &cfg.pool_pass) {
+                    Ok(id) => {
+                        auth_req_id = id;
+                        log::info!("Stratum authorize sent for {}", cfg.pool_user);
+                    }
+                    Err(e) => log::warn!("Stratum authorize failed: {e:?}"),
+                }
+                stratum = Some(client);
+            }
+            Err(e) => {
+                log::warn!("Stratum connect to {pool_addr} failed ({e:?}); continuing without pool");
+            }
+        }
+    }
+
+    // 6. Main runtime loop: poll Stratum, I2C, and BM1370; update telemetry and render HUD.
+    let start_time = Instant::now();
     let mut frame: u32 = 0;
     let mut nonce_hits: u64 = 0;
+    let mut shares_accepted: u64 = 0;
+    let mut current_diff: f64 = 1.0;
+    let mut next_asic_job_id: u8 = 1;
+    let mut extranonce2_counter: u32 = 0;
+    let mut active_job: Option<StratumJob> = None;
 
     loop {
         let mut vr_temp_opt: Option<f32> = None;
@@ -162,11 +228,76 @@ fn main() {
             fan_rpms = bus.read_fan_rpms();
         }
 
-        if let Some(chain) = asic.as_mut() {
-            while let Some(_hit) = chain.poll_nonce() {
-                nonce_hits = nonce_hits.saturating_add(1);
+        if let Some(client) = stratum.as_mut() {
+            let mut drop_client = false;
+            match client.poll_event() {
+                Ok(Some(StratumEvent::Notify(job))) => {
+                    let version = parse_hex_u32(&job.version);
+                    let prev_hash = parse_hex_32(&job.prevhash);
+                    let merkle_root = parse_hex_32(&job.coinb1);
+                    let ntime = parse_hex_u32(&job.ntime);
+                    let nbits = parse_hex_u32(&job.nbits);
+                    let asic_job_id = next_asic_job_id;
+                    next_asic_job_id = next_asic_job_id.wrapping_add(1).max(1);
+
+                    if let Some(chain) = asic.as_mut() {
+                        if let Err(e) = chain.send_work(
+                            asic_job_id,
+                            version,
+                            &prev_hash,
+                            &merkle_root,
+                            ntime,
+                            nbits,
+                        ) {
+                            log::warn!("BM1370 send_work failed: {e:?}");
+                        }
+                    }
+                    active_job = Some(job);
+                }
+                Ok(Some(StratumEvent::SetDifficulty(diff))) => {
+                    if diff.is_finite() && diff > 0.0 {
+                        current_diff = diff;
+                    }
+                }
+                Ok(Some(StratumEvent::Response { id, accepted })) => {
+                    if accepted && id > auth_req_id {
+                        shares_accepted = shares_accepted.saturating_add(1);
+                    }
+                }
+                Ok(Some(StratumEvent::Raw(_))) | Ok(None) => {}
+                Err(e) => {
+                    log::warn!("Stratum poll error ({e:?}); disconnecting pool");
+                    drop_client = true;
+                }
+            }
+            if drop_client {
+                stratum = None;
             }
         }
+
+        if let Some(chain) = asic.as_mut() {
+            while let Some(hit) = chain.poll_nonce() {
+                nonce_hits = nonce_hits.saturating_add(1);
+                if let (Some(client), Some(job)) = (stratum.as_mut(), active_job.as_ref()) {
+                    extranonce2_counter = extranonce2_counter.wrapping_add(1);
+                    let en2 = format!("{extranonce2_counter:08x}");
+                    let nonce_hex = format!("{:08x}", hit.nonce);
+                    if let Err(e) = client.submit(
+                        &cfg.pool_user,
+                        &job.job_id,
+                        &en2,
+                        &job.ntime,
+                        &nonce_hex,
+                    ) {
+                        log::warn!("Stratum submit failed: {e:?}");
+                    }
+                }
+            }
+        }
+
+        let elapsed_secs = start_time.elapsed().as_secs_f32().max(1.0);
+        let hashrate_ghs =
+            (nonce_hits as f32) * (current_diff.max(1.0) as f32) * 4.294_967_3 / elapsed_secs;
 
         let max_chip_temp_c = chip_temps
             .iter()
@@ -176,16 +307,17 @@ fn main() {
             .reduce(f32::max);
         let fan_rpm = fan_rpms[0].or(fan_rpms[1]);
 
-        let (hashrate_ghs, preset) = if let Ok(mut guard) = telemetry.lock() {
+        let preset = if let Ok(mut guard) = telemetry.lock() {
             guard.chip_temps_c = chip_temps;
             guard.vr_temp_c = vr_temp_opt.unwrap_or(0.0);
             guard.vin_v = vin_v;
             guard.pin_w = pin_w;
             guard.fan_rpm = fan_rpms;
-            guard.shares_accepted = nonce_hits;
-            (guard.hashrate_ghs, guard.psu_preset)
+            guard.shares_accepted = shares_accepted;
+            guard.hashrate_ghs = hashrate_ghs;
+            guard.psu_preset
         } else {
-            (0.0, "stock")
+            "stock"
         };
 
         let eff_jth = if hashrate_ghs > 0.1 && pin_w > 0.1 {
