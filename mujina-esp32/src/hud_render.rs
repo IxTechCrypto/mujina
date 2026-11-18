@@ -3,29 +3,100 @@
 
 use crate::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use crate::lcd_driver::{draw_ring, fill_rect, rgb565};
-use crate::lcd_hud::{CutoffDial, Rect, Screen, ScreenLayout, BOOT_SPLASH_LAYOUT, HEADER_HEIGHT};
+use crate::lcd_hud::{
+    CutoffDial, Rect, Screen, ScreenLayout, UiTheme, BOOT_SPLASH_LAYOUT, HEADER_HEIGHT,
+    SCREEN_BOUNDS,
+};
 
-// Palette (deep obsidian + amber/cyan telemetry accents)
-const BG_OBSIDIAN: u16 = rgb565(0, 0, 0);
-const BG_HEADER: u16 = rgb565(15, 21, 30);
-const BG_CARD: u16 = rgb565(18, 26, 38);
-const BORDER_DIM: u16 = rgb565(36, 50, 68);
-const RING_TRACK: u16 = rgb565(26, 36, 52);
-const TRACE_COLOR: u16 = rgb565(56, 86, 114);
-const TEXT_WHITE: u16 = rgb565(240, 245, 250);
-const TEXT_MUTED: u16 = rgb565(132, 152, 174);
-const AMBER: u16 = rgb565(255, 176, 32);
-const AMBER_DIM: u16 = rgb565(140, 92, 20);
-const CYAN: u16 = rgb565(56, 214, 240);
-const CYAN_DIM: u16 = rgb565(24, 96, 118);
-const GREEN: u16 = rgb565(64, 224, 136);
-const RED_WARN: u16 = rgb565(245, 78, 78);
+/// Color palette for a [`UiTheme`] (RGB565).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemePalette {
+    pub bg: u16,
+    pub header_bg: u16,
+    pub card_bg: u16,
+    pub border: u16,
+    pub ring_track: u16,
+    pub trace: u16,
+    pub text_primary: u16,
+    pub text_muted: u16,
+    pub primary: u16,
+    pub primary_dim: u16,
+    pub secondary: u16,
+    pub secondary_dim: u16,
+    pub ok: u16,
+    pub warn: u16,
+    pub eye_alt: u16,
+    pub screen_border: Option<u16>,
+}
+
+impl ThemePalette {
+    /// Resolve the RGB565 palette for a given [`UiTheme`], matching Nano 3S `driver.c`.
+    pub const fn for_theme(theme: UiTheme) -> Self {
+        match theme {
+            UiTheme::Cyberpunk => Self {
+                bg: rgb565(5, 6, 12),            // #05060C
+                header_bg: rgb565(15, 21, 30),   // #0F151E
+                card_bg: rgb565(18, 26, 38),     // #121A26
+                border: rgb565(36, 50, 68),
+                ring_track: rgb565(26, 36, 52),
+                trace: rgb565(56, 86, 114),
+                text_primary: rgb565(240, 245, 250),
+                text_muted: rgb565(132, 152, 174),
+                primary: rgb565(255, 176, 32),   // #FFB020 amber
+                primary_dim: rgb565(140, 92, 20),
+                secondary: rgb565(56, 214, 240), // #38D6F0 cyan
+                secondary_dim: rgb565(24, 96, 118),
+                ok: rgb565(64, 224, 136),        // #40E088 green
+                warn: rgb565(245, 78, 78),       // #F54E4E red
+                eye_alt: rgb565(255, 212, 96),
+                screen_border: None,
+            },
+            UiTheme::Minimal => Self {
+                bg: rgb565(242, 244, 248),       // #F2F4F8
+                header_bg: rgb565(229, 233, 240),// #E5E9F0
+                card_bg: rgb565(255, 255, 255),  // #FFFFFF
+                border: rgb565(203, 213, 225),   // #CBD5E1
+                ring_track: rgb565(216, 224, 234),
+                trace: rgb565(148, 163, 184),
+                text_primary: rgb565(15, 23, 42),// #0F172A
+                text_muted: rgb565(100, 116, 139),
+                primary: rgb565(37, 99, 235),    // #2563EB royal blue
+                primary_dim: rgb565(191, 219, 254),
+                secondary: rgb565(16, 185, 129), // #10B981 mint
+                secondary_dim: rgb565(209, 250, 229),
+                ok: rgb565(16, 185, 129),        // #10B981 mint
+                warn: rgb565(239, 68, 68),       // #EF4444 coral
+                eye_alt: rgb565(96, 165, 250),
+                screen_border: None,
+            },
+            UiTheme::Parasite => Self {
+                bg: rgb565(0, 0, 0),             // #000000
+                header_bg: rgb565(0, 0, 0),      // #000000
+                card_bg: rgb565(10, 10, 10),     // #0A0A0A
+                border: rgb565(255, 255, 255),   // #FFFFFF 1 px crisp border
+                ring_track: rgb565(32, 32, 32),
+                trace: rgb565(156, 163, 175),    // #9CA3AF
+                text_primary: rgb565(255, 255, 255), // #FFFFFF
+                text_muted: rgb565(156, 163, 175),   // #9CA3AF
+                primary: rgb565(255, 255, 255),  // #FFFFFF
+                primary_dim: rgb565(64, 64, 64),
+                secondary: rgb565(255, 42, 42),  // #FF2A2A accent red
+                secondary_dim: rgb565(48, 8, 8),
+                ok: rgb565(255, 255, 255),       // #FFFFFF
+                warn: rgb565(255, 42, 42),       // #FF2A2A
+                eye_alt: rgb565(255, 42, 42),
+                screen_border: Some(rgb565(255, 255, 255)),
+            },
+        }
+    }
+}
 
 // Raccoon emblem colors
 const FUR_LIGHT: u16 = rgb565(186, 196, 208);
 const FUR_MID: u16 = rgb565(116, 128, 144);
 const MASK_DARK: u16 = rgb565(24, 30, 40);
 const NOSE_DARK: u16 = rgb565(12, 16, 22);
+const SNOUT_WHITE: u16 = rgb565(240, 245, 250);
 
 #[inline]
 fn set_pixel(fb: &mut [u16], x: i32, y: i32, color: u16) {
@@ -236,16 +307,20 @@ fn draw_arc_segment(
 }
 
 /// Stylized geometric Mujina raccoon face emblem centered in `box_rect`.
-fn draw_mujina_emblem(fb: &mut [u16], box_rect: Rect, frame: u32) {
+fn draw_mujina_emblem(fb: &mut [u16], box_rect: Rect, frame: u32, pal: &ThemePalette) {
     let cx = box_rect.x as i32 + (box_rect.w as i32) / 2;
     let cy = box_rect.y as i32 + (box_rect.h as i32) / 2 + 2;
 
-    // Animated outer amber/cyan pulse rings
+    // Animated outer primary/secondary pulse rings
     let pulse = ((frame % 24) as i32 - 12).abs(); // 0..12
     let r_pulse = 33 + (12 - pulse) / 4;
-    let ring_col = if (frame / 12) % 2 == 0 { AMBER } else { CYAN };
+    let ring_col = if (frame / 12) % 2 == 0 {
+        pal.primary
+    } else {
+        pal.secondary
+    };
     draw_ring(fb, cx, cy, r_pulse, r_pulse + 2, ring_col);
-    draw_ring(fb, cx, cy, 30, 31, BORDER_DIM);
+    draw_ring(fb, cx, cy, 30, 31, pal.border);
 
     // Pointed geometric ears
     fill_triangle(fb, cx - 22, cy - 6, cx - 18, cy - 26, cx - 6, cy - 16, FUR_MID);
@@ -265,43 +340,63 @@ fn draw_mujina_emblem(fb: &mut [u16], box_rect: Rect, frame: u32) {
     fill_triangle(fb, cx + 21, cy - 2, cx + 8, cy - 9, cx + 3, cy + 2, MASK_DARK);
     fill_triangle(fb, cx + 21, cy - 2, cx + 12, cy + 6, cx + 3, cy + 2, MASK_DARK);
 
-    // Glowing amber eyes (subtle brightness pulse)
-    let eye_col = if (frame / 6) % 2 == 0 { AMBER } else { rgb565(255, 212, 96) };
+    // Glowing eyes (subtle brightness pulse)
+    let eye_col = if (frame / 6) % 2 == 0 {
+        pal.primary
+    } else {
+        pal.eye_alt
+    };
     fill_rect(fb, cx - 12, cy - 3, 5, 3, eye_col);
     fill_rect(fb, cx + 7, cy - 3, 5, 3, eye_col);
-    set_pixel(fb, cx - 11, cy - 2, TEXT_WHITE);
-    set_pixel(fb, cx + 8, cy - 2, TEXT_WHITE);
+    set_pixel(fb, cx - 11, cy - 2, SNOUT_WHITE);
+    set_pixel(fb, cx + 8, cy - 2, SNOUT_WHITE);
 
     // Snout & nose
-    fill_triangle(fb, cx - 8, cy + 5, cx + 8, cy + 5, cx, cy + 17, TEXT_WHITE);
+    fill_triangle(fb, cx - 8, cy + 5, cx + 8, cy + 5, cx, cy + 17, SNOUT_WHITE);
     fill_triangle(fb, cx - 4, cy + 10, cx + 4, cy + 10, cx, cy + 15, NOSE_DARK);
 }
 
 /// Render the animated boot splash screen.
-pub fn draw_boot_splash(fb: &mut [u16], frame: u32, total_frames: u32) {
-    fb.fill(BG_OBSIDIAN);
+pub fn draw_boot_splash(fb: &mut [u16], frame: u32, total_frames: u32, theme: UiTheme) {
+    let pal = ThemePalette::for_theme(theme);
+    fb.fill(pal.bg);
 
-    draw_mujina_emblem(fb, BOOT_SPLASH_LAYOUT.raccoon_box, frame);
+    draw_mujina_emblem(fb, BOOT_SPLASH_LAYOUT.raccoon_box, frame, &pal);
 
-    // Centered "MUJINA" title (scale 2, amber/white)
+    // Centered "MUJINA" title (scale 2)
     let title = "MUJINA";
     let tb = BOOT_SPLASH_LAYOUT.title_box;
     let tw = text_width(title, 2);
     let tx = tb.x as i32 + (tb.w as i32 - tw) / 2;
     let ty = tb.y as i32 + (tb.h as i32 - 14) / 2;
-    draw_text(fb, tx + 1, ty + 1, title, 2, AMBER_DIM);
-    draw_text(fb, tx, ty, title, 2, if (frame / 8) % 2 == 0 { AMBER } else { TEXT_WHITE });
+    draw_text(fb, tx + 1, ty + 1, title, 2, pal.primary_dim);
+    draw_text(
+        fb,
+        tx,
+        ty,
+        title,
+        2,
+        if (frame / 8) % 2 == 0 {
+            pal.primary
+        } else {
+            pal.text_primary
+        },
+    );
 
     // Animated progress bar
     let pb = BOOT_SPLASH_LAYOUT.progress_bar;
-    fill_rect(fb, pb.x as i32, pb.y as i32, pb.w as i32, pb.h as i32, RING_TRACK);
+    fill_rect(fb, pb.x as i32, pb.y as i32, pb.w as i32, pb.h as i32, pal.ring_track);
     let denom = total_frames.max(1);
     let clamped = frame.min(denom);
     let fill_w = ((pb.w as u32) * clamped / denom) as i32;
     if fill_w > 0 {
-        fill_rect(fb, pb.x as i32, pb.y as i32, fill_w, pb.h as i32, AMBER);
+        fill_rect(fb, pb.x as i32, pb.y as i32, fill_w, pb.h as i32, pal.primary);
         let tip_x = (pb.x as i32 + fill_w - 3).max(pb.x as i32);
-        fill_rect(fb, tip_x, pb.y as i32, 3.min(fill_w), pb.h as i32, CYAN);
+        fill_rect(fb, tip_x, pb.y as i32, 3.min(fill_w), pb.h as i32, pal.secondary);
+    }
+
+    if let Some(border_col) = pal.screen_border {
+        draw_rect_outline(fb, SCREEN_BOUNDS, border_col);
     }
 }
 
@@ -311,18 +406,19 @@ fn draw_callout_card(
     label: &str,
     value: &str,
     accent: u16,
+    pal: &ThemePalette,
 ) {
-    fill_rect(fb, card.x as i32, card.y as i32, card.w as i32, card.h as i32, BG_CARD);
-    draw_rect_outline(fb, card, BORDER_DIM);
+    fill_rect(fb, card.x as i32, card.y as i32, card.w as i32, card.h as i32, pal.card_bg);
+    draw_rect_outline(fb, card, pal.border);
     fill_rect(fb, card.x as i32 + 1, card.y as i32 + 1, 3, card.h as i32 - 2, accent);
 
     // Label on left, value right-aligned inside the card
     let ly = card.y as i32 + (card.h as i32 - 7) / 2;
-    draw_text(fb, card.x as i32 + 8, ly, label, 1, TEXT_MUTED);
+    draw_text(fb, card.x as i32 + 8, ly, label, 1, pal.text_muted);
 
     let vw = text_width(value, 1);
     let vx = card.right() as i32 - vw - 6;
-    draw_text(fb, vx, ly, value, 1, TEXT_WHITE);
+    draw_text(fb, vx, ly, value, 1, pal.text_primary);
 }
 
 /// Render the primary 320x170 NerdQX mining telemetry HUD.
@@ -337,14 +433,16 @@ pub fn draw_main_hud(
     ip: &str,
     preset: &str,
     frame: u32,
+    theme: UiTheme,
 ) {
-    fb.fill(BG_OBSIDIAN);
+    let pal = ThemePalette::for_theme(theme);
+    fb.fill(pal.bg);
 
     // 1. Top 22 px header strip
-    fill_rect(fb, 0, 0, LCD_WIDTH as i32, HEADER_HEIGHT as i32, BG_HEADER);
-    fill_rect(fb, 0, HEADER_HEIGHT as i32 - 1, LCD_WIDTH as i32, 1, BORDER_DIM);
+    fill_rect(fb, 0, 0, LCD_WIDTH as i32, HEADER_HEIGHT as i32, pal.header_bg);
+    fill_rect(fb, 0, HEADER_HEIGHT as i32 - 1, LCD_WIDTH as i32, 1, pal.border);
 
-    draw_text(fb, 6, 7, "MUJINA NERDQX", 1, AMBER);
+    draw_text(fb, 6, 7, "MUJINA NERDQX", 1, pal.primary);
 
     // Preset badge on left next to title
     let preset_w = (text_width(preset, 1) + 8).min(78);
@@ -355,15 +453,15 @@ pub fn draw_main_hud(
         preset_rect.y as i32,
         preset_rect.w as i32,
         preset_rect.h as i32,
-        CYAN_DIM,
+        pal.secondary_dim,
     );
-    draw_rect_outline(fb, preset_rect, CYAN);
-    draw_text(fb, preset_rect.x as i32 + 4, preset_rect.y as i32 + 4, preset, 1, TEXT_WHITE);
+    draw_rect_outline(fb, preset_rect, pal.secondary);
+    draw_text(fb, preset_rect.x as i32 + 4, preset_rect.y as i32 + 4, preset, 1, pal.text_primary);
 
     // IP address right-aligned on top-right
     let ip_w = text_width(ip, 1);
     let ip_x = (LCD_WIDTH as i32 - ip_w - 6).max(172);
-    draw_text(fb, ip_x, 7, ip, 1, TEXT_MUTED);
+    draw_text(fb, ip_x, 7, ip, 1, pal.text_muted);
 
     // 2. Bottom-left CutoffDial::MAIN_HUD with animated sweeping accent ring
     let dial = CutoffDial::MAIN_HUD;
@@ -374,15 +472,15 @@ pub fn draw_main_hud(
     let r_in = dial.r_inner as i32;
     let rw = dial.ring_width as i32;
 
-    draw_ring(fb, cx, cy, r_out - rw, r_out, RING_TRACK);
-    draw_ring(fb, cx, cy, r_mid - 4, r_mid, BORDER_DIM);
-    draw_ring(fb, cx, cy, r_in - 2, r_in, RING_TRACK);
+    draw_ring(fb, cx, cy, r_out - rw, r_out, pal.ring_track);
+    draw_ring(fb, cx, cy, r_mid - 4, r_mid, pal.border);
+    draw_ring(fb, cx, cy, r_in - 2, r_in, pal.ring_track);
 
-    // Sweeping accent arcs (outer amber sweep + counter-rotating cyan inner accent)
+    // Sweeping accent arcs (outer primary sweep + counter-rotating secondary inner accent)
     let sweep_start = ((frame * 9) % 360) as f32;
-    draw_arc_segment(fb, cx, cy, r_out - rw, r_out, sweep_start, 75.0, AMBER);
+    draw_arc_segment(fb, cx, cy, r_out - rw, r_out, sweep_start, 75.0, pal.primary);
     let inner_start = (360.0 - ((frame * 6) % 360) as f32).rem_euclid(360.0);
-    draw_arc_segment(fb, cx, cy, r_mid - 4, r_mid, inner_start, 55.0, CYAN);
+    draw_arc_segment(fb, cx, cy, r_mid - 4, r_mid, inner_start, 55.0, pal.secondary);
 
     // Prominent hashrate readout inside the cutoff dial
     let (hr_val, hr_unit) = if hashrate_ghs >= 1000.0 {
@@ -394,9 +492,9 @@ pub fn draw_main_hud(
     let vw = text_width(&hr_val, val_scale);
     let vx = (cx - vw / 2).max(6);
     let vy = cy - 14;
-    draw_text(fb, vx, vy, &hr_val, val_scale, TEXT_WHITE);
+    draw_text(fb, vx, vy, &hr_val, val_scale, pal.text_primary);
     let uw = text_width(hr_unit, 1);
-    draw_text(fb, (cx - uw / 2).max(6), vy + val_scale * 7 + 5, hr_unit, 1, AMBER);
+    draw_text(fb, (cx - uw / 2).max(6), vy + val_scale * 7 + 5, hr_unit, 1, pal.primary);
 
     // 3. 45-degree circuit-trace leader lines + 4 telemetry callout cards on the right
     let callout_cards = match Screen::MainHud.layout() {
@@ -420,40 +518,44 @@ pub fn draw_main_hud(
         let knee_x = (sx + dy.abs()).min(ex - 6);
         let knee_y = ey;
 
-        draw_line(fb, sx, sy, knee_x, knee_y, TRACE_COLOR);
-        draw_line(fb, knee_x, knee_y, ex, ey, TRACE_COLOR);
+        draw_line(fb, sx, sy, knee_x, knee_y, pal.trace);
+        draw_line(fb, knee_x, knee_y, ex, ey, pal.trace);
         // Solder pad dots at ring anchor and card entry
-        fill_rect(fb, sx - 1, sy - 1, 3, 3, CYAN);
-        fill_rect(fb, ex - 2, ey - 1, 3, 3, AMBER);
+        fill_rect(fb, sx - 1, sy - 1, 3, 3, pal.secondary);
+        fill_rect(fb, ex - 2, ey - 1, 3, 3, pal.primary);
     }
 
     let chip_str = chip_temp_c
         .map(|t| format!("{:.1}°C", t))
         .unwrap_or_else(|| "---".to_string());
     let chip_accent = match chip_temp_c {
-        Some(t) if t >= 75.0 => RED_WARN,
-        Some(t) if t >= 65.0 => AMBER,
-        _ => GREEN,
+        Some(t) if t >= 75.0 => pal.warn,
+        Some(t) if t >= 65.0 => pal.primary,
+        _ => pal.ok,
     };
-    draw_callout_card(fb, callout_cards[0], "CHIP", &chip_str, chip_accent);
+    draw_callout_card(fb, callout_cards[0], "CHIP", &chip_str, chip_accent, &pal);
 
     let vr_str = vr_temp_c
         .map(|t| format!("{:.1}°C", t))
         .unwrap_or_else(|| "---".to_string());
     let vr_accent = match vr_temp_c {
-        Some(t) if t >= 95.0 => RED_WARN,
-        Some(t) if t >= 80.0 => AMBER,
-        _ => CYAN,
+        Some(t) if t >= 95.0 => pal.warn,
+        Some(t) if t >= 80.0 => pal.primary,
+        _ => pal.secondary,
     };
-    draw_callout_card(fb, callout_cards[1], "VR", &vr_str, vr_accent);
+    draw_callout_card(fb, callout_cards[1], "VR", &vr_str, vr_accent, &pal);
 
     let eff_str = eff_jth
         .map(|e| format!("{:.1} J/TH", e))
         .unwrap_or_else(|| "---".to_string());
-    draw_callout_card(fb, callout_cards[2], "EFF", &eff_str, AMBER);
+    draw_callout_card(fb, callout_cards[2], "EFF", &eff_str, pal.primary, &pal);
 
     let fan_str = fan_rpm
         .map(|r| format!("{} RPM", r))
         .unwrap_or_else(|| "---".to_string());
-    draw_callout_card(fb, callout_cards[3], "FAN", &fan_str, CYAN);
+    draw_callout_card(fb, callout_cards[3], "FAN", &fan_str, pal.secondary, &pal);
+
+    if let Some(border_col) = pal.screen_border {
+        draw_rect_outline(fb, SCREEN_BOUNDS, border_col);
+    }
 }

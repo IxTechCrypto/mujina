@@ -18,6 +18,8 @@ use esp_idf_svc::wifi::{
     EspWifi,
 };
 
+use crate::lcd_hud::UiTheme;
+
 /// Default fallback SoftAP SSID when no Wi-Fi credentials are configured.
 pub const FALLBACK_AP_SSID: &str = "Mujina-NerdQX";
 
@@ -25,9 +27,10 @@ const NVS_NAMESPACE: &str = "mujina";
 const DEFAULT_POOL_HOST: &str = "parasite.wtf";
 const DEFAULT_POOL_PORT: u16 = 42069;
 const DEFAULT_POOL_PASS: &str = "x";
+const DEFAULT_UI_THEME: &str = "cyberpunk";
 const AP_MODE_IP: &str = "192.168.71.1";
 
-/// Persistent Wi-Fi and Stratum pool configuration stored in ESP-IDF NVS.
+/// Persistent Wi-Fi, Stratum pool, and UI theme configuration stored in ESP-IDF NVS.
 #[derive(Clone, Debug, Default)]
 pub struct DeviceConfig {
     pub wifi_ssid: String,
@@ -36,6 +39,7 @@ pub struct DeviceConfig {
     pub pool_port: u16,
     pub pool_user: String,
     pub pool_pass: String,
+    pub ui_theme: String,
 }
 
 fn nvs_get_string(nvs: &EspNvs<NvsDefault>, key: &str) -> Option<String> {
@@ -44,7 +48,7 @@ fn nvs_get_string(nvs: &EspNvs<NvsDefault>, key: &str) -> Option<String> {
 }
 
 /// Load [`DeviceConfig`] from the `"mujina"` NVS namespace, applying defaults
-/// for unset pool fields (`parasite.wtf:42069`, password `"x"`).
+/// for unset pool fields (`parasite.wtf:42069`, password `"x"`) and UI theme (`"cyberpunk"`).
 pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
     let default_cfg = DeviceConfig {
         wifi_ssid: String::new(),
@@ -53,6 +57,7 @@ pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
         pool_port: DEFAULT_POOL_PORT,
         pool_user: String::new(),
         pool_pass: String::from(DEFAULT_POOL_PASS),
+        ui_theme: String::from(DEFAULT_UI_THEME),
     };
 
     let Ok(store) = EspNvs::<NvsDefault>::new(nvs.clone(), NVS_NAMESPACE, false) else {
@@ -74,6 +79,9 @@ pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
     let pool_pass = nvs_get_string(&store, "pool_pass")
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| String::from(DEFAULT_POOL_PASS));
+    let ui_theme = nvs_get_string(&store, "ui_theme")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| String::from(DEFAULT_UI_THEME));
 
     DeviceConfig {
         wifi_ssid,
@@ -82,6 +90,7 @@ pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
         pool_port,
         pool_user,
         pool_pass,
+        ui_theme,
     }
 }
 
@@ -94,6 +103,12 @@ pub fn save_config_nvs(nvs: &EspDefaultNvsPartition, cfg: &DeviceConfig) -> Resu
     store.set_u16("pool_port", cfg.pool_port)?;
     store.set_str("pool_user", &cfg.pool_user)?;
     store.set_str("pool_pass", &cfg.pool_pass)?;
+    let theme = if cfg.ui_theme.is_empty() {
+        DEFAULT_UI_THEME
+    } else {
+        cfg.ui_theme.as_str()
+    };
+    store.set_str("ui_theme", theme)?;
     Ok(())
 }
 
@@ -111,6 +126,7 @@ pub struct LiveTelemetry {
     pub psu_budget_w: f32,
     pub ip_addr: String,
     pub shares_accepted: u64,
+    pub ui_theme: UiTheme,
 }
 
 impl Default for LiveTelemetry {
@@ -127,6 +143,7 @@ impl Default for LiveTelemetry {
             psu_budget_w: 144.0,
             ip_addr: String::from("0.0.0.0"),
             shares_accepted: 0,
+            ui_theme: UiTheme::Cyberpunk,
         }
     }
 }
@@ -227,6 +244,69 @@ pub fn start_http_server(
         let body = format!(
             "{{\"board\":\"nerdqx\",\"preset\":\"{preset}\",\"budget_w\":{budget_w:.1},\"vin_v\":{vin_v:.2},\"pin_w\":{pin_w:.1}}}"
         );
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "application/json")],
+        )?;
+        resp.write_all(body.as_bytes())?;
+        Ok(())
+    })?;
+
+    let t_display_get = Arc::clone(&telemetry);
+    server.fn_handler::<EspIOError, _>("/api/v0/display", Method::Get, move |req| {
+        let theme = t_display_get
+            .lock()
+            .map(|g| g.ui_theme)
+            .unwrap_or_default();
+        let body = format!("{{\"theme\":\"{}\"}}", theme.as_str());
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "application/json")],
+        )?;
+        resp.write_all(body.as_bytes())?;
+        Ok(())
+    })?;
+
+    let t_display_patch = Arc::clone(&telemetry);
+    let nvs_display = nvs.clone();
+    server.fn_handler::<EspIOError, _>("/api/v0/display", Method::Patch, move |mut req| {
+        let mut raw = Vec::with_capacity(256);
+        let mut buf = [0u8; 256];
+        while raw.len() < 1024 {
+            match req.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let take = n.min(1024 - raw.len());
+                    raw.extend_from_slice(&buf[..take]);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+
+        let body_str = String::from_utf8_lossy(&raw);
+        let theme = match extract_json_string_field(&body_str, "\"theme\"") {
+            Some(val) => UiTheme::parse(&val),
+            None => {
+                let mut resp = req.into_response(
+                    400,
+                    Some("Bad Request"),
+                    &[("Content-Type", "application/json")],
+                )?;
+                resp.write_all(b"{\"error\":\"missing theme field\"}")?;
+                return Ok(());
+            }
+        };
+
+        if let Ok(mut guard) = t_display_patch.lock() {
+            guard.ui_theme = theme;
+        }
+        let mut cfg = load_config_nvs(&nvs_display);
+        cfg.ui_theme = String::from(theme.as_str());
+        save_config_nvs(&nvs_display, &cfg)?;
+
+        let body = format!("{{\"theme\":\"{}\"}}", theme.as_str());
         let mut resp = req.into_response(
             200,
             Some("OK"),
@@ -640,6 +720,14 @@ fn parse_stratum_line(line: &str) -> StratumEvent {
         return StratumEvent::Response { id, accepted };
     }
     StratumEvent::Raw(line.to_string())
+}
+
+fn extract_json_string_field(body: &str, key: &str) -> Option<String> {
+    let idx = body.find(key)? + key.len();
+    let rest = body[idx..].trim_start().strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_owned())
 }
 
 fn extract_u64_field(line: &str, key: &str) -> Option<u64> {

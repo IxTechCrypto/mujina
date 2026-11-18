@@ -13,6 +13,7 @@ use mujina_esp32::hud_render::{draw_boot_splash, draw_main_hud};
 use mujina_esp32::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use mujina_esp32::i2c_bus::NerdqxI2c;
 use mujina_esp32::lcd_driver::{rgb565, St7789Panel};
+use mujina_esp32::lcd_hud::UiTheme;
 use mujina_esp32::net_web::{
     connect_wifi, load_config_nvs, new_shared_telemetry, start_http_server, StratumClient,
     StratumEvent, StratumJob,
@@ -57,6 +58,9 @@ fn main() {
     let sysloop = EspSystemEventLoop::take().expect("failed to take EspSystemEventLoop");
     let nvs = EspDefaultNvsPartition::take().expect("failed to take EspDefaultNvsPartition");
 
+    let cfg = load_config_nvs(&nvs);
+    let initial_theme = UiTheme::parse(&cfg.ui_theme);
+
     // 1. Initialize ST7789 320x170 i80 display and play 30-frame boot splash (~1.2s).
     let mut panel = match St7789Panel::init() {
         Ok(p) => {
@@ -71,7 +75,7 @@ fn main() {
 
     let mut fb = vec![rgb565(10, 14, 20); (LCD_WIDTH as usize) * (LCD_HEIGHT as usize)];
     for frame in 0..BOOT_SPLASH_FRAMES {
-        draw_boot_splash(&mut fb, frame, BOOT_SPLASH_FRAMES);
+        draw_boot_splash(&mut fb, frame, BOOT_SPLASH_FRAMES, initial_theme);
         if let Some(p) = panel.as_mut() {
             let _ = p.draw_full(&fb);
         }
@@ -132,9 +136,8 @@ fn main() {
         }
     };
 
-    // 4. Load NVS config, connect Wi-Fi (STA or SoftAP fallback), and start HTTP API.
+    // 4. Connect Wi-Fi (STA or SoftAP fallback), and start HTTP API.
     let telemetry = new_shared_telemetry();
-    let cfg = load_config_nvs(&nvs);
 
     let (_wifi, ip_addr, wifi_ok) = match connect_wifi(
         peripherals.modem,
@@ -155,6 +158,7 @@ fn main() {
 
     if let Ok(mut guard) = telemetry.lock() {
         guard.ip_addr = ip_addr.clone();
+        guard.ui_theme = initial_theme;
     }
 
     let _http_server = match start_http_server(telemetry.clone(), nvs.clone()) {
@@ -307,7 +311,7 @@ fn main() {
             .reduce(f32::max);
         let fan_rpm = fan_rpms[0].or(fan_rpms[1]);
 
-        let preset = if let Ok(mut guard) = telemetry.lock() {
+        let (preset, ui_theme) = if let Ok(mut guard) = telemetry.lock() {
             guard.chip_temps_c = chip_temps;
             guard.vr_temp_c = vr_temp_opt.unwrap_or(0.0);
             guard.vin_v = vin_v;
@@ -315,9 +319,9 @@ fn main() {
             guard.fan_rpm = fan_rpms;
             guard.shares_accepted = shares_accepted;
             guard.hashrate_ghs = hashrate_ghs;
-            guard.psu_preset
+            (guard.psu_preset, guard.ui_theme)
         } else {
-            "stock"
+            ("stock", initial_theme)
         };
 
         let eff_jth = if hashrate_ghs > 0.1 && pin_w > 0.1 {
@@ -336,6 +340,7 @@ fn main() {
             &ip_addr,
             preset,
             frame,
+            ui_theme,
         );
         if let Some(p) = panel.as_mut() {
             let _ = p.draw_full(&fb);

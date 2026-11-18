@@ -20,6 +20,38 @@ pub enum DisplayShape {
     Circular,
 }
 
+/// Active LCD HUD visual theme (Nano 3S Direction A 3-theme parity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum UiTheme {
+    #[default]
+    Cyberpunk,
+    Minimal,
+    Parasite,
+}
+
+impl UiTheme {
+    /// Parse a theme name (case-insensitive). Defaults to [`UiTheme::Cyberpunk`].
+    pub fn parse(s: &str) -> Self {
+        let trimmed = s.trim();
+        if trimmed.eq_ignore_ascii_case("minimal") || trimmed.eq_ignore_ascii_case("apple") {
+            Self::Minimal
+        } else if trimmed.eq_ignore_ascii_case("parasite") {
+            Self::Parasite
+        } else {
+            Self::Cyberpunk
+        }
+    }
+
+    /// Canonical lowercase identifier for API/NVS persistence.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cyberpunk => "cyberpunk",
+            Self::Minimal => "minimal",
+            Self::Parasite => "parasite",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayGeometry {
     pub width: u16,
@@ -369,5 +401,26 @@ impl Hud {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_theme_parse_and_as_str() {
+        assert_eq!(UiTheme::default(), UiTheme::Cyberpunk);
+        assert_eq!(UiTheme::parse("cyberpunk"), UiTheme::Cyberpunk);
+        assert_eq!(UiTheme::parse("minimal"), UiTheme::Minimal);
+        assert_eq!(UiTheme::parse("apple"), UiTheme::Minimal);
+        assert_eq!(UiTheme::parse("  APPLE "), UiTheme::Minimal);
+        assert_eq!(UiTheme::parse("parasite"), UiTheme::Parasite);
+        assert_eq!(UiTheme::parse("PARASITE"), UiTheme::Parasite);
+        assert_eq!(UiTheme::parse("unknown"), UiTheme::Cyberpunk);
+        assert_eq!(UiTheme::parse(""), UiTheme::Cyberpunk);
+        assert_eq!(UiTheme::Cyberpunk.as_str(), "cyberpunk");
+        assert_eq!(UiTheme::Minimal.as_str(), "minimal");
+        assert_eq!(UiTheme::Parasite.as_str(), "parasite");
     }
 }
