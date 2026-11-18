@@ -936,7 +936,7 @@ where
                             max(self.asic_difficulty.to_work(), task.share_target.to_work());
 
                         let share = Share {
-                            chip: None,
+                            chip: chip_index_for_nonce(nonce, self.chain.chip_count()),
                             nonce,
                             hash,
                             version: full_version,
@@ -1161,6 +1161,15 @@ fn generate_frequency_ramp_steps(
     }
 
     configs
+}
+
+/// Attribute a nonce to a chip index by partitioning the 32-bit nonce space
+/// evenly across `chip_count` chips.
+fn chip_index_for_nonce(nonce: u32, chip_count: usize) -> Option<u8> {
+    if chip_count == 0 {
+        return None;
+    }
+    Some(((nonce as u64 * chip_count as u64) >> 32) as u8)
 }
 
 #[cfg(test)]
@@ -1569,5 +1578,19 @@ mod tests {
             .expect("actor should drop its shutdown receiver");
         assert!(flags.reset_asserted.load(Ordering::SeqCst));
         assert!(flags.rail_disabled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn chip_index_for_nonce_partitions_space() {
+        assert_eq!(chip_index_for_nonce(0, 0), None);
+        assert_eq!(chip_index_for_nonce(0x1234_5678, 1), Some(0));
+        assert_eq!(chip_index_for_nonce(u32::MAX, 1), Some(0));
+
+        assert_eq!(chip_index_for_nonce(0x0000_0000, 4), Some(0));
+        assert_eq!(chip_index_for_nonce(0x3FFF_FFFF, 4), Some(0));
+        assert_eq!(chip_index_for_nonce(0x4000_0000, 4), Some(1));
+        assert_eq!(chip_index_for_nonce(0x8000_0000, 4), Some(2));
+        assert_eq!(chip_index_for_nonce(0xC000_0000, 4), Some(3));
+        assert_eq!(chip_index_for_nonce(u32::MAX, 4), Some(3));
     }
 }
