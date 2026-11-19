@@ -4,7 +4,10 @@
 
 use crate::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use crate::lcd_driver::{fill_rect, rgb565};
-use crate::lcd_hud::{CutoffDial, Rect, Screen, ScreenLayout, UiTheme, BOOT_SPLASH_LAYOUT};
+use crate::lcd_hud::{
+    fmt_diff, fmt_hms, network_difficulty, pool_host, worker_name, CutoffDial, HudData, Rect, Screen,
+    ScreenLayout, UiTheme, BOOT_SPLASH_LAYOUT, BUTTON_HINT, FOOTER_HEIGHT, PAGE_HEIGHT, PAGE_Y,
+};
 use crate::qr_code::QrMatrix;
 use crate::ui_assets::{
     BG_HUD_CYBER, BG_HUD_MINIMAL, BG_HUD_PARASITE, BG_QR_CYBER, BG_QR_MINIMAL, BG_QR_PARASITE,
@@ -49,6 +52,10 @@ struct ThemeStyle {
     ok: u16,
     warn: u16,
     pill_bg: u16,
+    /// Flat page background, card fill and card outline for the data screens.
+    page_bg: u16,
+    card_bg: u16,
+    card_line: u16,
 }
 
 fn theme_style(theme: UiTheme) -> ThemeStyle {
@@ -67,6 +74,9 @@ fn theme_style(theme: UiTheme) -> ThemeStyle {
             ok: rgb565(27, 255, 156),
             warn: rgb565(255, 78, 78),
             pill_bg: rgb565(12, 24, 42),
+            page_bg: rgb565(4, 8, 16),
+            card_bg: rgb565(12, 24, 42),
+            card_line: rgb565(0, 96, 110),
         },
         UiTheme::Minimal => ThemeStyle {
             splash_bg: &BG_SPLASH_MINIMAL,
@@ -82,6 +92,9 @@ fn theme_style(theme: UiTheme) -> ThemeStyle {
             ok: rgb565(16, 185, 129),
             warn: rgb565(239, 68, 68),
             pill_bg: rgb565(255, 255, 255),
+            page_bg: rgb565(238, 242, 248),
+            card_bg: rgb565(255, 255, 255),
+            card_line: rgb565(203, 213, 225),
         },
         UiTheme::Parasite => ThemeStyle {
             splash_bg: &BG_SPLASH_PARASITE,
@@ -97,6 +110,9 @@ fn theme_style(theme: UiTheme) -> ThemeStyle {
             ok: rgb565(255, 255, 255),
             warn: rgb565(255, 51, 51),
             pill_bg: rgb565(255, 255, 255),
+            page_bg: rgb565(0, 0, 0),
+            card_bg: rgb565(0, 0, 0),
+            card_line: rgb565(120, 120, 120),
         },
     }
 }
@@ -468,5 +484,186 @@ pub fn draw_ap_qr_screen(
         _ => String::from("SENSORS READY"),
     };
     draw_aa_text(fb, ix, 126, &t_str, st.font_sm, st.ok);
-    draw_aa_text(fb, ix, 143, "BTN1:HUD  BTN2:QR/THEME", st.font_sm, st.text_muted);
+    draw_aa_text(fb, ix, 143, BUTTON_HINT, st.font_sm, st.text_muted);
+}
+
+fn fit_text(text: &str, font: &UiFont, max_w: i32) -> String {
+    let mut out = String::from(text);
+    while measure_aa_text(&out, font) > max_w && out.pop().is_some() {}
+    out
+}
+
+fn draw_card(fb: &mut [u16], st: &ThemeStyle, r: Rect) {
+    fill_rect(fb, r.x as i32, r.y as i32, r.w as i32, r.h as i32, st.card_bg);
+    draw_rect_outline(fb, r, st.card_line);
+}
+
+/// Horizontal progress bar: outlined track plus `frac` (0..=1) fill.
+fn draw_bar(fb: &mut [u16], st: &ThemeStyle, r: Rect, frac: f32, color: u16) {
+    fill_rect(fb, r.x as i32, r.y as i32, r.w as i32, r.h as i32, st.card_line);
+    let f = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
+    let w = (r.w as f32 * f) as i32;
+    if w > 0 {
+        fill_rect(fb, r.x as i32, r.y as i32, w, r.h as i32, color);
+    }
+}
+
+fn draw_centered(fb: &mut [u16], r: Rect, y: i32, text: &str, font: &UiFont, color: u16) {
+    let w = measure_aa_text(text, font);
+    draw_aa_text(fb, r.x as i32 + ((r.w as i32 - w) / 2).max(0), y, text, font, color);
+}
+
+fn temp_color(st: &ThemeStyle, t: Option<f32>) -> u16 {
+    match t {
+        Some(t) if t >= 75.0 => st.warn,
+        Some(t) if t >= 65.0 => st.primary,
+        _ => st.text_primary,
+    }
+}
+
+fn temp_text(t: Option<f32>) -> String {
+    t.map_or_else(|| String::from("---"), |t| format!("{t:.1}°C"))
+}
+
+/// Start a data screen: themed header from the HUD template, flat page body, screen title.
+fn begin_page(fb: &mut [u16], st: &ThemeStyle, title: &str) {
+    fb[..FRAME_LEN].copy_from_slice(st.hud_bg);
+    fill_rect(fb, 0, PAGE_Y as i32, LCD_WIDTH as i32, PAGE_HEIGHT as i32, st.page_bg);
+    let w = measure_aa_text(title, st.font_sm);
+    draw_aa_text(fb, (LCD_WIDTH as i32 - w - 8).max(74), 6, title, st.font_sm, st.primary);
+}
+
+/// `ChipDieGrid`: one card per BM1370 with die temp, hashrate, clock offset, error rate and load bar.
+pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, theme: UiTheme) {
+    let st = theme_style(theme);
+    begin_page(fb, &st, "CHIP DIES");
+    let (cards, bars) = match Screen::ChipDieGrid.layout() {
+        ScreenLayout::ChipDieGrid { cards, load_bars } => (cards, load_bars),
+        _ => unreachable!(),
+    };
+    let top = d.chip_hashrates_ghs.iter().cloned().fold(1.0f32, f32::max);
+    for i in 0..4 {
+        let c = cards[i];
+        draw_card(fb, &st, c);
+        let x = c.x as i32 + 7;
+        let y = c.y as i32;
+        draw_aa_text(fb, x, y + 6, &format!("CHIP {}", i + 1), st.font_sm, st.text_muted);
+        let t = d.chip_temps_c[i];
+        draw_aa_text(fb, x, y + 22, &temp_text(t), st.font_val, temp_color(&st, t));
+        let hr = d.chip_hashrates_ghs[i];
+        draw_aa_text(fb, x, y + 48, &format!("{:.2}", hr / 1000.0), st.font_val, st.primary);
+        draw_aa_text(fb, x, y + 64, "TH/S", st.font_sm, st.text_muted);
+        draw_aa_text(fb, x, y + 80, &format!("{:+.0} MHz", d.chip_offsets_mhz[i]), st.font_sm, st.text_primary);
+        let err = d.chip_error_pct[i];
+        let err_col = if err > 2.0 { st.warn } else { st.ok };
+        draw_aa_text(fb, x, y + 96, &format!("ERR {err:.1}%"), st.font_sm, err_col);
+        draw_bar(fb, &st, bars[i], hr / top, st.secondary);
+    }
+    draw_page_dots(fb, Screen::ChipDieGrid, theme);
+}
+
+/// `TunerPsu`: left PSU/power card with budget bar, right auto-tuner card.
+pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, theme: UiTheme) {
+    let st = theme_style(theme);
+    begin_page(fb, &st, "POWER / TUNER");
+    let (psu, bar, tuner) = match Screen::TunerPsu.layout() {
+        ScreenLayout::TunerPsu { psu_card, power_bar, tuner_card } => (psu_card, power_bar, tuner_card),
+        _ => unreachable!(),
+    };
+    draw_card(fb, &st, psu);
+    let x = psu.x as i32 + 8;
+    let y = psu.y as i32;
+    draw_aa_text(fb, x, y + 6, &format!("PSU TIER {}", d.psu_tier), st.font_sm, st.text_muted);
+    draw_aa_text(fb, x, y + 24, &format!("{:.0} W", d.pin_w), st.font_hero, st.text_primary);
+    draw_aa_text(fb, x, y + 58, &format!("of {:.0} W budget", d.budget_w), st.font_sm, st.text_muted);
+    let frac = if d.budget_w > 0.0 { d.pin_w / d.budget_w } else { 0.0 };
+    let bar_col = if frac >= 0.95 { st.warn } else { st.ok };
+    draw_bar(fb, &st, bar, frac, bar_col);
+    draw_aa_text(fb, x, y + 100, &format!("{:.2} V  {:.1} A", d.vin_v, d.iin_a), st.font_val, st.primary);
+    draw_aa_text(fb, x, y + 118, &format!("CORE {} mV", d.vcore_mv), st.font_sm, st.text_muted);
+
+    draw_card(fb, &st, tuner);
+    let tx = tuner.x as i32 + 8;
+    let ty = tuner.y as i32;
+    let max_w = tuner.w as i32 - 16;
+    draw_aa_text(fb, tx, ty + 6, "AUTO TUNER", st.font_sm, st.text_muted);
+    let profile = d.profile.replace('_', " ").to_uppercase();
+    draw_aa_text(fb, tx, ty + 22, &fit_text(&profile, st.font_val, max_w), st.font_val, st.primary);
+    draw_aa_text(fb, tx, ty + 42, &fit_text(&d.phase.to_uppercase(), st.font_sm, max_w), st.font_sm, st.ok);
+    draw_aa_text(fb, tx, ty + 60, &format!("{:.0} MHz", d.freq_mhz), st.font_val, st.text_primary);
+    let eff = d.eff_jth.map_or_else(|| String::from("--- J/TH"), |e| format!("{e:.1} J/TH"));
+    draw_aa_text(fb, tx, ty + 82, &eff, st.font_sm, st.text_primary);
+    draw_aa_text(fb, tx, ty + 98, &format!("ASIC FAN {}%", d.fan_asic_pct), st.font_sm, st.text_muted);
+    draw_aa_text(fb, tx, ty + 114, &format!("VR FAN {}%  VR {}", d.fan_vr_pct, temp_text(d.vr_temp_c)), st.font_sm, st.text_muted);
+    draw_page_dots(fb, Screen::TunerPsu, theme);
+}
+
+/// `PoolShares`: accepted/rejected/best summary and pool, worker and difficulty rows.
+pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, theme: UiTheme) {
+    let st = theme_style(theme);
+    begin_page(fb, &st, "POOL / SHARES");
+    let (summary, rows) = match Screen::PoolShares.layout() {
+        ScreenLayout::PoolShares { summary_bar, rows } => (summary_bar, rows),
+        _ => unreachable!(),
+    };
+    draw_card(fb, &st, summary);
+    let sy = summary.y as i32 + (summary.h as i32 - 12) / 2;
+    let rej_col = if d.shares_rejected > 0 { st.warn } else { st.text_primary };
+    draw_aa_text(fb, summary.x as i32 + 8, sy, &format!("ACC {}", d.shares_accepted), st.font_val, st.ok);
+    draw_aa_text(fb, summary.x as i32 + 104, sy, &format!("REJ {}", d.shares_rejected), st.font_val, rej_col);
+    draw_aa_text(fb, summary.x as i32 + 190, sy, &format!("BEST {}", fmt_diff(d.best_diff)), st.font_val, st.primary);
+
+    let status = if d.pool_connected { ("ONLINE", st.ok) } else { ("OFFLINE", st.warn) };
+    let items = [
+        ("POOL", pool_host(&d.pool_url).to_string()),
+        ("WORKER", worker_name(&d.pool_user).to_string()),
+        ("DIFFICULTY", format!("{}   HW ERR {}", fmt_diff(d.pool_diff), d.hw_errors)),
+    ];
+    for (i, (label, value)) in items.iter().enumerate() {
+        let r = rows[i];
+        draw_card(fb, &st, r);
+        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + 4, label, st.font_sm, st.text_muted);
+        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + 15, &fit_text(value, st.font_val, r.w as i32 - 90), st.font_val, st.text_primary);
+        if i == 0 {
+            let w = measure_aa_text(status.0, st.font_sm);
+            draw_aa_text(fb, r.right() as i32 - w - 8, r.y as i32 + 4, status.0, st.font_sm, status.1);
+        }
+    }
+    draw_page_dots(fb, Screen::PoolShares, theme);
+}
+
+/// `ClockBtc`: uptime clock (no wall-clock source on the device), seconds bar, best share and network difficulty.
+pub fn draw_clock(fb: &mut [u16], d: &HudData, theme: UiTheme) {
+    let st = theme_style(theme);
+    begin_page(fb, &st, "UPTIME / NETWORK");
+    let (clock, sec, left, right) = match Screen::ClockBtc.layout() {
+        ScreenLayout::ClockBtc { clock_box, sec_bar, left_card, right_card } => (clock_box, sec_bar, left_card, right_card),
+        _ => unreachable!(),
+    };
+    draw_card(fb, &st, clock);
+    draw_centered(fb, clock, clock.y as i32 + 10, "UPTIME", st.font_sm, st.text_muted);
+    draw_centered(fb, clock, clock.y as i32 + 28, &fmt_hms(d.uptime_s), st.font_hero, st.text_primary);
+    draw_bar(fb, &st, sec, (d.uptime_s % 60) as f32 / 59.0, st.primary);
+    for (r, label, value) in [
+        (left, "BEST SHARE", fmt_diff(d.best_diff)),
+        (right, "NETWORK DIFF", fmt_diff(network_difficulty(d.net_nbits))),
+    ] {
+        draw_card(fb, &st, r);
+        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + 6, label, st.font_sm, st.text_muted);
+        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + 24, &value, st.font_hero, st.primary);
+    }
+    draw_page_dots(fb, Screen::ClockBtc, theme);
+}
+
+/// Page position dots in the footer strip: one per screen, current one filled.
+pub fn draw_page_dots(fb: &mut [u16], current: Screen, theme: UiTheme) {
+    let st = theme_style(theme);
+    let n = Screen::ALL.len() as i32;
+    let gap = 10;
+    let x0 = (LCD_WIDTH as i32 - (n - 1) * gap) / 2;
+    let y = (LCD_HEIGHT - FOOTER_HEIGHT) as i32 + 3;
+    for (i, s) in Screen::ALL.iter().enumerate() {
+        let (size, col) = if *s == current { (4, st.primary) } else { (2, st.text_muted) };
+        fill_rect(fb, x0 + i as i32 * gap - size / 2, y + (4 - size) / 2, size, size, col);
+    }
 }

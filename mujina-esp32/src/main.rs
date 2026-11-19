@@ -14,16 +14,19 @@ use mujina_esp32::chip_tuner::{
     nerdqx_profile_goal, tmux_safe_clamp, vcore_for_freq_mv, vr_fan_duty_pct, ChipTuneEngine, ASIC_FAN_MIN_PCT, MAX_BASE_FREQ_MHZ,
     MAX_VCORE_MV, MIN_BASE_FREQ_MHZ, MIN_VCORE_MV, START_FREQ_MHZ, START_MV, TuneInput, TEMP_HOT_C, TEMP_TARGET_C, VR_TEMP_LIMIT_C,
 };
-use mujina_esp32::hud_render::{draw_ap_qr_screen, draw_boot_splash, draw_main_hud, QrMode};
+use mujina_esp32::hud_render::{
+    draw_ap_qr_screen, draw_boot_splash, draw_chip_grid, draw_clock, draw_main_hud, draw_page_dots,
+    draw_pool_shares, draw_tuner_psu, QrMode,
+};
 use mujina_esp32::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use mujina_esp32::i2c_bus::NerdqxI2c;
 use mujina_esp32::lcd_driver::{rgb565, DmaFramebuffer, St7789Panel};
-use mujina_esp32::lcd_hud::{Screen, UiTheme};
+use mujina_esp32::lcd_hud::{HudData, Screen, UiTheme};
 use mujina_esp32::net_web::{
     compute_merkle_root, connect_wifi, eval_fan_curve_pct, hash_to_wire_words, header_difficulty,
-    load_config_nvs, new_shared_telemetry, reset_reason_name, save_config_nvs,
+    load_config_nvs, new_shared_telemetry, reset_reason_name,
     start_captive_dns_server, start_http_server, stratum_prevhash_to_internal, DeviceConfig,
-    StratumClient, StratumEvent, StratumJob, TunerLogEntry, FALLBACK_AP_SSID,
+    LiveTelemetry, StratumClient, StratumEvent, StratumJob, TunerLogEntry, FALLBACK_AP_SSID,
 };
 use mujina_esp32::qr_code::QrMatrix;
 use mujina_esp32::power_cooling::{
@@ -74,11 +77,38 @@ struct ActiveAsicJob {
     ntime: u32,
 }
 
-fn cycle_theme(theme: UiTheme) -> UiTheme {
-    match theme {
-        UiTheme::Cyberpunk => UiTheme::Minimal,
-        UiTheme::Minimal => UiTheme::Parasite,
-        UiTheme::Parasite => UiTheme::Cyberpunk,
+/// Snapshot of the live telemetry for the LCD data screens.
+fn hud_snapshot(t: &LiveTelemetry, vr_temp: Option<f32>, net_nbits: u32) -> HudData {
+    let hr_ths = t.hashrate_ghs / 1000.0;
+    HudData {
+        hashrate_ghs: t.hashrate_ghs,
+        chip_hashrates_ghs: t.chip_hashrates_ghs,
+        chip_temps_c: t.chip_temps_c,
+        chip_offsets_mhz: t.chip_offsets_mhz,
+        chip_error_pct: t.chip_error_pct,
+        vr_temp_c: vr_temp,
+        fan_asic_pct: t.fan_pct,
+        fan_vr_pct: t.fan_vr_pct,
+        vin_v: t.vin_v,
+        iin_a: t.iin_a,
+        pin_w: t.pin_w,
+        budget_w: t.psu_budget_w,
+        psu_tier: String::from(t.psu_preset),
+        vcore_mv: t.vcore_mv,
+        freq_mhz: t.freq_mhz,
+        profile: t.tuner.profile.clone(),
+        phase: t.tuner.phase.clone(),
+        eff_jth: (hr_ths > 0.1 && t.pin_w > 1.0).then(|| t.pin_w / hr_ths),
+        pool_url: t.pool_url.clone(),
+        pool_user: t.pool_user.clone(),
+        pool_connected: t.pool_connected,
+        shares_accepted: t.shares_accepted,
+        shares_rejected: t.shares_rejected,
+        best_diff: t.best_diff,
+        pool_diff: t.pool_diff,
+        hw_errors: t.hw_errors,
+        uptime_s: t.uptime_s,
+        net_nbits,
     }
 }
 
@@ -533,7 +563,7 @@ fn app_main() {
     } else {
         Screen::MainHud
     };
-    let mut qr_mode = if is_ap_mode {
+    let qr_base_mode = if is_ap_mode {
         QrMode::WifiJoin
     } else {
         QrMode::DashboardUrl
@@ -601,44 +631,12 @@ fn app_main() {
         let b1_low = btn1.as_ref().is_some_and(|b| b.is_low());
         let b2_low = btn2.as_ref().is_some_and(|b| b.is_low());
 
+        // BTN1 = next screen, BTN2 = previous screen. The UI theme only changes from the dashboard.
         if b1_low && !prev_btn1_low {
-            active_screen = match active_screen {
-                Screen::MainHud => Screen::SystemQr,
-                _ => Screen::MainHud,
-            };
+            active_screen = active_screen.next();
         }
-
         if b2_low && !prev_btn2_low {
-            if active_screen == Screen::SystemQr {
-                if qr_mode == QrMode::DashboardUrl {
-                    qr_mode = QrMode::WifiJoin;
-                    let next_t = if let Ok(mut guard) = telemetry.lock() {
-                        guard.ui_theme = cycle_theme(guard.ui_theme);
-                        Some(guard.ui_theme)
-                    } else {
-                        None
-                    };
-                    if let Some(t) = next_t {
-                        let mut updated = load_config_nvs(&nvs);
-                        updated.ui_theme = String::from(t.as_str());
-                        let _ = save_config_nvs(&nvs, &updated);
-                    }
-                } else {
-                    qr_mode = QrMode::DashboardUrl;
-                }
-            } else {
-                let next_t = if let Ok(mut guard) = telemetry.lock() {
-                    guard.ui_theme = cycle_theme(guard.ui_theme);
-                    Some(guard.ui_theme)
-                } else {
-                    None
-                };
-                if let Some(t) = next_t {
-                    let mut updated = load_config_nvs(&nvs);
-                    updated.ui_theme = String::from(t.as_str());
-                    let _ = save_config_nvs(&nvs, &updated);
-                }
-            }
+            active_screen = active_screen.prev();
         }
         let btn_edge = (b1_low && !prev_btn1_low) || (b2_low && !prev_btn2_low);
         prev_btn1_low = b1_low;
@@ -1395,37 +1393,57 @@ fn app_main() {
             };
             let fb = fbs[(frame as usize) & 1].as_mut_slice();
 
-            if active_screen == Screen::SystemQr {
-                let qr = match qr_mode {
-                    QrMode::WifiJoin => &qr_wifi,
-                    QrMode::DashboardUrl => &qr_url,
-                };
-                draw_ap_qr_screen(
-                    fb,
-                    qr,
-                    qr_mode,
-                    &active_ssid,
-                    is_ap_mode,
-                    &ip_addr,
-                    max_chip_temp_c,
-                    vr_temp_opt,
-                    ui_theme,
-                );
+            let hud = if matches!(
+                active_screen,
+                Screen::ChipDieGrid | Screen::TunerPsu | Screen::PoolShares | Screen::ClockBtc
+            ) {
+                let nbits = latest_notify.as_ref().map_or(0, |j| parse_hex_u32(&j.nbits));
+                telemetry.lock().ok().map(|g| hud_snapshot(&g, vr_temp_opt, nbits))
             } else {
-                draw_main_hud(
-                    fb,
-                    hashrate_ghs,
-                    max_chip_temp_c,
-                    vr_temp_opt,
-                    eff_jth,
-                    fan_rpm,
-                    &active_ssid,
-                    is_ap_mode,
-                    &ip_addr,
-                    preset,
-                    frame,
-                    ui_theme,
-                );
+                None
+            };
+            match (active_screen, hud.as_ref()) {
+                (Screen::ChipDieGrid, Some(d)) => draw_chip_grid(fb, d, ui_theme),
+                (Screen::TunerPsu, Some(d)) => draw_tuner_psu(fb, d, ui_theme),
+                (Screen::PoolShares, Some(d)) => draw_pool_shares(fb, d, ui_theme),
+                (Screen::ClockBtc, Some(d)) => draw_clock(fb, d, ui_theme),
+                (Screen::SystemQr, _) => {
+                    // Alternate Wi-Fi join / dashboard QR every ~6 s (24 frames at ~4 Hz).
+                    let qr_mode = if (frame / 24) % 2 == 0 { qr_base_mode } else { qr_base_mode.toggle() };
+                    let qr = match qr_mode {
+                        QrMode::WifiJoin => &qr_wifi,
+                        QrMode::DashboardUrl => &qr_url,
+                    };
+                    draw_ap_qr_screen(
+                        fb,
+                        qr,
+                        qr_mode,
+                        &active_ssid,
+                        is_ap_mode,
+                        &ip_addr,
+                        max_chip_temp_c,
+                        vr_temp_opt,
+                        ui_theme,
+                    );
+                    draw_page_dots(fb, Screen::SystemQr, ui_theme);
+                }
+                _ => {
+                    draw_main_hud(
+                        fb,
+                        hashrate_ghs,
+                        max_chip_temp_c,
+                        vr_temp_opt,
+                        eff_jth,
+                        fan_rpm,
+                        &active_ssid,
+                        is_ap_mode,
+                        &ip_addr,
+                        preset,
+                        frame,
+                        ui_theme,
+                    );
+                    draw_page_dots(fb, Screen::MainHud, ui_theme);
+                }
             }
 
             if let Some(p) = panel.as_mut() {
