@@ -173,8 +173,9 @@ mod tests {
     #[test]
     fn vr_fan_never_below_40_and_fails_safe() {
         assert_eq!(vr_fan_duty_pct(Some(20.0)), 40);
-        assert_eq!(vr_fan_duty_pct(Some(45.0)), 40);
-        assert_eq!(vr_fan_duty_pct(Some(57.5)), 70);
+        assert_eq!(vr_fan_duty_pct(Some(35.0)), 40);
+        assert_eq!(vr_fan_duty_pct(Some(40.0)), 70);
+        assert_eq!(vr_fan_duty_pct(Some(45.0)), 100);
         assert_eq!(vr_fan_duty_pct(Some(70.0)), 100);
         assert_eq!(vr_fan_duty_pct(None), 100);
         assert_eq!(vr_fan_duty_pct(Some(f32::NAN)), 100);

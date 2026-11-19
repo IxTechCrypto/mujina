@@ -70,20 +70,26 @@ pub fn vcore_for_freq_mv(freq_mhz: f32) -> u16 {
     stepped.clamp(SAFE_MV as i32, MAX_VCORE_MV as i32) as u16
 }
 
-/// VR fan duty from VRM temperature: `VR_FAN_MIN_PCT` up to 45 C, 100% at 70 C, 100% when
-/// the reading is missing. Keeps the regulators as cool as the fan allows.
+/// VRM temperature the VR fan works to hold (deg C).
+pub const VR_TARGET_C: f32 = 35.0;
+/// VR fan reaches 100% this many degrees above the target.
+pub const VR_FAN_FULL_ABOVE_C: f32 = 10.0;
+
+/// VR fan duty from VRM temperature: `VR_FAN_MIN_PCT` at or below `VR_TARGET_C`, rising
+/// linearly to 100% at `VR_TARGET_C + 10`, 100% when the reading is missing. Keeps the
+/// regulators as cool as the fan allows.
 pub fn vr_fan_duty_pct(vr_temp_c: Option<f32>) -> u8 {
     let Some(t) = vr_temp_c.filter(|t| t.is_finite()) else {
         return 100;
     };
-    if t <= 45.0 {
+    if t <= VR_TARGET_C {
         return VR_FAN_MIN_PCT;
     }
-    if t >= 70.0 {
+    if t >= VR_TARGET_C + VR_FAN_FULL_ABOVE_C {
         return 100;
     }
     let span = (100 - VR_FAN_MIN_PCT) as f32;
-    (VR_FAN_MIN_PCT as f32 + (t - 45.0) / 25.0 * span).round() as u8
+    (VR_FAN_MIN_PCT as f32 + (t - VR_TARGET_C) / VR_FAN_FULL_ABOVE_C * span).round() as u8
 }
 
 /// NerdQX (BM1370) tuner profiles as `(id, label, hint)`. The dashboard builds its profile
