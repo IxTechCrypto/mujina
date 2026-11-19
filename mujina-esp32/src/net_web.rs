@@ -125,6 +125,8 @@ pub struct LiveTelemetry {
     pub psu_preset: &'static str,
     pub psu_budget_w: f32,
     pub ip_addr: String,
+    pub wifi_ssid: String,
+    pub is_ap_mode: bool,
     pub shares_accepted: u64,
     pub ui_theme: UiTheme,
 }
@@ -141,7 +143,9 @@ impl Default for LiveTelemetry {
             fan_rpm: [None; 2],
             psu_preset: "stock",
             psu_budget_w: 144.0,
-            ip_addr: String::from("0.0.0.0"),
+            ip_addr: String::from(AP_MODE_IP),
+            wifi_ssid: String::from(FALLBACK_AP_SSID),
+            is_ap_mode: true,
             shares_accepted: 0,
             ui_theme: UiTheme::Cyberpunk,
         }
@@ -159,15 +163,14 @@ pub fn new_shared_telemetry() -> SharedTelemetry {
 /// Connect to Wi-Fi in STA mode using `ssid`/`password`, or fall back to SoftAP
 /// (`Mujina-NerdQX`) if `ssid` is empty or STA connection fails.
 ///
-/// Returns the active [`BlockingWifi`] handle (keep alive for the lifetime of the
-/// network stack) and the assigned IPv4 address string.
+/// Returns `(wifi_handle, ip_addr, is_ap_mode, active_ssid)`.
 pub fn connect_wifi(
     modem: Modem,
     sysloop: EspSystemEventLoop,
     nvs: EspDefaultNvsPartition,
     ssid: &str,
     password: &str,
-) -> Result<(BlockingWifi<EspWifi<'static>>, String), EspError> {
+) -> Result<(BlockingWifi<EspWifi<'static>>, String, bool, String), EspError> {
     let esp_wifi = EspWifi::new(modem, sysloop.clone(), Some(nvs))?;
     let mut wifi = BlockingWifi::wrap(esp_wifi, sysloop)?;
 
@@ -188,8 +191,8 @@ pub fn connect_wifi(
         match wifi.connect().and_then(|()| wifi.wait_netif_up()) {
             Ok(()) => {
                 let ip = wifi.wifi().sta_netif().get_ip_info()?.ip.to_string();
-                log::info!("Wi-Fi STA connected: {ip}");
-                return Ok((wifi, ip));
+                log::info!("Wi-Fi STA connected ({ssid}): {ip}");
+                return Ok((wifi, ip, false, String::from(ssid)));
             }
             Err(e) => {
                 log::warn!("Wi-Fi STA failed ({e:?}), falling back to AP {FALLBACK_AP_SSID}");
@@ -200,6 +203,9 @@ pub fn connect_wifi(
 
     let ap_cfg = AccessPointConfiguration {
         ssid: FALLBACK_AP_SSID.try_into().unwrap_or_default(),
+        ssid_hidden: false,
+        channel: 1,
+        max_connections: 4,
         auth_method: AuthMethod::None,
         ..Default::default()
     };
@@ -208,7 +214,7 @@ pub fn connect_wifi(
     wifi.wait_netif_up()?;
     let ip = wifi.wifi().ap_netif().get_ip_info()?.ip.to_string();
     log::info!("Wi-Fi SoftAP active ({FALLBACK_AP_SSID}): {ip}");
-    Ok((wifi, ip))
+    Ok((wifi, ip, true, String::from(FALLBACK_AP_SSID)))
 }
 
 /// Start the embedded HTTP server exposing Mujina v0 API endpoints, setup provisioning,
@@ -217,7 +223,11 @@ pub fn start_http_server(
     telemetry: SharedTelemetry,
     nvs: EspDefaultNvsPartition,
 ) -> Result<EspHttpServer<'static>, EspError> {
-    let mut server = EspHttpServer::new(&HttpConfig::default()).map_err(|e| e.0)?;
+    let http_cfg = HttpConfig {
+        stack_size: 16384,
+        ..Default::default()
+    };
+    let mut server = EspHttpServer::new(&http_cfg).map_err(|e| e.0)?;
 
     let t_miner = Arc::clone(&telemetry);
     server.fn_handler::<EspIOError, _>("/api/v0/miner", Method::Get, move |req| {

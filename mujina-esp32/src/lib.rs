@@ -14,6 +14,11 @@ pub mod lcd_hud;
 #[cfg(feature = "esp32s3")]
 pub mod net_web;
 pub mod power_cooling;
+pub mod qr_code;
+#[cfg(feature = "esp32s3")]
+pub mod ui_assets;
+#[cfg(feature = "esp32s3")]
+pub mod ui_fonts;
 
 #[cfg(test)]
 mod tests {
