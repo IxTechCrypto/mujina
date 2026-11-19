@@ -13,7 +13,7 @@ pub mod i2c_bus;
 #[cfg(feature = "esp32s3")]
 pub mod lcd_driver;
 pub mod lcd_hud;
-#[cfg(feature = "esp32s3")]
+#[cfg(any(test, feature = "esp32s3"))]
 pub mod net_web;
 pub mod power_cooling;
 pub mod qr_code;

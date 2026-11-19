@@ -33,13 +33,17 @@ const CMD_CHAIN_INACTIVE: u8 = 0x03;
 
 // Key BM1370 registers.
 pub const REG_PLL0_PARAM: u8 = 0x08;
+pub const REG_CHIP_NONCE_OFFSET: u8 = 0x0C;
+pub const REG_HASH_COUNTING_NUMBER: u8 = 0x10;
 pub const REG_TICKET_MASK: u8 = 0x14;
 pub const REG_MISC_CONTROL: u8 = 0x18;
 pub const REG_FAST_UART_CFG: u8 = 0x28;
 pub const REG_CORE_REG_CTRL: u8 = 0x3C;
+pub const REG_ANALOG_MUX: u8 = 0x54;
 pub const REG_IO_DRIVER_STRENGTH: u8 = 0x58;
 pub const REG_VERSION_ROLLING: u8 = 0xA4;
 pub const REG_INIT_CONTROL: u8 = 0xA8;
+pub const REG_ADC_CTRL1: u8 = 0xB9;
 
 /// Decoded nonce hit returned by a BM1370 chip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,15 +193,44 @@ pub fn parse_nonce_frame(frame: &[u8; 11]) -> Option<NonceHit> {
     })
 }
 
-/// Compute a BM1370 PLL0 register word for `freq_mhz` (25 MHz reference crystal).
+/// Compute a BM1370 PLL0 register word for `freq_mhz` (25 MHz reference crystal),
+/// keeping `fb_div` within `[160, 239]` and VCO within `[1600, 3200]` MHz.
 pub fn pll_reg_for_freq(freq_mhz: u16) -> u32 {
-    let target = freq_mhz.clamp(50, 1200) as u32;
-    let ref_div: u32 = 2;
-    let post_div1: u32 = 1;
-    let post_div2: u32 = 1;
-    // f_out = 25 * fb_div / (ref_div * post_div1 * post_div2)
-    let fb_div = ((target * ref_div * post_div1 * post_div2) / 25).clamp(16, 255);
-    0x4000_0000 | (fb_div << 16) | (ref_div << 8) | ((post_div1 - 1) << 4) | (post_div2 - 1)
+    let target = freq_mhz.clamp(56, 800) as f32;
+    let mut best_word: Option<u32> = None;
+    let mut min_error = f32::MAX;
+    let mut best_vco = f32::MAX;
+
+    for ref_div in [2u8, 1u8] {
+        for post_div1 in (1u8..=7).rev() {
+            for post_div2 in (1u8..=post_div1).rev() {
+                let fb_f =
+                    (post_div1 * post_div2) as f32 * target * ref_div as f32 / 25.0;
+                let fb_div = fb_f.round() as u32;
+                if !(0xA0..=0xEF).contains(&fb_div) {
+                    continue;
+                }
+                let actual =
+                    25.0 * fb_div as f32 / (ref_div as f32 * post_div1 as f32 * post_div2 as f32);
+                let error = (target - actual).abs();
+                let vco = 25.0 * fb_div as f32 / ref_div as f32;
+                if !(1600.0..=3200.0).contains(&vco) {
+                    continue;
+                }
+                if error < 2.0 && (error < min_error || (error == min_error && vco < best_vco)) {
+                    min_error = error;
+                    best_vco = vco;
+                    let vco_flag = if vco >= 2400.0 { 0x5000_0000 } else { 0x4000_0000 };
+                    let post_div = (((post_div1 - 1) as u32) << 4) | ((post_div2 - 1) as u32);
+                    best_word = Some(
+                        vco_flag | (fb_div << 16) | ((ref_div as u32) << 8) | post_div,
+                    );
+                }
+            }
+        }
+    }
+
+    best_word.unwrap_or(0x40A2_0255) // safe 56.25 MHz fallback (fb=162, ref=2, pd=6x6, VCO=2025MHz)
 }
 
 #[cfg(feature = "esp32s3")]
@@ -253,8 +286,8 @@ mod esp32s3_driver {
             })
         }
 
-        /// Hardware-reset the 4-chip BM1370 chain, enumerate addresses, switch to
-        /// 1_000_000 baud, and program the target PLL frequency.
+        /// Hardware-reset the 4-chip BM1370 chain, enumerate addresses, enable
+        /// hashing cores, switch to 1_000_000 baud, and ramp the PLL to `freq_mhz`.
         pub fn reset_and_init(&mut self, freq_mhz: u16) -> Result<(), EspError> {
             // Reset at 115200 baud.
             self.uart.change_baudrate(Hertz(BAUD_INIT))?;
@@ -264,29 +297,42 @@ mod esp32s3_driver {
             FreeRtos::delay_ms(100);
             self.rx_len = 0;
 
-            // Enable version rolling / init control.
+            // Pre-configuration broadcast registers (BM1370 defaults + reporting enabled).
             self.write_all(&build_write_reg(true, 0, REG_INIT_CONTROL, 0x0007_0000))?;
-            self.write_all(&build_write_reg(true, 0, REG_MISC_CONTROL, 0xFF0F_C100))?;
+            self.write_all(&build_write_reg(true, 0, REG_MISC_CONTROL, 0xF000_C100))?;
             FreeRtos::delay_ms(10);
 
-            // Put chain inactive and assign addresses to all 4 BM1370 chips.
+            // Put chain inactive and assign addresses (interval 2: 0x00, 0x02, 0x04, 0x06).
             self.write_all(&build_chain_inactive())?;
             FreeRtos::delay_ms(5);
             for chip in 0..NUM_CHIPS {
-                self.write_all(&build_set_addr(chip * CHIP_ADDR_INTERVAL))?;
+                self.write_all(&build_set_addr(chip * 2))?;
                 FreeRtos::delay_ms(2);
             }
 
-            // Configure IO driver strength, core control, ticket mask, and version rolling.
-            self.write_all(&build_write_reg(
-                true,
-                0,
-                REG_IO_DRIVER_STRENGTH,
-                0x0211_1111,
-            ))?;
+            // Broadcast core clock select/delay, ticket mask (diff 256), and IO drive strength.
             self.write_all(&build_write_reg(true, 0, REG_CORE_REG_CTRL, 0x8000_8B00))?;
+            self.write_all(&build_write_reg(true, 0, REG_CORE_REG_CTRL, 0x8000_800C))?;
             self.write_all(&build_write_reg(true, 0, REG_TICKET_MASK, 0x0000_00FF))?;
-            self.write_all(&build_write_reg(true, 0, REG_VERSION_ROLLING, 0x9000_FFFF))?;
+            self.write_all(&build_write_reg(true, 0, REG_IO_DRIVER_STRENGTH, 0x0001_1111))?;
+
+            // Per-chip core reset, misc reporting, clock select/delay, and core array enable.
+            for chip in 0..NUM_CHIPS {
+                let addr = chip * 2;
+                self.write_all(&build_write_reg(false, addr, REG_INIT_CONTROL, 0x0007_01F0))?;
+                self.write_all(&build_write_reg(false, addr, REG_MISC_CONTROL, 0xF000_C100))?;
+                self.write_all(&build_write_reg(false, addr, REG_CORE_REG_CTRL, 0x8000_8B00))?;
+                self.write_all(&build_write_reg(false, addr, REG_CORE_REG_CTRL, 0x8000_800C))?;
+                self.write_all(&build_write_reg(false, addr, REG_CORE_REG_CTRL, 0x8000_82AA))?;
+                FreeRtos::delay_ms(2);
+            }
+
+            // ADC / analog mux / nonce bin overflow setup before baud switch.
+            self.write_all(&build_write_reg(true, 0, REG_ADC_CTRL1, 0x0000_4480))?;
+            self.write_all(&build_write_reg(true, 0, REG_ANALOG_MUX, 0x0000_0002))?;
+            self.write_all(&build_write_reg(true, 0, REG_ADC_CTRL1, 0x0000_4480))?;
+            self.write_all(&build_write_reg(true, 0, REG_CORE_REG_CTRL, 0x8000_8DEE))?;
+            FreeRtos::delay_ms(5);
 
             // Switch ASIC UART divider to 1 Mbps, then update ESP32 UART1 baud rate.
             self.write_all(&build_write_reg(true, 0, REG_FAST_UART_CFG, 0x1130_0200))?;
@@ -294,10 +340,26 @@ mod esp32s3_driver {
             self.uart.change_baudrate(Hertz(BAUD_OPERATIONAL))?;
             FreeRtos::delay_ms(10);
 
-            // Program target PLL frequency across all 4 chips.
-            let pll = pll_reg_for_freq(freq_mhz);
-            self.write_all(&build_write_reg(true, 0, REG_PLL0_PARAM, pll))?;
+            // Ramp PLL frequency smoothly across all 4 chips to avoid TPS53647 voltage droop.
+            let target = freq_mhz.clamp(60, 800);
+            let mut f = 60u16;
+            while f < target {
+                self.write_all(&build_write_reg(true, 0, REG_PLL0_PARAM, pll_reg_for_freq(f)))?;
+                FreeRtos::delay_ms(25);
+                f = (f + 50).min(target);
+            }
+            self.write_all(&build_write_reg(
+                true,
+                0,
+                REG_PLL0_PARAM,
+                pll_reg_for_freq(target),
+            ))?;
             FreeRtos::delay_ms(20);
+
+            // Program nonce sweep deadline (0 halts hashing!) and full version rolling.
+            self.write_all(&build_write_reg(true, 0, REG_HASH_COUNTING_NUMBER, 0x0000_1EB5))?;
+            self.write_all(&build_write_reg(true, 0, REG_VERSION_ROLLING, 0x9000_FFFF))?;
+            FreeRtos::delay_ms(10);
             Ok(())
         }
 
@@ -443,5 +505,26 @@ mod tests {
                 chip_index: 2,
             }
         );
+    }
+
+    #[test]
+    fn pll_reg_for_freq_keeps_bm1370_vco_in_range() {
+        for freq in [60u16, 200, 400, 495, 525] {
+            let word = pll_reg_for_freq(freq);
+            let fb_div = ((word >> 16) & 0xFF) as f32;
+            let ref_div = ((word >> 8) & 0xFF) as f32;
+            let pd1 = (((word >> 4) & 0x0F) + 1) as f32;
+            let pd2 = ((word & 0x0F) + 1) as f32;
+            let vco = 25.0 * fb_div / ref_div;
+            let actual = vco / (pd1 * pd2);
+            assert!(
+                (1600.0..=3200.0).contains(&vco),
+                "freq {freq}: VCO {vco} out of BM1370 range"
+            );
+            assert!(
+                (actual - freq as f32).abs() < 2.5,
+                "freq {freq}: actual {actual} too far"
+            );
+        }
     }
 }
