@@ -300,7 +300,7 @@ impl Default for EmbeddedTunerState {
             target_value: None,
             continuous: true,
             phase: String::from("warmup"),
-            fan_target_c: 60.0,
+            fan_target_c: 63.0,
             best_freq_mhz: None,
             best_vcore_mv: None,
             best_j_th: None,
