@@ -11,7 +11,8 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
 use mujina_esp32::bm1370::{Bm1370Chain, ChainHashrateWindow};
 use mujina_esp32::chip_tuner::{
-    tmux_safe_clamp, ChipTuneEngine, TuneInput, TEMP_HOT_C, TEMP_TARGET_C, VR_TEMP_LIMIT_C,
+    tmux_safe_clamp, vcore_for_freq_mv, vr_fan_duty_pct, ChipTuneEngine, ASIC_FAN_MIN_PCT, MAX_BASE_FREQ_MHZ,
+    MAX_VCORE_MV, MIN_BASE_FREQ_MHZ, MIN_VCORE_MV, START_FREQ_MHZ, START_MV, TuneInput, TEMP_HOT_C, TEMP_TARGET_C, VR_TEMP_LIMIT_C,
 };
 use mujina_esp32::hud_render::{draw_ap_qr_screen, draw_boot_splash, draw_main_hud, QrMode};
 use mujina_esp32::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
@@ -26,7 +27,7 @@ use mujina_esp32::net_web::{
 };
 use mujina_esp32::qr_code::QrMatrix;
 use mujina_esp32::power_cooling::{
-    compute_fan_duty_pct, evaluate_safety_cutoff, PowerCoolingConfig, Preset,
+    evaluate_safety_cutoff, PowerCoolingConfig, Preset,
 };
 
 const APP_STACK_BYTES: usize = 64 * 1024;
@@ -34,9 +35,9 @@ const BOOT_SPLASH_FRAMES: u32 = 30;
 const BOOT_SPLASH_FRAME_MS: u64 = 40;
 const LOOP_TICK_MS: u64 = 50;
 const SENSOR_POLL_TICKS: u32 = 5; // 250 ms (~4 Hz)
-const DEFAULT_VCORE_MV: u16 = 1150;
-const DEFAULT_FAN_DUTY_PCT: u8 = 25;
-const DEFAULT_ASIC_FREQ_MHZ: u16 = 495;
+const DEFAULT_VCORE_MV: u16 = START_MV;
+const DEFAULT_FAN_DUTY_PCT: u8 = 50;
+const DEFAULT_ASIC_FREQ_MHZ: u16 = START_FREQ_MHZ;
 const STRATUM_CONNECT_TIMEOUT_MS: u64 = 3000;
 const STRATUM_POLL_TIMEOUT_MS: u64 = 20;
 const STRATUM_WRITE_TIMEOUT_MS: u64 = 500;
@@ -260,8 +261,8 @@ fn apply_freq_and_vcore(
     let tmux_ok = i2c.as_ref().is_some_and(|b| b.is_using_tmp451());
     let (safe_f, safe_mv) = tmux_safe_clamp(
         tmux_ok,
-        req_freq.clamp(100.0, 600.0),
-        req_mv.clamp(950, 1280) as u32,
+        req_freq.clamp(MIN_BASE_FREQ_MHZ, MAX_BASE_FREQ_MHZ),
+        req_mv.clamp(MIN_VCORE_MV, MAX_VCORE_MV) as u32,
     );
     let target_mv = safe_mv as u16;
     let raising = safe_f > *cur_freq;
@@ -376,6 +377,9 @@ fn app_main() {
     let mut fault_reason: Option<String> = None;
     let mut rail_ready = false;
 
+    let mut boot_freq_mhz: u16 = DEFAULT_ASIC_FREQ_MHZ;
+    let mut boot_mv: u16 = DEFAULT_VCORE_MV;
+
     let mut i2c = match NerdqxI2c::new(
         peripherals.i2c0,
         peripherals.pins.gpio44,
@@ -388,10 +392,19 @@ fn app_main() {
     ) {
         Ok(mut bus) => {
             log::info!("NerdQX I2C0 bus initialized");
-            if let Err(e) = bus.set_fan_duty(DEFAULT_FAN_DUTY_PCT) {
-                log::warn!("EMC2302 set_fan_duty({DEFAULT_FAN_DUTY_PCT}%) failed: {e:?}");
+            if let Err(e) = bus.set_fan_duties(vr_fan_duty_pct(None).min(60), DEFAULT_FAN_DUTY_PCT) {
+                log::warn!("EMC2302 set_fan_duties failed: {e:?}");
             }
-            match bus.init_tps53647_and_enable(DEFAULT_VCORE_MV) {
+            // Without a working TMP451 die-temp path, fall back to the conservative point.
+            let (bf, bmv) = tmux_safe_clamp(
+                bus.is_using_tmp451(),
+                DEFAULT_ASIC_FREQ_MHZ as f32,
+                DEFAULT_VCORE_MV as u32,
+            );
+            boot_freq_mhz = bf as u16;
+            boot_mv = bmv as u16;
+            log::info!("Boot operating point: {boot_freq_mhz} MHz @ {boot_mv} mV");
+            match bus.init_tps53647_and_enable(boot_mv) {
                 Ok(()) => {
                     rail_ready = true;
                 }
@@ -423,11 +436,11 @@ fn app_main() {
             peripherals.pins.gpio1.into(),
         ) {
             Ok(mut chain) => {
-                match chain.reset_and_init(DEFAULT_ASIC_FREQ_MHZ) {
+                match chain.reset_and_init(boot_freq_mhz) {
                     Ok(count) if count == 4 => {
                         detected_chips = count;
                         log::info!(
-                            "BM1370 4/4 chips initialized and verified at {DEFAULT_ASIC_FREQ_MHZ} MHz"
+                            "BM1370 4/4 chips initialized and verified at {boot_freq_mhz} MHz"
                         );
                     }
                     Ok(count) => {
@@ -549,8 +562,8 @@ fn app_main() {
     let mut best_diff: f64 = 0.0;
     let mut current_diff: f64 = 512.0;
 
-    let mut base_freq_mhz: f32 = DEFAULT_ASIC_FREQ_MHZ as f32;
-    let mut target_vcore_mv: u16 = DEFAULT_VCORE_MV;
+    let mut base_freq_mhz: f32 = boot_freq_mhz as f32;
+    let mut target_vcore_mv: u16 = boot_mv;
     let mut paused: bool = false;
     let mut hw_errors: u32 = 0;
 
@@ -565,10 +578,11 @@ fn app_main() {
     let mut iin_a: f32 = 0.0;
     let mut iout_a: f32 = 0.0;
     let mut pin_w: f32 = 0.0;
-    let mut vcore_mv: u16 = DEFAULT_VCORE_MV;
+    let mut vcore_mv: u16 = boot_mv;
     let mut fan_pct: u8 = if fault_latched { 100 } else { DEFAULT_FAN_DUTY_PCT };
     let mut tps_comm_failures: u8 = 0;
     let mut chip_temps: [Option<f32>; 4] = [None; 4];
+    let mut vr_fan_pct: u8 = 60;
     let mut fan_rpms: [Option<u16>; 2] = [None; 2];
 
     let mut wifi_connected = wifi_ok && !is_ap_mode;
@@ -1110,19 +1124,26 @@ fn app_main() {
             let thermal_emergency = fault_latched
                 || max_chip_temp_c.is_none_or(|t| !t.is_finite() || t >= 72.0)
                 || vr_temp_opt.is_none_or(|v| !v.is_finite() || v >= 80.0);
-            let target_fan = if thermal_emergency {
-                let _ = compute_fan_duty_pct(max_chip_temp_c, vr_temp_opt, fault_latched);
-                100
-            } else if !fan_auto {
-                fan_manual_pct.min(100)
+            // EMC2302 ch1 = VR fan (>= 40%, follows VRM temp); ch2 = ASIC fan (die-temp curve).
+            let (target_vr_fan, target_fan) = if thermal_emergency {
+                (100, 100)
             } else {
-                let ctrl_temp = max_chip_temp_c.unwrap_or(80.0);
-                eval_fan_curve_pct(&fan_curve, ctrl_temp)
+                let asic = if !fan_auto {
+                    fan_manual_pct.min(100)
+                } else {
+                    eval_fan_curve_pct(&fan_curve, max_chip_temp_c.unwrap_or(80.0))
+                };
+                (vr_fan_duty_pct(vr_temp_opt), asic.max(ASIC_FAN_MIN_PCT))
             };
-            if target_fan != fan_pct {
-                fan_pct = target_fan;
+            if target_fan != fan_pct || target_vr_fan != vr_fan_pct {
                 if let Some(bus) = i2c.as_mut() {
-                    let _ = bus.set_fan_duty(fan_pct);
+                    if bus.set_fan_duties(target_vr_fan, target_fan).is_ok() {
+                        fan_pct = target_fan;
+                        vr_fan_pct = target_vr_fan;
+                    }
+                } else {
+                    fan_pct = target_fan;
+                    vr_fan_pct = target_vr_fan;
                 }
             }
         }
@@ -1172,10 +1193,15 @@ fn app_main() {
                             let (goal_f, goal_mv, prof_cap_w) = match tu.profile.as_str() {
                                 "quiet" => (400.0f32, 1100u16, 90.0f32),
                                 "efficient" => (450.0, 1120, 110.0),
-                                "max_hash" => (575.0, 1200, eff_ceiling_w),
-                                _ => (512.5, 1150, 144.0),
+                                "max_hash" => (MAX_BASE_FREQ_MHZ, vcore_for_freq_mv(MAX_BASE_FREQ_MHZ), eff_ceiling_w),
+                                _ => (512.5, 1150, eff_ceiling_w),
                             };
                             let cap_w = prof_cap_w.min(eff_ceiling_w * 0.96);
+                            // Max-hash walks the voltage curve with the clock; other profiles hold a fixed mV.
+                            let mv_for = |f: f32| {
+                                if tu.profile == "max_hash" { vcore_for_freq_mv(f) } else { goal_mv }
+                            };
+                            let climb_temp_c = tu.fan_target_c.clamp(58.0, TEMP_TARGET_C);
                             let safe_cool = max_t < TEMP_HOT_C && vr_t < VR_TEMP_LIMIT_C - 15.0;
                             let low_err = hr_window.board_err_pct <= 2.0;
 
@@ -1206,9 +1232,9 @@ fn app_main() {
                                     next_f = (base_freq_mhz - 12.5).max(300.0);
                                     tu.phase = String::from("seeking");
                                     action_desc = "trimming clock to target";
-                                } else if diff < -tol && pin_w < cap_w * 0.96 && safe_cool {
-                                    next_f = (base_freq_mhz + 12.5).min(575.0);
-                                    next_mv = if next_f > 525.0 { 1180 } else { 1150 };
+                                } else if diff < -tol && pin_w < cap_w * 0.96 && safe_cool && max_t < climb_temp_c {
+                                    next_f = (base_freq_mhz + 12.5).min(MAX_BASE_FREQ_MHZ);
+                                    next_mv = vcore_for_freq_mv(next_f);
                                     tu.phase = String::from("climbing");
                                     action_desc = "climbing toward target";
                                 } else {
@@ -1219,18 +1245,18 @@ fn app_main() {
                                     }
                                 }
                             } else if (tu.continuous || tu.phase != "holding") && safe_cool {
-                                if base_freq_mhz + 6.0 < goal_f && pin_w < cap_w * 0.93 && max_t < TEMP_TARGET_C {
+                                if base_freq_mhz + 6.0 < goal_f && pin_w < cap_w * 0.93 && max_t < climb_temp_c {
                                     next_f = (base_freq_mhz + 12.5).min(goal_f);
-                                    next_mv = goal_mv;
+                                    next_mv = mv_for(next_f);
                                     tu.phase = String::from("climbing");
                                     action_desc = "climbing (+12.5 MHz)";
                                 } else if base_freq_mhz - 6.0 > goal_f {
                                     next_f = (base_freq_mhz - 12.5).max(goal_f);
-                                    next_mv = goal_mv;
+                                    next_mv = mv_for(next_f);
                                     tu.phase = String::from("seeking");
                                     action_desc = "stepping down (-12.5 MHz)";
                                 } else {
-                                    next_mv = goal_mv;
+                                    next_mv = mv_for(next_f);
                                     tu.phase = String::from(if tu.continuous { "tracking" } else { "holding" });
                                     if tu.phase != "holding" {
                                         action_desc = "settled in profile band";
@@ -1342,6 +1368,7 @@ fn app_main() {
             guard.freq_mhz = base_freq_mhz;
             guard.fan_rpm = fan_rpms;
             guard.fan_pct = fan_pct;
+            guard.fan_vr_pct = vr_fan_pct;
             guard.paused = paused;
             guard.shares_accepted = shares_accepted;
             guard.shares_rejected = shares_rejected;

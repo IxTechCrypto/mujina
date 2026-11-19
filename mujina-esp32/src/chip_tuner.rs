@@ -49,6 +49,43 @@ pub fn ramp_freq(idx: usize, target_mhz: f32) -> f32 {
     }
 }
 
+/// Factory NerdQX operating point and tuner clock/voltage envelope.
+pub const START_FREQ_MHZ: u16 = 777;
+pub const START_MV: u16 = 1250;
+/// Highest base clock the tuner/manual API may request (per-chip offsets add up to +50 on top).
+pub const MAX_BASE_FREQ_MHZ: f32 = 825.0;
+pub const MIN_BASE_FREQ_MHZ: f32 = 100.0;
+pub const MIN_VCORE_MV: u16 = 950;
+pub const MAX_VCORE_MV: u16 = 1280;
+/// Lowest duty for the VR (VRM) fan header, and for the ASIC fan header.
+pub const VR_FAN_MIN_PCT: u8 = 40;
+pub const ASIC_FAN_MIN_PCT: u8 = 25;
+
+/// Core voltage the tuner pairs with a base clock: 1150 mV up to 500 MHz, rising linearly
+/// to the factory 1250 mV at 777 MHz and on to the 1280 mV rail limit. 5 mV VID steps.
+pub fn vcore_for_freq_mv(freq_mhz: f32) -> u16 {
+    let f = if freq_mhz.is_finite() { freq_mhz } else { 500.0 };
+    let mv = 1150.0 + (f - 500.0) * (100.0 / 277.0);
+    let stepped = ((mv / 5.0).round() * 5.0) as i32;
+    stepped.clamp(SAFE_MV as i32, MAX_VCORE_MV as i32) as u16
+}
+
+/// VR fan duty from VRM temperature: `VR_FAN_MIN_PCT` up to 45 C, 100% at 70 C, 100% when
+/// the reading is missing. Keeps the regulators as cool as the fan allows.
+pub fn vr_fan_duty_pct(vr_temp_c: Option<f32>) -> u8 {
+    let Some(t) = vr_temp_c.filter(|t| t.is_finite()) else {
+        return 100;
+    };
+    if t <= 45.0 {
+        return VR_FAN_MIN_PCT;
+    }
+    if t >= 70.0 {
+        return 100;
+    }
+    let span = (100 - VR_FAN_MIN_PCT) as f32;
+    (VR_FAN_MIN_PCT as f32 + (t - 45.0) / 25.0 * span).round() as u8
+}
+
 /// When the TMUX/TMP451 mux is not detected, clamp to a conservative operating point.
 pub fn tmux_safe_clamp(tmux_ok: bool, freq_mhz: f32, mv: u32) -> (f32, u32) {
     if tmux_ok {

@@ -319,7 +319,7 @@ impl<'d> NerdqxI2c<'d> {
 
     /// Clamp `target_mv` to the NerdQX BM1370 rail band (`950..=1280` mV) and apply `VOUT_COMMAND`.
     pub fn set_vcore_mv_clamped(&mut self, target_mv: u16) -> Result<u16, EspError> {
-        let clamped = target_mv.clamp(950, 1280);
+        let clamped = target_mv.clamp(crate::chip_tuner::MIN_VCORE_MV, crate::chip_tuner::MAX_VCORE_MV);
         self.set_vcore_mv(clamped)?;
         Ok(clamped)
     }
@@ -394,6 +394,13 @@ impl<'d> NerdqxI2c<'d> {
         let drive = ((pct.min(100) as u16 * 255) / 100) as u8;
         self.write_u8(ADDR_EMC2302, EMC2302_FAN1_DRIVE, drive)?;
         self.write_u8(ADDR_EMC2302, EMC2302_FAN2_DRIVE, drive)
+    }
+
+    /// Set the VR fan (EMC2302 channel 1) and ASIC fan (channel 2) duty independently.
+    pub fn set_fan_duties(&mut self, vr_pct: u8, asic_pct: u8) -> Result<(), EspError> {
+        let drive = |p: u8| ((p.min(100) as u16 * 255) / 100) as u8;
+        self.write_u8(ADDR_EMC2302, EMC2302_FAN1_DRIVE, drive(vr_pct))?;
+        self.write_u8(ADDR_EMC2302, EMC2302_FAN2_DRIVE, drive(asic_pct))
     }
 
     /// Read EMC2302 (`0x2E`) tachometer RPMs for both fan channels.

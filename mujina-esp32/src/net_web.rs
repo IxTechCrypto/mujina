@@ -295,7 +295,7 @@ impl Default for EmbeddedTunerState {
     fn default() -> Self {
         Self {
             enabled: true,
-            profile: String::from("balanced"),
+            profile: String::from("max_hash"),
             target_axis: None,
             target_value: None,
             continuous: true,
@@ -339,6 +339,8 @@ pub struct LiveTelemetry {
     pub freq_mhz: f32,
     pub fan_rpm: [Option<u16>; 2],
     pub fan_pct: u8,
+    /// VR fan (EMC2302 ch1) duty; `fan_pct` is the ASIC fan (ch2).
+    pub fan_vr_pct: u8,
     pub fan_auto: bool,
     pub fan_manual_pct: u8,
     pub fan_curve: Vec<(f32, u8)>,
@@ -384,14 +386,15 @@ impl Default for LiveTelemetry {
             iin_a: 0.0,
             iout_a: 0.0,
             pin_w: 0.0,
-            vcore_mv: 1150,
-            target_vcore_mv: 1150,
+            vcore_mv: 1250,
+            target_vcore_mv: 1250,
             pending_manual_tune: None,
             chip_count: 0,
             fault_reason: None,
-            freq_mhz: 495.0,
+            freq_mhz: 777.0,
             fan_rpm: [None; 2],
-            fan_pct: 25,
+            fan_pct: 50,
+            fan_vr_pct: 60,
             fan_auto: true,
             fan_manual_pct: 25,
             fan_curve: vec![(50.0, 25), (58.0, 25), (61.0, 45), (65.0, 75), (72.0, 100)],
@@ -772,7 +775,7 @@ pub fn parse_manual_tuning_patch(
         if !f.is_finite() || !(50.0..=1200.0).contains(&f) {
             return Err("frequency_mhz out of range");
         }
-        (f as f32).clamp(100.0, 600.0)
+        (f as f32).clamp(crate::chip_tuner::MIN_BASE_FREQ_MHZ, crate::chip_tuner::MAX_BASE_FREQ_MHZ)
     } else {
         cur_freq
     };
@@ -780,7 +783,7 @@ pub fn parse_manual_tuning_patch(
         if !v.is_finite() || !(500.0..=1600.0).contains(&v) {
             return Err("core_voltage_mv out of range");
         }
-        (v.round() as i32).clamp(950, 1280) as u16
+        (v.round() as i32).clamp(crate::chip_tuner::MIN_VCORE_MV as i32, crate::chip_tuner::MAX_VCORE_MV as i32) as u16
     } else {
         cur_mv
     };
@@ -1666,7 +1669,7 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
                 "{{\"name\":\"fan{}\",\"rpm\":{},\"percent\":{}}}",
                 i + 1,
                 r,
-                t.fan_pct
+                if i == 0 { t.fan_vr_pct } else { t.fan_pct }
             );
         }
     }
@@ -2832,7 +2835,7 @@ mod tests {
         assert!(data.contains("\"spd_dh\":1.50"));
 
         let auto = format_autotune_json(&t);
-        assert!(auto.contains("\"profile\":\"balanced\""));
+        assert!(auto.contains("\"profile\":\"max_hash\""));
         assert!(auto.contains("\"t_secs_ago\":15"));
         assert!(auto.contains("\"message\":\"test step\""));
 

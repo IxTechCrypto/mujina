@@ -151,6 +151,32 @@ mod tests {
     }
 
     #[test]
+    fn vcore_follows_clock_and_hits_factory_point() {
+        assert_eq!(vcore_for_freq_mv(400.0), 1150);
+        assert_eq!(vcore_for_freq_mv(500.0), 1150);
+        assert_eq!(vcore_for_freq_mv(START_FREQ_MHZ as f32), START_MV);
+        assert_eq!(vcore_for_freq_mv(MAX_BASE_FREQ_MHZ), 1265);
+        assert_eq!(vcore_for_freq_mv(2000.0), MAX_VCORE_MV);
+        assert_eq!(vcore_for_freq_mv(f32::NAN), 1150);
+        let mut prev = 0;
+        for f in (400..=825).step_by(5) {
+            let mv = vcore_for_freq_mv(f as f32);
+            assert!(mv >= prev && mv % 5 == 0 && mv <= MAX_VCORE_MV);
+            prev = mv;
+        }
+    }
+
+    #[test]
+    fn vr_fan_never_below_40_and_fails_safe() {
+        assert_eq!(vr_fan_duty_pct(Some(20.0)), 40);
+        assert_eq!(vr_fan_duty_pct(Some(45.0)), 40);
+        assert_eq!(vr_fan_duty_pct(Some(57.5)), 70);
+        assert_eq!(vr_fan_duty_pct(Some(70.0)), 100);
+        assert_eq!(vr_fan_duty_pct(None), 100);
+        assert_eq!(vr_fan_duty_pct(Some(f32::NAN)), 100);
+    }
+
+    #[test]
     fn tmux_clamp() {
         assert_eq!(tmux_safe_clamp(false, 600.0, 1300), (495.0, 1150));
         assert_eq!(tmux_safe_clamp(false, 400.0, 1100), (400.0, 1100));
