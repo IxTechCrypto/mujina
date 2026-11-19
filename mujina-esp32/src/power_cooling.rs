@@ -187,7 +187,8 @@ pub fn evaluate_safety_cutoff(
     None
 }
 
-/// Compute EMC2302 fan duty (`55..=100%`), failing closed to `100%` on missing/faulted temps.
+/// Compute EMC2302 fan duty (`25..=100%`) targeting the 58–61 °C BM1370 die sweet spot,
+/// failing closed to `100%` on missing/faulted temps or extreme ASIC/VR temperatures.
 pub fn compute_fan_duty_pct(
     max_asic_c: Option<f32>,
     vr_temp_c: Option<f32>,
@@ -199,14 +200,18 @@ pub fn compute_fan_duty_pct(
     let (Some(asic), Some(vr)) = (max_asic_c, vr_temp_c) else {
         return 100;
     };
-    if !asic.is_finite() || !vr.is_finite() || vr >= 80.0 || asic >= 75.0 {
+    if !asic.is_finite() || !vr.is_finite() || vr >= 80.0 || asic >= 72.0 {
         return 100;
     }
-    if asic <= 50.0 {
-        return 55;
+    if asic <= 58.0 {
+        return 25;
     }
-    let frac = (asic - 50.0) / 25.0;
-    (55.0 + frac * 45.0) as u8
+    if asic <= 61.0 {
+        let frac = (asic - 58.0) / 3.0;
+        return (25.0 + frac * 20.0) as u8;
+    }
+    let frac = (asic - 61.0) / 11.0;
+    (45.0 + frac * 55.0) as u8
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

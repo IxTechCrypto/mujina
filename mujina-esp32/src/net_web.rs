@@ -277,7 +277,7 @@ impl Default for EmbeddedTunerState {
             target_value: None,
             continuous: true,
             phase: String::from("warmup"),
-            fan_target_c: 61.0,
+            fan_target_c: 60.0,
             best_freq_mhz: None,
             best_vcore_mv: None,
             best_j_th: None,
@@ -364,10 +364,10 @@ impl Default for LiveTelemetry {
             fault_reason: None,
             freq_mhz: 495.0,
             fan_rpm: [None; 2],
-            fan_pct: 65,
+            fan_pct: 25,
             fan_auto: true,
-            fan_manual_pct: 65,
-            fan_curve: vec![(40.0, 35), (55.0, 55), (68.0, 80), (75.0, 100)],
+            fan_manual_pct: 25,
+            fan_curve: vec![(50.0, 25), (58.0, 25), (61.0, 45), (65.0, 75), (72.0, 100)],
             psu_preset: "stock",
             psu_budget_w: 144.0,
             ip_addr: String::from(AP_MODE_IP),
@@ -669,6 +669,7 @@ pub fn parse_autotune_patch(
             || current.target_value != Some(val);
         next.enabled = true;
         next.profile = String::from("target");
+        next.fan_target_c = 60.0;
         next.target_axis = Some(axis);
         next.target_value = Some(val);
         if changed {
@@ -686,10 +687,10 @@ pub fn parse_autotune_patch(
                 !current.enabled || current.target_axis.is_some() || current.profile != prof;
             next.enabled = true;
             next.fan_target_c = match prof.as_str() {
-                "quiet" => 65.0,
-                "efficient" => 62.0,
-                "max_hash" => 60.0,
-                _ => 61.0,
+                "quiet" => 61.0,
+                "efficient" => 60.0,
+                "max_hash" => 59.0,
+                _ => 60.0,
             };
             next.profile = prof;
             next.target_axis = None;
@@ -2824,6 +2825,19 @@ mod tests {
         assert_eq!(eval_fan_curve_pct(&pts, 30.0), 30);
         assert_eq!(eval_fan_curve_pct(&pts, 75.0), 80);
         assert_eq!(eval_fan_curve_pct(&[(40.0, 0), (60.0, 80)], 30.0), 25);
+
+        let def_t = LiveTelemetry::default();
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 50.0), 25);
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 58.0), 25);
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 61.0), 45);
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 65.0), 75);
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 72.0), 100);
+        assert!((58.0..=61.0).contains(&def_t.tuner.fan_target_c));
+        for prof in ["quiet", "efficient", "balanced", "max_hash"] {
+            let p_state = parse_autotune_patch(&format!("{{\"profile\":\"{prof}\"}}"), &cur).unwrap();
+            assert!((58.0..=61.0).contains(&p_state.fan_target_c));
+        }
+        assert!((58.0..=61.0).contains(&next.fan_target_c));
     }
 
     #[test]

@@ -464,7 +464,11 @@ mod tests {
             Some("tps53647_i2c_lost")
         );
 
-        assert_eq!(compute_fan_duty_pct(Some(45.0), Some(40.0), false), 55);
+        assert_eq!(compute_fan_duty_pct(Some(45.0), Some(40.0), false), 25);
+        assert_eq!(compute_fan_duty_pct(Some(58.0), Some(40.0), false), 25);
+        assert_eq!(compute_fan_duty_pct(Some(59.5), Some(40.0), false), 35);
+        assert_eq!(compute_fan_duty_pct(Some(61.0), Some(40.0), false), 45);
+        assert_eq!(compute_fan_duty_pct(Some(72.0), Some(40.0), false), 100);
         assert_eq!(compute_fan_duty_pct(None, Some(40.0), false), 100);
         assert_eq!(compute_fan_duty_pct(Some(60.0), Some(80.0), false), 100);
         assert_eq!(compute_fan_duty_pct(Some(50.0), Some(40.0), true), 100);

@@ -11,7 +11,7 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
 use mujina_esp32::bm1370::{Bm1370Chain, ChainHashrateWindow};
 use mujina_esp32::chip_tuner::{
-    tmux_safe_clamp, ChipTuneEngine, TuneInput, TEMP_HOT_C, VR_TEMP_LIMIT_C,
+    tmux_safe_clamp, ChipTuneEngine, TuneInput, TEMP_HOT_C, TEMP_TARGET_C, VR_TEMP_LIMIT_C,
 };
 use mujina_esp32::hud_render::{draw_ap_qr_screen, draw_boot_splash, draw_main_hud, QrMode};
 use mujina_esp32::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
@@ -35,7 +35,7 @@ const BOOT_SPLASH_FRAME_MS: u64 = 40;
 const LOOP_TICK_MS: u64 = 50;
 const SENSOR_POLL_TICKS: u32 = 5; // 250 ms (~4 Hz)
 const DEFAULT_VCORE_MV: u16 = 1150;
-const DEFAULT_FAN_DUTY_PCT: u8 = 65;
+const DEFAULT_FAN_DUTY_PCT: u8 = 25;
 const DEFAULT_ASIC_FREQ_MHZ: u16 = 495;
 const STRATUM_CONNECT_TIMEOUT_MS: u64 = 3000;
 const STRATUM_POLL_TIMEOUT_MS: u64 = 20;
@@ -617,7 +617,7 @@ fn app_main() {
                     initial_theme,
                     true,
                     DEFAULT_FAN_DUTY_PCT,
-                    vec![(40.0, 35), (55.0, 55), (68.0, 80), (75.0, 100)],
+                    vec![(50.0, 25), (58.0, 25), (61.0, 45), (65.0, 75), (72.0, 100)],
                 )
             };
 
@@ -986,7 +986,7 @@ fn app_main() {
                 }
             }
             let thermal_emergency = fault_latched
-                || max_chip_temp_c.is_none_or(|t| !t.is_finite() || t >= 75.0)
+                || max_chip_temp_c.is_none_or(|t| !t.is_finite() || t >= 72.0)
                 || vr_temp_opt.is_none_or(|v| !v.is_finite() || v >= 80.0);
             let target_fan = if thermal_emergency {
                 let _ = compute_fan_duty_pct(max_chip_temp_c, vr_temp_opt, fault_latched);
@@ -1097,7 +1097,7 @@ fn app_main() {
                                     }
                                 }
                             } else if (tu.continuous || tu.phase != "holding") && safe_cool {
-                                if base_freq_mhz + 6.0 < goal_f && pin_w < cap_w * 0.93 && max_t < tu.fan_target_c {
+                                if base_freq_mhz + 6.0 < goal_f && pin_w < cap_w * 0.93 && max_t < TEMP_TARGET_C {
                                     next_f = (base_freq_mhz + 12.5).min(goal_f);
                                     next_mv = goal_mv;
                                     tu.phase = String::from("climbing");

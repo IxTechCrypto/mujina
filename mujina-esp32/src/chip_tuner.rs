@@ -8,7 +8,9 @@ pub const RAMP_START_MHZ: f32 = 56.25;
 pub const SAFE_FREQ_MHZ: f32 = 495.0;
 pub const SAFE_MV: u32 = 1150;
 
-/// BM1370 die sweet spot / limits (deg C).
+/// BM1370 die sweet spot (`58..=61` deg C, nominal `60` C) and thermal limits (deg C).
+pub const TEMP_TARGET_MIN_C: f32 = 58.0;
+pub const TEMP_TARGET_NOMINAL_C: f32 = 60.0;
 pub const TEMP_TARGET_C: f32 = 61.0;
 pub const TEMP_HOT_C: f32 = 65.0;
 pub const TEMP_CRIT_C: f32 = 75.0;
