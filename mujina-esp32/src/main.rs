@@ -22,6 +22,9 @@ use mujina_esp32::net_web::{
     FALLBACK_AP_SSID,
 };
 use mujina_esp32::qr_code::QrMatrix;
+use mujina_esp32::power_cooling::{
+    compute_fan_duty_pct, evaluate_safety_cutoff, PowerCoolingConfig, Preset,
+};
 
 const APP_STACK_BYTES: usize = 64 * 1024;
 const BOOT_SPLASH_FRAMES: u32 = 30;
@@ -102,6 +105,19 @@ fn connect_stratum_client(cfg: &DeviceConfig) -> Option<(StratumClient, u64)> {
             log::warn!("Stratum connect to {pool_addr} failed ({e:?}); retrying later");
             None
         }
+    }
+}
+
+fn power_config_for_preset(preset: &str) -> PowerCoolingConfig {
+    match preset {
+        "2A" | "12v15a" => {
+            let mut c = PowerCoolingConfig::for_preset(Preset::StockAir, 15, false);
+            c.power_ceiling_w = 180.0;
+            c
+        }
+        "1B" | "upgraded_air" => PowerCoolingConfig::for_preset(Preset::UpgradedAir, 20, true),
+        "2" | "4A" | "12v20a" | "aio" => PowerCoolingConfig::for_preset(Preset::AiO, 20, true),
+        _ => PowerCoolingConfig::default_stock(),
     }
 }
 
@@ -217,7 +233,12 @@ fn app_main() {
     let mut prev_btn1_low = false;
     let mut prev_btn2_low = false;
 
-    // 3. Initialize NerdQX I2C0 bus, fans, power rails, and TPS53647 Vcore.
+    // 3. Initialize NerdQX I2C0 bus, fans, TPS53647 configuration, LDO_EN -> PWR_EN -> VR_RDY,
+    //    then re-apply VOUT_COMMAND and settle 50 ms before bringing up the BM1370 chain.
+    let mut fault_latched = false;
+    let mut fault_reason: Option<String> = None;
+    let mut rail_ready = false;
+
     let mut i2c = match NerdqxI2c::new(
         peripherals.i2c0,
         peripherals.pins.gpio44,
@@ -233,42 +254,65 @@ fn app_main() {
             if let Err(e) = bus.set_fan_duty(DEFAULT_FAN_DUTY_PCT) {
                 log::warn!("EMC2302 set_fan_duty({DEFAULT_FAN_DUTY_PCT}%) failed: {e:?}");
             }
-            if let Err(e) = bus.set_ldo_en(true) {
-                log::warn!("LDO_EN enable failed: {e:?}");
-            }
-            if let Err(e) = bus.set_pwr_en(true) {
-                log::warn!("PWR_EN enable failed: {e:?}");
-            }
-            if let Err(e) = bus.set_vcore_mv(DEFAULT_VCORE_MV) {
-                log::warn!("TPS53647 set_vcore_mv({DEFAULT_VCORE_MV} mV) failed: {e:?}");
+            match bus.init_tps53647_and_enable(DEFAULT_VCORE_MV) {
+                Ok(()) => {
+                    rail_ready = true;
+                }
+                Err(reason) => {
+                    log::error!("Core rail power-up aborted: {reason}");
+                    bus.emergency_shutdown();
+                    fault_latched = true;
+                    fault_reason = Some(String::from(reason));
+                }
             }
             Some(bus)
         }
         Err(e) => {
-            log::warn!("NerdQX I2C0 init failed ({e:?}); continuing without I2C telemetry");
+            log::warn!("NerdQX I2C0 init failed ({e:?}); continuing fail-closed");
+            fault_latched = true;
+            fault_reason = Some(String::from("i2c0_init_failed"));
             None
         }
     };
 
-    // 4. Initialize 4-chip BM1370 ASIC chain on UART1 + ASIC_RST (GPIO1).
-    let mut asic = match Bm1370Chain::new(
-        peripherals.uart1,
-        peripherals.pins.gpio17.into(),
-        peripherals.pins.gpio18.into(),
-        peripherals.pins.gpio1.into(),
-    ) {
-        Ok(mut chain) => {
-            if let Err(e) = chain.reset_and_init(DEFAULT_ASIC_FREQ_MHZ) {
-                log::warn!("BM1370 chain reset_and_init failed: {e:?}");
-            } else {
-                log::info!("BM1370 4-chip chain initialized at {DEFAULT_ASIC_FREQ_MHZ} MHz");
+    // 4. Initialize 4-chip BM1370 ASIC chain ONLY after VR_RDY + post-enable VOUT verify,
+    //    and require all 4 chips to answer broadcast ChipId at 1 Mbps.
+    let mut detected_chips: u8 = 0;
+    let mut asic = if rail_ready {
+        match Bm1370Chain::new(
+            peripherals.uart1,
+            peripherals.pins.gpio17.into(),
+            peripherals.pins.gpio18.into(),
+            peripherals.pins.gpio1.into(),
+        ) {
+            Ok(mut chain) => {
+                match chain.reset_and_init(DEFAULT_ASIC_FREQ_MHZ) {
+                    Ok(count) if count == 4 => {
+                        detected_chips = count;
+                        log::info!(
+                            "BM1370 4/4 chips initialized and verified at {DEFAULT_ASIC_FREQ_MHZ} MHz"
+                        );
+                    }
+                    Ok(count) => {
+                        detected_chips = count;
+                        log::error!(
+                            "BM1370 chain enumeration mismatch: detected {count}/4 chips"
+                        );
+                    }
+                    Err(e) => {
+                        log::error!("BM1370 chain reset_and_init failed: {e:?}");
+                    }
+                }
+                Some(chain)
             }
-            Some(chain)
+            Err(e) => {
+                log::warn!("BM1370 UART1 init failed ({e:?}); continuing without ASIC chain");
+                None
+            }
         }
-        Err(e) => {
-            log::warn!("BM1370 UART1 init failed ({e:?}); continuing without ASIC chain");
-            None
-        }
+    } else {
+        log::error!("Skipping BM1370 chain init because core rail did not reach VR_RDY");
+        None
     };
 
     // 5. Connect Wi-Fi (STA or SoftAP fallback), and start HTTP API.
@@ -370,8 +414,11 @@ fn app_main() {
     let mut vr_temp_opt: Option<f32> = None;
     let mut vin_v: f32 = 0.0;
     let mut iin_a: f32 = 0.0;
+    let mut iout_a: f32 = 0.0;
     let mut pin_w: f32 = 0.0;
     let mut vcore_mv: u16 = DEFAULT_VCORE_MV;
+    let mut fan_pct: u8 = if fault_latched { 100 } else { DEFAULT_FAN_DUTY_PCT };
+    let mut tps_comm_failures: u8 = 0;
     let mut chip_temps: [Option<f32>; 4] = [None; 4];
     let mut fan_rpms: [Option<u16>; 2] = [None; 2];
 
@@ -458,28 +505,39 @@ fn app_main() {
             }
         }
 
-        // Poll I2C telemetry at ~4 Hz.
-        if tick % SENSOR_POLL_TICKS == 0 {
-            if let Some(bus) = i2c.as_mut() {
-                if let Ok(tps) = bus.read_tps53647() {
-                    vin_v = tps.vin_v;
-                    iin_a = if tps.iout_a > 0.0 { tps.iout_a } else { tps.iin_a };
-                    pin_w = tps.pin_w;
-                    if tps.vout_v.is_finite() && tps.vout_v > 0.2 {
-                        vcore_mv = (tps.vout_v * 1000.0).round() as u16;
+        // Step non-blocking TMP451 mux state machine (one 50 ms step per loop tick) and poll I2C at ~4 Hz.
+        if let Some(bus) = i2c.as_mut() {
+            bus.step_temp_mux();
+            if tick % SENSOR_POLL_TICKS == 0 {
+                match bus.read_tps53647() {
+                    Ok(tps) => {
+                        tps_comm_failures = 0;
+                        vin_v = tps.vin_v;
+                        iin_a = tps.iin_a;
+                        iout_a = tps.iout_a;
+                        pin_w = tps.pin_w;
+                        if tps.vout_v.is_finite() && tps.vout_v > 0.2 {
+                            vcore_mv = (tps.vout_v * 1000.0).round() as u16;
+                        }
+                        vr_temp_opt = if tps.vr_temp_c.is_finite() {
+                            Some(tps.vr_temp_c)
+                        } else {
+                            None
+                        };
                     }
-                    vr_temp_opt = if tps.vr_temp_c.is_finite() {
-                        Some(tps.vr_temp_c)
-                    } else {
-                        None
-                    };
+                    Err(e) => {
+                        tps_comm_failures = tps_comm_failures.saturating_add(1);
+                        // Keep the previous vr_temp_opt so a single transient I2C error does not
+                        // trip vr_overtemp_or_invalid before the tps_comm_failures >= 3 streak limit.
+                        log::warn!("TPS53647 read error ({e:?}) [streak={tps_comm_failures}]");
+                    }
                 }
-                chip_temps = bus.read_all_asic_temps();
+                chip_temps = bus.asic_temps();
                 fan_rpms = bus.read_fan_rpms();
             }
         }
 
-        // Poll Stratum JSON-RPC events and feed work to BM1370 chain.
+        // Poll Stratum JSON-RPC events and feed work to BM1370 chain (gated by !fault_latched).
         if let Some(client) = stratum.as_mut() {
             let mut drop_client = false;
             for _ in 0..8 {
@@ -491,24 +549,26 @@ fn app_main() {
                             client.extranonce1,
                             client.extranonce2_size
                         );
-                        if let Some(job) = latest_notify.as_ref() {
-                            dispatch_work(
-                                job,
-                                client,
-                                &mut extranonce2_counter,
-                                &mut job_slots,
-                                &mut next_slot,
-                                &mut latest_slot,
-                                asic.as_mut(),
-                            );
-                            last_work_dispatch = Instant::now();
+                        if !fault_latched {
+                            if let Some(job) = latest_notify.as_ref() {
+                                dispatch_work(
+                                    job,
+                                    client,
+                                    &mut extranonce2_counter,
+                                    &mut job_slots,
+                                    &mut next_slot,
+                                    &mut latest_slot,
+                                    asic.as_mut(),
+                                );
+                                last_work_dispatch = Instant::now();
+                            }
                         }
                     }
                     Ok(Some(StratumEvent::Notify(job))) => {
                         if job.clean_jobs {
                             job_slots = Default::default();
                         }
-                        if stratum_subscribed || !client.extranonce1.is_empty() {
+                        if !fault_latched && (stratum_subscribed || !client.extranonce1.is_empty()) {
                             dispatch_work(
                                 &job,
                                 client,
@@ -546,6 +606,7 @@ fn app_main() {
             }
 
             if !drop_client
+                && !fault_latched
                 && (stratum_subscribed || !client.extranonce1.is_empty())
                 && last_work_dispatch.elapsed() >= Duration::from_secs(WORK_ROTATE_INTERVAL_S)
             {
@@ -658,7 +719,49 @@ fn app_main() {
             last_series_push = Instant::now();
         }
 
-        let (preset, ui_theme) = if let Ok(mut guard) = telemetry.lock() {
+        let (preset, ui_theme) = if let Ok(guard) = telemetry.lock() {
+            (guard.psu_preset, guard.ui_theme)
+        } else {
+            ("stock", initial_theme)
+        };
+
+        // Fail-closed thermal / power cutoff & dynamic fan curve (~4 Hz).
+        if tick % SENSOR_POLL_TICKS == 0 {
+            let warmup_done = start_time.elapsed().as_secs() >= 5;
+            let eff_ceiling_w = power_config_for_preset(preset).effective_ceiling_w(vin_v);
+            if !fault_latched {
+                if let Some(reason) = evaluate_safety_cutoff(
+                    warmup_done,
+                    vin_v,
+                    pin_w,
+                    eff_ceiling_w,
+                    vr_temp_opt,
+                    &chip_temps,
+                    tps_comm_failures,
+                ) {
+                    log::error!(
+                        "SAFETY CUTOFF TRIGGERED ({reason}): pin={pin_w:.1}W ceiling={eff_ceiling_w:.1}W vin={vin_v:.2}V vr={vr_temp_opt:?}"
+                    );
+                    if let Some(chain) = asic.as_mut() {
+                        chain.hold_reset_low();
+                    }
+                    if let Some(bus) = i2c.as_mut() {
+                        bus.emergency_shutdown();
+                    }
+                    fault_latched = true;
+                    fault_reason = Some(String::from(reason));
+                }
+            }
+            let target_fan = compute_fan_duty_pct(max_chip_temp_c, vr_temp_opt, fault_latched);
+            if target_fan != fan_pct {
+                fan_pct = target_fan;
+                if let Some(bus) = i2c.as_mut() {
+                    let _ = bus.set_fan_duty(fan_pct);
+                }
+            }
+        }
+
+        if let Ok(mut guard) = telemetry.lock() {
             guard.chip_hashrates_ghs = chip_hashrates_ghs;
             guard.chip_shares = chip_shares;
             guard.chip_temps_c = chip_temps;
@@ -666,11 +769,14 @@ fn app_main() {
             guard.vr_temp_c = vr_temp_opt.unwrap_or(0.0);
             guard.vin_v = vin_v;
             guard.iin_a = iin_a;
+            guard.iout_a = iout_a;
             guard.pin_w = pin_w;
             guard.vcore_mv = vcore_mv;
+            guard.chip_count = detected_chips;
+            guard.fault_reason = fault_reason.clone();
             guard.freq_mhz = DEFAULT_ASIC_FREQ_MHZ as f32;
             guard.fan_rpm = fan_rpms;
-            guard.fan_pct = DEFAULT_FAN_DUTY_PCT;
+            guard.fan_pct = fan_pct;
             guard.shares_accepted = shares_accepted;
             guard.best_diff = best_diff;
             guard.pool_diff = current_diff;
@@ -684,10 +790,7 @@ fn app_main() {
                     guard.series_ghs.drain(0..excess);
                 }
             }
-            (guard.psu_preset, guard.ui_theme)
-        } else {
-            ("stock", initial_theme)
-        };
+        }
 
         // Render screen on every sensor poll or button state change (~4 Hz animation)
         if tick % SENSOR_POLL_TICKS == 0 || btn_edge {

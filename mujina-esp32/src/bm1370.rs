@@ -32,6 +32,7 @@ const CMD_READ_REG: u8 = 0x02;
 const CMD_CHAIN_INACTIVE: u8 = 0x03;
 
 // Key BM1370 registers.
+pub const REG_CHIP_ID: u8 = 0x00;
 pub const REG_PLL0_PARAM: u8 = 0x08;
 pub const REG_CHIP_NONCE_OFFSET: u8 = 0x0C;
 pub const REG_HASH_COUNTING_NUMBER: u8 = 0x10;
@@ -104,7 +105,7 @@ pub fn build_write_reg(all: bool, chip_addr: u8, reg: u8, val: u32) -> [u8; 11] 
     pkt[4] = if all { 0 } else { chip_addr };
     pkt[5] = reg;
     pkt[6..10].copy_from_slice(&val.to_be_bytes());
-    pkt[10] = crc5_bits(&pkt[2..10], 8 * 8 + 3);
+    pkt[10] = crc5(&pkt[2..10]);
     pkt
 }
 
@@ -117,7 +118,7 @@ pub fn build_read_reg(all: bool, chip_addr: u8, reg: u8) -> [u8; 7] {
     pkt[3] = 5;
     pkt[4] = if all { 0 } else { chip_addr };
     pkt[5] = reg;
-    pkt[6] = crc5_bits(&pkt[2..6], 4 * 8 + 3);
+    pkt[6] = crc5(&pkt[2..6]);
     pkt
 }
 
@@ -130,7 +131,7 @@ pub fn build_set_addr(chip_addr: u8) -> [u8; 7] {
     pkt[3] = 5;
     pkt[4] = chip_addr;
     pkt[5] = 0;
-    pkt[6] = crc5_bits(&pkt[2..6], 4 * 8 + 3);
+    pkt[6] = crc5(&pkt[2..6]);
     pkt
 }
 
@@ -143,7 +144,7 @@ pub fn build_chain_inactive() -> [u8; 7] {
     pkt[3] = 5;
     pkt[4] = 0;
     pkt[5] = 0;
-    pkt[6] = crc5_bits(&pkt[2..6], 4 * 8 + 3);
+    pkt[6] = crc5(&pkt[2..6]);
     pkt
 }
 
@@ -172,6 +173,58 @@ pub fn build_work_packet(
     let crc = crc16(&pkt[2..86]);
     pkt[86..88].copy_from_slice(&crc.to_be_bytes());
     pkt
+}
+
+/// Parse an 11-byte BM1370 `ChipId` (`0x00`) read-register response frame.
+/// Returns `Some(chip_address)` when preamble, ReadRegister frame type (`0`),
+/// CRC-5 checksum, and `[0x13, 0x70]` silicon ID all validate.
+pub fn parse_chip_id_frame(frame: &[u8; 11]) -> Option<u8> {
+    if frame[0] != RESP_PREAMBLE[0] || frame[1] != RESP_PREAMBLE[1] {
+        return None;
+    }
+    if (frame[10] & 0xE0) != 0 || crc5(&frame[2..11]) != 0 {
+        return None;
+    }
+    if frame[2] != 0x13 || frame[3] != 0x70 {
+        return None;
+    }
+    Some(frame[6])
+}
+
+/// Advance a shared 11-byte `0xAA 0x55` response-frame accumulator by one byte.
+#[cfg(feature = "esp32s3")]
+fn feed_rx_byte(rx_buf: &mut [u8; 11], rx_len: &mut usize, b: u8) -> Option<[u8; 11]> {
+    match *rx_len {
+        0 => {
+            if b == RESP_PREAMBLE[0] {
+                rx_buf[0] = b;
+                *rx_len = 1;
+            }
+            None
+        }
+        1 => {
+            if b == RESP_PREAMBLE[1] {
+                rx_buf[1] = b;
+                *rx_len = 2;
+            } else if b == RESP_PREAMBLE[0] {
+                rx_buf[0] = b;
+                *rx_len = 1;
+            } else {
+                *rx_len = 0;
+            }
+            None
+        }
+        n => {
+            rx_buf[n] = b;
+            *rx_len += 1;
+            if *rx_len == 11 {
+                *rx_len = 0;
+                Some(*rx_buf)
+            } else {
+                None
+            }
+        }
+    }
 }
 
 /// Parse an 11-byte BM1370 nonce response frame (`0xAA 0x55 ...`).
@@ -286,16 +339,61 @@ mod esp32s3_driver {
             })
         }
 
-        /// Hardware-reset the 4-chip BM1370 chain, enumerate addresses, enable
-        /// hashing cores, switch to 1_000_000 baud, and ramp the PLL to `freq_mhz`.
-        pub fn reset_and_init(&mut self, freq_mhz: u16) -> Result<(), EspError> {
+        /// Assert `ASIC_RST` low to halt hashing on safety cutoff.
+        pub fn hold_reset_low(&mut self) {
+            let _ = self.asic_rst.set_low();
+        }
+
+        fn drain_rx(&mut self) {
+            let mut dump = [0u8; 64];
+            while let Ok(n) = self.uart.read(&mut dump, 0) {
+                if n == 0 {
+                    break;
+                }
+            }
+            self.rx_len = 0;
+        }
+
+        fn count_chip_id_responses(&mut self, wait_ms: u32) -> u8 {
+            let mut count = 0u8;
+            let mut byte = [0u8; 1];
+            let slices = wait_ms.div_ceil(5);
+            for _ in 0..slices {
+                loop {
+                    match self.uart.read(&mut byte, 0) {
+                        Ok(1) => {
+                            if let Some(frame) =
+                                feed_rx_byte(&mut self.rx_buf, &mut self.rx_len, byte[0])
+                            {
+                                if parse_chip_id_frame(&frame).is_some() {
+                                    count = count.saturating_add(1);
+                                }
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+                FreeRtos::delay_ms(5);
+            }
+            count
+        }
+
+        /// Hardware-reset the 4-chip BM1370 chain, enumerate addresses and verify
+        /// `ChipId` readbacks, enable hashing cores, switch to 1_000_000 baud, ramp
+        /// the PLL to `freq_mhz`, and return the post-init detected chip count.
+        pub fn reset_and_init(&mut self, freq_mhz: u16) -> Result<u8, EspError> {
             // Reset at 115200 baud.
             self.uart.change_baudrate(Hertz(BAUD_INIT))?;
             self.asic_rst.set_low()?;
             FreeRtos::delay_ms(100);
             self.asic_rst.set_high()?;
             FreeRtos::delay_ms(100);
-            self.rx_len = 0;
+            self.drain_rx();
+
+            // Enumerate pre-config chips via broadcast ChipId (0x00) read.
+            self.write_all(&build_read_reg(true, 0, REG_CHIP_ID))?;
+            let pre_count = self.count_chip_id_responses(80);
+            log::info!("BM1370 pre-init ChipId broadcast replies: {pre_count}/{NUM_CHIPS}");
 
             // Pre-configuration broadcast registers (BM1370 defaults + reporting enabled).
             self.write_all(&build_write_reg(true, 0, REG_INIT_CONTROL, 0x0007_0000))?;
@@ -316,7 +414,8 @@ mod esp32s3_driver {
             self.write_all(&build_write_reg(true, 0, REG_TICKET_MASK, 0x0000_00FF))?;
             self.write_all(&build_write_reg(true, 0, REG_IO_DRIVER_STRENGTH, 0x0001_1111))?;
 
-            // Per-chip core reset, misc reporting, clock select/delay, and core array enable.
+            // Per-chip core reset (0x0007_01F0 from Bitaxe/S21 Pro capture), misc reporting,
+            // clock select/delay, and core array enable.
             for chip in 0..NUM_CHIPS {
                 let addr = chip * 2;
                 self.write_all(&build_write_reg(false, addr, REG_INIT_CONTROL, 0x0007_01F0))?;
@@ -360,7 +459,17 @@ mod esp32s3_driver {
             self.write_all(&build_write_reg(true, 0, REG_HASH_COUNTING_NUMBER, 0x0000_1EB5))?;
             self.write_all(&build_write_reg(true, 0, REG_VERSION_ROLLING, 0x9000_FFFF))?;
             FreeRtos::delay_ms(10);
-            Ok(())
+
+            // Verify operational chain at 1 Mbps by reading ChipId back from all 4 chips.
+            self.drain_rx();
+            self.write_all(&build_read_reg(true, 0, REG_CHIP_ID))?;
+            let post_count = self.count_chip_id_responses(80);
+            if post_count != NUM_CHIPS {
+                log::error!(
+                    "BM1370 initialization check FAILED: {post_count}/{NUM_CHIPS} chips answered at 1 Mbps (pre-init={pre_count})"
+                );
+            }
+            Ok(post_count)
         }
 
         /// Send a mining work packet to the 4-chip BM1370 chain.
@@ -383,34 +492,11 @@ mod esp32s3_driver {
             loop {
                 match self.uart.read(&mut byte, 0) {
                     Ok(1) => {
-                        let b = byte[0];
-                        match self.rx_len {
-                            0 => {
-                                if b == RESP_PREAMBLE[0] {
-                                    self.rx_buf[0] = b;
-                                    self.rx_len = 1;
-                                }
-                            }
-                            1 => {
-                                if b == RESP_PREAMBLE[1] {
-                                    self.rx_buf[1] = b;
-                                    self.rx_len = 2;
-                                } else if b == RESP_PREAMBLE[0] {
-                                    self.rx_buf[0] = b;
-                                    self.rx_len = 1;
-                                } else {
-                                    self.rx_len = 0;
-                                }
-                            }
-                            n => {
-                                self.rx_buf[n] = b;
-                                self.rx_len += 1;
-                                if self.rx_len == 11 {
-                                    self.rx_len = 0;
-                                    if let Some(hit) = parse_nonce_frame(&self.rx_buf) {
-                                        return Some(hit);
-                                    }
-                                }
+                        if let Some(frame) =
+                            feed_rx_byte(&mut self.rx_buf, &mut self.rx_len, byte[0])
+                        {
+                            if let Some(hit) = parse_nonce_frame(&frame) {
+                                return Some(hit);
                             }
                         }
                     }
@@ -484,6 +570,39 @@ mod tests {
         assert_eq!(rd[2], 0x42);
         assert_eq!(rd[3], 5);
         assert_eq!(rd[4], 0x40);
+
+        // Verified hardware captures from mujina-miner/src/asic/bm13xx/crc.rs
+        assert_eq!(
+            build_read_reg(true, 0, REG_CHIP_ID),
+            [0x55, 0xAA, 0x52, 0x05, 0x00, 0x00, 0x0A]
+        );
+        assert_eq!(
+            build_set_addr(0x04),
+            [0x55, 0xAA, 0x40, 0x05, 0x04, 0x00, 0x03]
+        );
+        assert_eq!(
+            build_chain_inactive(),
+            [0x55, 0xAA, 0x53, 0x05, 0x00, 0x00, 0x03]
+        );
+        assert_eq!(
+            build_write_reg(true, 0, REG_VERSION_ROLLING, 0x9000_FFFF),
+            [0x55, 0xAA, 0x51, 0x09, 0x00, 0xA4, 0x90, 0x00, 0xFF, 0xFF, 0x1C]
+        );
+        assert_eq!(
+            build_write_reg(false, 0x00, REG_INIT_CONTROL, 0x0007_01F0),
+            [0x55, 0xAA, 0x41, 0x09, 0x00, 0xA8, 0x00, 0x07, 0x01, 0xF0, 0x15]
+        );
+
+        let mut resp_crc = [0xAA, 0x55, 0x13, 0x70, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00];
+        resp_crc[10] = crc5_bits(&resp_crc[2..10], 64 + 3);
+        assert_eq!(parse_chip_id_frame(&resp_crc), Some(0x02));
+        let cap_resp = [0xAA, 0x55, 0x13, 0x70, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10];
+        assert_eq!(parse_chip_id_frame(&cap_resp), Some(0x00));
+        // Nonce frames must NOT parse as ChipId frames
+        assert_eq!(
+            parse_chip_id_frame(&[0xAA, 0x55, 0x13, 0x70, 0, 0, 0, 0, 0, 0, 0x80]),
+            None
+        );
 
         let work = build_work_packet(7, 0x2000_0000, &[0x11; 32], &[0x22; 32], 1234, 5678);
         assert_eq!(&work[0..2], &PREAMBLE);

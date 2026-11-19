@@ -1,9 +1,7 @@
 //! ESP-IDF Wi-Fi, embedded HTTP API, and Stratum V1 client for NerdQX (ESP32-S3).
 
 use std::fmt::Write as FmtWrite;
-#[cfg(feature = "esp32s3")]
-use std::io::Read as IoRead;
-use std::io::{self, BufRead, BufReader, Write as IoWrite};
+use std::io::{self, Read as IoRead, Write as IoWrite};
 use std::net::{TcpStream, ToSocketAddrs};
 #[cfg(feature = "esp32s3")]
 use std::net::{TcpListener, UdpSocket};
@@ -149,8 +147,11 @@ pub struct LiveTelemetry {
     pub vr_temp_c: f32,
     pub vin_v: f32,
     pub iin_a: f32,
+    pub iout_a: f32,
     pub pin_w: f32,
     pub vcore_mv: u16,
+    pub chip_count: u8,
+    pub fault_reason: Option<String>,
     pub freq_mhz: f32,
     pub fan_rpm: [Option<u16>; 2],
     pub fan_pct: u8,
@@ -182,8 +183,11 @@ impl Default for LiveTelemetry {
             vr_temp_c: 0.0,
             vin_v: 0.0,
             iin_a: 0.0,
+            iout_a: 0.0,
             pin_w: 0.0,
             vcore_mv: 1150,
+            chip_count: 0,
+            fault_reason: None,
             freq_mhz: 495.0,
             fan_rpm: [None; 2],
             fan_pct: 65,
@@ -567,7 +571,7 @@ fn handle_http_client(
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("GET", "/api/v0/system") => {
-            let json = format_system_json();
+            let json = format_system_json(&snap);
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("GET", "/api/v0/pool") => {
@@ -920,16 +924,25 @@ fn fmt_uptime(secs: u64) -> String {
     format!("{h}h {m:02}m {s:02}s")
 }
 
-pub fn format_system_json() -> String {
-    String::from(
-        "{\"mode\":\"embedded\",\"platform\":\"ESP32-S3\",\
-         \"device\":{\"model\":\"NerdQX\",\"can_reboot\":true,\"can_restart_miner\":true},\
-         \"firmware\":{\"name\":\"mujina-esp32\",\"version\":\"5.1.0\"},\
-         \"pool\":{\"apply\":\"live\"},\
-         \"boards\":[{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\
-         \"caps\":{\"chip_grid\":\"per_chip\",\"temps\":[\"asic\",\"vr\"],\
-         \"fan\":\"board\",\"psu\":\"/api/v0/boards/nerdqx/psu\"}}]}",
+pub fn format_system_json(t: &LiveTelemetry) -> String {
+    format!(
+        "{{\"mode\":\"embedded\",\"platform\":\"ESP32-S3\",\
+         \"pool_connected\":{},\"chip_count\":{},\
+         \"device\":{{\"model\":\"NerdQX\",\"can_reboot\":true,\"can_restart_miner\":true}},\
+         \"firmware\":{{\"name\":\"mujina-esp32\",\"version\":\"5.1.0\"}},\
+         \"pool\":{{\"apply\":\"live\"}},\
+         \"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"chip_count\":{},\
+         \"caps\":{{\"chip_grid\":\"per_chip\",\"temps\":[\"asic\",\"vr\"],\
+         \"fan\":\"board\",\"psu\":\"/api/v0/boards/nerdqx/psu\"}}}}]}}",
+        t.pool_connected, t.chip_count, t.chip_count
     )
+}
+
+fn fmt_opt_json_str(opt: Option<&str>) -> String {
+    match opt {
+        Some(v) => format!("\"{}\"", json_escape(v)),
+        None => String::from("null"),
+    }
 }
 
 pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
@@ -955,8 +968,8 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
         (n > 0).then(|| sum / n as f32)
     };
     let vr_c = (t.vr_temp_c.is_finite() && t.vr_temp_c > 0.0).then_some(t.vr_temp_c);
-    let core_a = if t.iin_a.is_finite() && t.iin_a > 0.0 {
-        t.iin_a
+    let core_a = if t.iout_a.is_finite() && t.iout_a > 0.0 {
+        t.iout_a
     } else if core_v > 0.1 {
         t.pin_w / core_v
     } else {
@@ -1014,27 +1027,31 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
         .strip_prefix("stratum+tcp://")
         .or_else(|| t.pool_url.strip_prefix("stratum+ssl://"))
         .unwrap_or(&t.pool_url);
+    let fault_json = fmt_opt_json_str(t.fault_reason.as_deref());
 
-    let mut s = String::with_capacity(1024);
+    let mut s = String::with_capacity(1152);
     let _ = write!(
         s,
         "{{\"ok\":true,\"miner_name\":\"nerdqx\",\
-         \"pool_name\":\"{}\",\"pool_url\":\"{}\",\
+         \"pool_name\":\"{}\",\"pool_url\":\"{}\",\"pool_connected\":{},\
+         \"chip_count\":{},\"fault\":{fault_json},\
          \"shares\":{},\"difficulty\":\"{}\",\"best_diff\":\"{}\",\
          \"uptime\":\"{}\",\"paused\":false,\
          \"fleet\":{{\"hashrate_ghs\":{hr_ghs:.2},\"hashrate_ths\":{hr_ths:.3},\
          \"boards_online\":1,\"avg_freq_mhz\":{:.0},\"avg_core_v\":{core_v:.3},\
          \"avg_asic_c\":{},\"avg_vr_c\":{},\"total_power_w\":{:.1},\
          \"efficiency_jth\":{},\"avg_fan_rpm\":{},\"series\":{series_s}}},\
-         \"boards\":[{{\"board_name\":\"nerdqx\",\"model\":\"NerdQX\",\
+         \"boards\":[{{\"board_name\":\"nerdqx\",\"model\":\"NerdQX\",\"chip_count\":{},\
          \"hashrate_ghs\":{hr_ghs:.2},\"hashrate_ths\":{hr_ths:.3},\
          \"series\":{series_s},\"freq_mhz\":{:.0},\"core_v\":{core_v:.3},\
-         \"core_w\":{:.1},\"core_a\":{core_a:.2},\"input_v\":{:.2},\"input_w\":{:.1},\
+         \"core_w\":{:.1},\"core_a\":{core_a:.2},\"input_v\":{:.2},\"input_a\":{:.2},\"input_w\":{:.1},\
          \"efficiency_jth\":{},\"asic_c\":{},\"vr_c\":{},\
          \"chips\":{chips_s},\"fans\":{fans_s},\
          \"fan_rpm\":{},\"fan_pct\":{}}}]}}",
         json_escape(pool_name),
         json_escape(&t.pool_url),
+        t.pool_connected,
+        t.chip_count,
         t.shares_accepted,
         fmt_diff(t.pool_diff),
         fmt_diff(t.best_diff),
@@ -1045,9 +1062,11 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
         t.pin_w,
         fmt_opt_f32(eff),
         fmt_opt_u16(primary_rpm),
+        t.chip_count,
         t.freq_mhz,
         t.pin_w,
         t.vin_v,
+        t.iin_a,
         t.pin_w,
         fmt_opt_f32(eff),
         fmt_opt_f32(asic_c),
@@ -1058,17 +1077,20 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
     s
 }
 
-#[cfg(feature = "esp32s3")]
-fn format_miner_json(t: &LiveTelemetry) -> String {
-    let mut s = String::with_capacity(320);
+pub fn format_miner_json(t: &LiveTelemetry) -> String {
+    let fault_json = fmt_opt_json_str(t.fault_reason.as_deref());
+    let mut s = String::with_capacity(420);
     let _ = write!(
         s,
-        "{{\"board\":\"nerdqx\",\"hashrate_ghs\":{:.2},\
+        "{{\"board\":\"nerdqx\",\"chip_count\":{},\"pool_connected\":{},\"fault\":{fault_json},\
+         \"hashrate_ghs\":{:.2},\
          \"chip_hashrates_ghs\":[{:.2},{:.2},{:.2},{:.2}],\
          \"chip_temps_c\":[{},{},{},{}],\
-         \"vr_temp_c\":{:.1},\"vin_v\":{:.2},\"pin_w\":{:.1},\
+         \"vr_temp_c\":{:.1},\"vin_v\":{:.2},\"iin_a\":{:.2},\"iout_a\":{:.2},\"pin_w\":{:.1},\"vcore_mv\":{},\
          \"fan_rpm\":[{},{}],\
          \"psu_preset\":\"{}\",\"ip_addr\":\"{}\",\"shares_accepted\":{}}}",
+        t.chip_count,
+        t.pool_connected,
         t.hashrate_ghs,
         t.chip_hashrates_ghs[0],
         t.chip_hashrates_ghs[1],
@@ -1080,7 +1102,10 @@ fn format_miner_json(t: &LiveTelemetry) -> String {
         fmt_opt_f32(t.chip_temps_c[3]),
         t.vr_temp_c,
         t.vin_v,
+        t.iin_a,
+        t.iout_a,
         t.pin_w,
+        t.vcore_mv,
         fmt_opt_u16(t.fan_rpm[0]),
         fmt_opt_u16(t.fan_rpm[1]),
         t.psu_preset,
@@ -1328,10 +1353,23 @@ pub enum StratumEvent {
     Raw(String),
 }
 
+/// Extract the next newline-delimited JSON line from a persistent socket buffer,
+/// preserving any trailing partial segment in `rx_buf`.
+pub fn drain_next_line(rx_buf: &mut Vec<u8>) -> Option<String> {
+    let nl_pos = rx_buf.iter().position(|&b| b == b'\n')?;
+    let line_bytes: Vec<u8> = rx_buf.drain(..=nl_pos).collect();
+    let trimmed_end = if line_bytes.len() >= 2 && line_bytes[line_bytes.len() - 2] == b'\r' {
+        line_bytes.len() - 2
+    } else {
+        line_bytes.len() - 1
+    };
+    Some(String::from_utf8_lossy(&line_bytes[..trimmed_end]).into_owned())
+}
+
 /// Minimal Stratum V1 TCP JSON-RPC line client.
 pub struct StratumClient {
-    writer: TcpStream,
-    reader: BufReader<TcpStream>,
+    stream: TcpStream,
+    rx_buf: Vec<u8>,
     next_id: u64,
     pub extranonce1: String,
     pub extranonce2_size: usize,
@@ -1348,10 +1386,9 @@ impl StratumClient {
         let stream = TcpStream::connect_timeout(&sock, timeout)?;
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(timeout))?;
-        let reader = BufReader::new(stream.try_clone()?);
         Ok(Self {
-            writer: stream,
-            reader,
+            stream,
+            rx_buf: Vec::with_capacity(2048),
             next_id: 1,
             extranonce1: String::new(),
             extranonce2_size: 4,
@@ -1366,13 +1403,13 @@ impl StratumClient {
     }
 
     pub fn set_read_timeout(&self, timeout: Duration) -> io::Result<()> {
-        self.writer.set_read_timeout(Some(timeout))
+        self.stream.set_read_timeout(Some(timeout))
     }
 
     fn send_line(&mut self, line: &str) -> io::Result<()> {
-        self.writer.write_all(line.as_bytes())?;
-        self.writer.write_all(b"\n")?;
-        self.writer.flush()
+        self.stream.write_all(line.as_bytes())?;
+        self.stream.write_all(b"\n")?;
+        self.stream.flush()
     }
 
     /// Request BIP320 version-rolling extension (`1fffe000`) and return the request ID.
@@ -1442,42 +1479,63 @@ impl StratumClient {
         Ok(id)
     }
 
-    /// Read and decode one JSON-RPC line. Updates internal `extranonce1`/`extranonce2_size`
-    /// and `version_rolling` automatically when server responses arrive.
-    pub fn poll_event(&mut self) -> io::Result<Option<StratumEvent>> {
-        let mut line = String::new();
-        match self.reader.read_line(&mut line) {
-            Ok(0) => Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "stratum connection closed",
-            )),
-            Ok(_) => {
-                let ev = parse_stratum_line(line.trim());
-                match &ev {
-                    StratumEvent::Subscribed {
-                        extranonce1,
-                        extranonce2_size,
-                        ..
-                    } => {
-                        self.extranonce1 = extranonce1.clone();
-                        self.extranonce2_size = (*extranonce2_size).clamp(1, 16);
-                    }
-                    StratumEvent::Raw(raw) if raw.contains("\"version-rolling\":true") || raw.contains("\"version-rolling\": true") => {
-                        self.version_rolling = true;
-                    }
-                    _ => {}
-                }
-                Ok(Some(ev))
+    fn decode_and_track(&mut self, line: &str) -> StratumEvent {
+        let ev = parse_stratum_line(line.trim());
+        match &ev {
+            StratumEvent::Subscribed {
+                extranonce1,
+                extranonce2_size,
+                ..
+            } => {
+                self.extranonce1 = extranonce1.clone();
+                self.extranonce2_size = (*extranonce2_size).clamp(1, 16);
             }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
+            StratumEvent::Raw(raw)
+                if raw.contains("\"version-rolling\":true")
+                    || raw.contains("\"version-rolling\": true") =>
             {
-                Ok(None)
+                self.version_rolling = true;
             }
-            Err(e) => Err(e),
+            _ => {}
+        }
+        ev
+    }
+
+    /// Read and decode one newline-delimited JSON-RPC event while preserving any
+    /// partial trailing TCP segment across `WouldBlock` / `TimedOut` polls.
+    pub fn poll_event(&mut self) -> io::Result<Option<StratumEvent>> {
+        if let Some(line) = drain_next_line(&mut self.rx_buf) {
+            return Ok(Some(self.decode_and_track(&line)));
+        }
+
+        let mut chunk = [0u8; 512];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "stratum connection closed",
+                    ))
+                }
+                Ok(n) => {
+                    if self.rx_buf.len() + n > 16 * 1024 {
+                        self.rx_buf.clear();
+                    }
+                    self.rx_buf.extend_from_slice(&chunk[..n]);
+                    if let Some(line) = drain_next_line(&mut self.rx_buf) {
+                        return Ok(Some(self.decode_and_track(&line)));
+                    }
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            }
         }
     }
 }
@@ -1807,13 +1865,45 @@ mod tests {
         t.hashrate_ghs = 4820.5;
         t.pin_w = 88.2;
         t.vin_v = 12.66;
+        t.iin_a = 7.05;
+        t.iout_a = 72.5;
+        t.chip_count = 4;
+        t.pool_connected = true;
         let data = format_dashboard_data_json(&t);
         assert!(data.contains("\"board_name\":\"nerdqx\""));
+        assert!(data.contains("\"chip_count\":4"));
+        assert!(data.contains("\"pool_connected\":true"));
+        assert!(data.contains("\"core_a\":72.50"));
+        assert!(data.contains("\"input_a\":7.05"));
         assert!(data.contains("\"shares\":0"));
         assert!(data.contains("\"pool_url\":\"stratum+tcp://parasite.wtf:42069\""));
-        let sys = format_system_json();
+        let sys = format_system_json(&t);
         assert!(sys.contains("\"apply\":\"live\""));
+        assert!(sys.contains("\"chip_count\":4"));
+        assert!(sys.contains("\"pool_connected\":true"));
         assert!(sys.contains("/api/v0/boards/nerdqx/psu"));
+        let miner = format_miner_json(&t);
+        assert!(miner.contains("\"iout_a\":72.50"));
+        assert!(miner.contains("\"chip_count\":4"));
+    }
+
+    #[test]
+    fn stratum_partial_line_reassembly_across_reads() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(br#"{"id":null,"method":"mining.set_"#);
+        assert_eq!(drain_next_line(&mut buf), None);
+        buf.extend_from_slice(b"difficulty\",\"params\":[512]}\r\n{\"id\":1");
+        assert_eq!(
+            drain_next_line(&mut buf).as_deref(),
+            Some(r#"{"id":null,"method":"mining.set_difficulty","params":[512]}"#)
+        );
+        assert_eq!(drain_next_line(&mut buf), None);
+        buf.extend_from_slice(b",\"result\":true}\n");
+        assert_eq!(
+            drain_next_line(&mut buf).as_deref(),
+            Some(r#"{"id":1,"result":true}"#)
+        );
+        assert!(buf.is_empty());
     }
 
     #[test]
