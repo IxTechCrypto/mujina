@@ -736,7 +736,7 @@ pub fn parse_autotune_patch(
             next.fan_target_c = match prof.as_str() {
                 "quiet" => 61.0,
                 "efficient" => 60.0,
-                "max_hash" => 59.0,
+                "max_hash" => 63.0,
                 _ => 60.0,
             };
             next.profile = prof;
@@ -1629,7 +1629,7 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
          \"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},\
          \"power\":{{\"shared_rail\":true,\"ceiling_w\":null,\"psu_contract_w\":{:.1}}},\
          \"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"family\":\"nerdqx\",\"chips\":{},\"chip_count\":{},\
-         \"limits\":{{\"freq_mhz\":[{},{}],\"core_mv\":[{},{}],\"die_target_c\":[58,61],\
+         \"limits\":{{\"freq_mhz\":[{},{}],\"core_mv\":[{},{}],\"die_target_c\":[58,63],\
          \"fan_min_pct\":{{\"vr\":{},\"asic\":{}}}}},\"profiles\":{},\
          \"caps\":{{\"chip_grid\":\"per_chip\",\"temps\":[\"asic\",\"vr\"],\
          \"fan\":\"board\",\"fan_curve\":true,\
@@ -2967,12 +2967,12 @@ mod tests {
         assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 60.0), 80);
         assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 62.0), 100);
         assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 72.0), 100);
-        assert!((58.0..=61.0).contains(&def_t.tuner.fan_target_c));
+        assert!((58.0..=63.0).contains(&def_t.tuner.fan_target_c));
         for prof in ["quiet", "efficient", "balanced", "max_hash"] {
             let p_state = parse_autotune_patch(&format!("{{\"profile\":\"{prof}\"}}"), &cur).unwrap();
-            assert!((58.0..=61.0).contains(&p_state.fan_target_c));
+            assert!((58.0..=63.0).contains(&p_state.fan_target_c));
         }
-        assert!((58.0..=61.0).contains(&next.fan_target_c));
+        assert!((58.0..=63.0).contains(&next.fan_target_c));
     }
 
     #[test]
