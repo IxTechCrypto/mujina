@@ -295,6 +295,11 @@ impl<'d> NerdqxI2c<'d> {
         })
     }
 
+    /// Return true when the TMP451 remote diode mux sensor was detected on boot.
+    pub fn is_using_tmp451(&self) -> bool {
+        self.tmp451_present
+    }
+
     /// Set TPS53647 core voltage in millivolts via PMBus `VOUT_COMMAND` (VR12 5 mV VID step)
     /// and verify readback matches the commanded VID.
     pub fn set_vcore_mv(&mut self, mv: u16) -> Result<(), EspError> {
@@ -310,6 +315,13 @@ impl<'d> NerdqxI2c<'d> {
             return Err(EspError::from_infallible::<{ ESP_ERR_INVALID_RESPONSE }>());
         }
         Ok(())
+    }
+
+    /// Clamp `target_mv` to the NerdQX BM1370 rail band (`950..=1280` mV) and apply `VOUT_COMMAND`.
+    pub fn set_vcore_mv_clamped(&mut self, target_mv: u16) -> Result<u16, EspError> {
+        let clamped = target_mv.clamp(950, 1280);
+        self.set_vcore_mv(clamped)?;
+        Ok(clamped)
     }
 
     /// Non-blocking TMP451 mux state machine called once per 50 ms main-loop tick.

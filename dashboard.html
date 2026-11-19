@@ -1954,8 +1954,8 @@ function renderChips(chips, perChip) {
   card.style.display = '';
   const b = activeBoard();
   const caps = activeCaps();
-  const isNano3sTuner = !!(caps && caps.tuner && b && b.model && b.model.indexOf('Nano3s') >= 0);
-  const activeOffsets = isNano3sTuner ? CHIP_OFFSETS : [];
+  const showOffsets = !!(caps && caps.tuner);
+  const activeOffsets = showOffsets ? CHIP_OFFSETS : [];
   const peak = Math.max(...chips.map(c => c.ghs || 0)) || 1;
   let list = chips;
   if (CHIP_FILTER === 'lazy') list = chips.filter(c => (c.ghs || 0) < peak * 0.75);
@@ -1972,7 +1972,7 @@ function renderChips(chips, perChip) {
     const nameRow = mk('div', 'ctname');
     nameRow.appendChild(mk('span', null, 'ASIC ' + idx));
 
-    const rawOff = (activeOffsets && Number.isFinite(idx)) ? activeOffsets[idx] : 0;
+    const rawOff = (c.offset_mhz != null) ? c.offset_mhz : ((activeOffsets && Number.isFinite(idx)) ? activeOffsets[idx] : 0);
     const off = Number.isFinite(+rawOff) ? Math.round(+rawOff) : 0;
     if (off !== 0) {
       const badge = mk('span', 'ctoffset', (off > 0 ? '+' : '') + off + ' MHz');
@@ -2495,11 +2495,10 @@ const restartMiner = () => powerAction('/api/v0/restart', 'restartBtn', 'powerMs
 
 // ---- PSU Overclock & Power Delivery ----
 const NERDQX_PSU_PRESETS = [
-  ['1A', '144 W · 12 A fuse (safe default)'],
-  ['2A', '180 W · 15 A fuse'],
-  ['3A', '216 W · 18 A fuse'],
-  ['4A', '240 W · 20 A fuse'],
-  ['5A', '360 W · 30 A fuse (high-current PSU)'],
+  ['1A', '144 W · 15 A stock fuse (Stock Air — safe default)'],
+  ['2A', '180 W · 15 A stock fuse max'],
+  ['1B', '192 W · 20 A upgraded fuse (Upgraded Air)'],
+  ['4A', '240 W · 20 A upgraded fuse (AiO Liquid)'],
 ];
 
 const NANO3S_PSU_PRESETS = [
@@ -2540,7 +2539,7 @@ async function loadPsuConfig() {
       $('psuCurStatus').innerHTML = 'Rail: <strong>' + vin + '</strong> · Active Preset: <strong>' + d.preset + '</strong> · Budget: <strong>' + d.power_budget_w + ' W</strong> (' + d.fuse_max_a + ' A max)';
       $('psuModeSelect').value = d.preset;
       show('psuCustomRow', false);
-      show('psuOverclockWarning', d.preset === '5A');
+      show('psuOverclockWarning', d.preset === '1B' || d.preset === '4A');
       return;
     }
 
@@ -2579,7 +2578,7 @@ function syncPsuMode() {
   const mode = $('psuModeSelect').value;
   if (PSU_IS_NERDQX) {
     show('psuCustomRow', false);
-    show('psuOverclockWarning', mode === '5A');
+    show('psuOverclockWarning', mode === '1B' || mode === '4A');
     return;
   }
   if (mode === 'stock') {
@@ -2599,17 +2598,20 @@ async function applyPsuProfile() {
   if (!name || writeBusy('psuMsg')) return;
   const mode = $('psuModeSelect').value;
   if (PSU_IS_NERDQX) {
+    const body = { preset: mode };
+    if (mode === '1B' || mode === '4A') {
+      if (!confirm('Enable ' + mode + ' high-power preset? Requires a 20 A upgraded fuse and upgraded cooling.')) return;
+      body.confirm = true;
+    }
     setMsg('psuMsg', 'Applying PSU preset…');
     lockWrites();
     try {
-      await sendJson('PATCH', '/api/v0/boards/' + encodeURIComponent(name) + '/psu', { preset: mode });
-      setMsg('psuMsg', 'Applied preset ' + mode + ' — active immediately.');
+      await sendJson('PATCH', '/api/v0/boards/' + encodeURIComponent(name) + '/psu', body);
+      setMsg('psuMsg', 'Applied preset ' + mode + ' — active immediately.', true);
       await loadPsuConfig();
       setTimeout(() => setMsg('psuMsg', ''), 3000);
     } catch (e) {
       setMsg('psuMsg', 'Failed: ' + e.message);
-    } finally {
-      unlockWrites();
     }
     return;
   }
@@ -2713,7 +2715,7 @@ function setTargetAxis(axis) {
   // Same ranges the daemon accepts (TARGET_POWER_RANGE_W / TARGET_HASHRATE_RANGE_THS).
   inp.step = hash ? '0.01' : '1';
   inp.min = hash ? '0.5' : '20';
-  inp.max = hash ? '12' : '140';
+  inp.max = hash ? '12' : (PSU_IS_NERDQX ? '240' : '140');
   inp.placeholder = hash ? 'e.g. 6.0' : 'e.g. 115';
   $('ownTargetNote').textContent = hash
     ? 'Reaches the hashrate, then trims core voltage for the best J/TH while holding it.'
@@ -2954,6 +2956,7 @@ function openMenu(key) {
   if (b) b.classList.add('on');
   if (key === 'power') loadPsuConfig();
   if (key === 'tuning') {
+    if (PSU_CEILING_W === undefined) loadPsuConfig();
     renderModalBoardTabs('tuneBoardTabs');
     applyBoardCaps();
     pollOwnerTune();

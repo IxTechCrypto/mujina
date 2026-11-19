@@ -46,6 +46,9 @@ pub const REG_VERSION_ROLLING: u8 = 0xA4;
 pub const REG_INIT_CONTROL: u8 = 0xA8;
 pub const REG_ADC_CTRL1: u8 = 0xB9;
 
+/// NerdQX HashCountingNumber for 35 kHz VR clock (`round(196_608_000 / 35_000) == 0x15F1`).
+pub const REG_HASH_COUNTING_NERDQX: u32 = 0x0000_15F1;
+
 /// Decoded nonce hit returned by a BM1370 chip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NonceHit {
@@ -59,6 +62,105 @@ pub struct NonceHit {
 #[inline]
 pub const fn chip_index_for_nonce(nonce: u32) -> u8 {
     ((nonce as u64 * 4) >> 32) as u8
+}
+
+/// Sliding window duration (seconds) for per-chip and total hashrate estimation.
+pub const HR_WINDOW_SECS: usize = 120;
+
+/// Hardware ticket-mask difficulty (`REG_TICKET_MASK = 0x0000_00FF` -> diff 256).
+pub const ASIC_TICKET_DIFF: f32 = 256.0;
+
+/// Ring-buffered 120-second sliding-window hashrate & error-rate estimator across 4 BM1370 chips.
+#[derive(Debug, Clone)]
+pub struct ChainHashrateWindow {
+    hit_buckets: [[u16; HR_WINDOW_SECS]; 4],
+    err_buckets: [[u16; HR_WINDOW_SECS]; 4],
+    cur_hits: [u16; 4],
+    cur_errs: [u16; 4],
+    cursor: usize,
+    filled: usize,
+    pub chip_ghs: [f32; 4],
+    pub chip_err_pct: [f32; 4],
+    pub board_err_pct: f32,
+}
+
+impl Default for ChainHashrateWindow {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChainHashrateWindow {
+    pub fn new() -> Self {
+        Self {
+            hit_buckets: [[0; HR_WINDOW_SECS]; 4],
+            err_buckets: [[0; HR_WINDOW_SECS]; 4],
+            cur_hits: [0; 4],
+            cur_errs: [0; 4],
+            cursor: 0,
+            filled: 0,
+            chip_ghs: [0.0; 4],
+            chip_err_pct: [0.0; 4],
+            board_err_pct: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    #[inline]
+    pub fn record_valid(&mut self, chip_idx: usize) {
+        let c = chip_idx & 3;
+        self.cur_hits[c] = self.cur_hits[c].saturating_add(1);
+    }
+
+    #[inline]
+    pub fn record_error(&mut self, chip_idx: usize) {
+        let c = chip_idx & 3;
+        self.cur_errs[c] = self.cur_errs[c].saturating_add(1);
+    }
+
+    /// Commit the current 1-second slice into the 120-second ring and recompute averages.
+    pub fn commit_second(&mut self) {
+        for c in 0..4 {
+            self.hit_buckets[c][self.cursor] = self.cur_hits[c];
+            self.err_buckets[c][self.cursor] = self.cur_errs[c];
+            self.cur_hits[c] = 0;
+            self.cur_errs[c] = 0;
+        }
+        self.cursor = (self.cursor + 1) % HR_WINDOW_SECS;
+        if self.filled < HR_WINDOW_SECS {
+            self.filled += 1;
+        }
+        // Avoid inflated 1-second startup spikes before >= 4s of samples exist.
+        let secs = self.filled.max(4) as f32;
+        let mut total_valid: u32 = 0;
+        let mut total_err: u32 = 0;
+        for c in 0..4 {
+            let valid_sum: u32 = self.hit_buckets[c][..self.filled].iter().map(|&x| x as u32).sum();
+            let err_sum: u32 = self.err_buckets[c][..self.filled].iter().map(|&x| x as u32).sum();
+            total_valid += valid_sum;
+            total_err += err_sum;
+            self.chip_ghs[c] = (valid_sum as f32) * ASIC_TICKET_DIFF * 4.294_967_3 / secs;
+            let denom = valid_sum + err_sum;
+            self.chip_err_pct[c] = if denom > 0 {
+                (err_sum as f32) * 100.0 / (denom as f32)
+            } else {
+                0.0
+            };
+        }
+        let all_denom = total_valid + total_err;
+        self.board_err_pct = if all_denom > 0 {
+            (total_err as f32) * 100.0 / (all_denom as f32)
+        } else {
+            0.0
+        };
+    }
+
+    pub fn total_ghs(&self) -> f32 {
+        self.chip_ghs.iter().sum()
+    }
 }
 
 /// Bitmain CRC-5 (polynomial `x^5 + x^2 + 1`, init `0x1F`) over `bit_len` MSB-first bits.
@@ -390,6 +492,14 @@ mod esp32s3_driver {
             FreeRtos::delay_ms(100);
             self.drain_rx();
 
+            // Enable full version rolling (11-byte response format) before enumeration,
+            // matching mujina-miner/src/asic/bm13xx/thread.rs.
+            for _ in 0..3 {
+                self.write_all(&build_write_reg(true, 0, REG_VERSION_ROLLING, 0x9000_FFFF))?;
+                FreeRtos::delay_ms(5);
+            }
+            FreeRtos::delay_ms(10);
+
             // Enumerate pre-config chips via broadcast ChipId (0x00) read.
             self.write_all(&build_read_reg(true, 0, REG_CHIP_ID))?;
             let pre_count = self.count_chip_id_responses(80);
@@ -439,24 +549,28 @@ mod esp32s3_driver {
             self.uart.change_baudrate(Hertz(BAUD_OPERATIONAL))?;
             FreeRtos::delay_ms(10);
 
-            // Ramp PLL frequency smoothly across all 4 chips to avoid TPS53647 voltage droop.
-            let target = freq_mhz.clamp(60, 800);
-            let mut f = 60u16;
-            while f < target {
-                self.write_all(&build_write_reg(true, 0, REG_PLL0_PARAM, pll_reg_for_freq(f)))?;
-                FreeRtos::delay_ms(25);
-                f = (f + 50).min(target);
+            // Ramp PLL frequency smoothly in 6.25 MHz steps to avoid TPS53647 voltage droop.
+            let target_f = freq_mhz.clamp(60, 800) as f32;
+            let steps = crate::chip_tuner::ramp_len(target_f);
+            for idx in 0..steps {
+                let step_mhz = crate::chip_tuner::ramp_freq(idx, target_f).round() as u16;
+                self.write_all(&build_write_reg(
+                    true,
+                    0,
+                    REG_PLL0_PARAM,
+                    pll_reg_for_freq(step_mhz),
+                ))?;
+                FreeRtos::delay_ms(15);
             }
+            FreeRtos::delay_ms(20);
+
+            // Program NerdQX nonce sweep deadline (0x15F1 for 35 kHz VR clock) and full version rolling.
             self.write_all(&build_write_reg(
                 true,
                 0,
-                REG_PLL0_PARAM,
-                pll_reg_for_freq(target),
+                REG_HASH_COUNTING_NUMBER,
+                REG_HASH_COUNTING_NERDQX,
             ))?;
-            FreeRtos::delay_ms(20);
-
-            // Program nonce sweep deadline (0 halts hashing!) and full version rolling.
-            self.write_all(&build_write_reg(true, 0, REG_HASH_COUNTING_NUMBER, 0x0000_1EB5))?;
             self.write_all(&build_write_reg(true, 0, REG_VERSION_ROLLING, 0x9000_FFFF))?;
             FreeRtos::delay_ms(10);
 
@@ -470,6 +584,57 @@ mod esp32s3_driver {
                 );
             }
             Ok(post_count)
+        }
+
+        /// Ramp broadcast `REG_PLL0_PARAM` in 6.25 MHz steps from `from_mhz` to `to_mhz`.
+        pub fn set_chain_frequency(&mut self, from_mhz: f32, to_mhz: f32) -> Result<(), EspError> {
+            let from = from_mhz.clamp(56.25, 800.0);
+            let to = to_mhz.clamp(56.25, 800.0);
+            let step = crate::chip_tuner::PLL_STEP_MHZ;
+            let mut cur = from;
+            if to >= from {
+                while cur + step < to {
+                    cur += step;
+                    self.write_all(&build_write_reg(
+                        true,
+                        0,
+                        REG_PLL0_PARAM,
+                        pll_reg_for_freq(cur.round() as u16),
+                    ))?;
+                    FreeRtos::delay_ms(15);
+                }
+            } else {
+                while cur - step > to {
+                    cur -= step;
+                    self.write_all(&build_write_reg(
+                        true,
+                        0,
+                        REG_PLL0_PARAM,
+                        pll_reg_for_freq(cur.round() as u16),
+                    ))?;
+                    FreeRtos::delay_ms(15);
+                }
+            }
+            self.write_all(&build_write_reg(
+                true,
+                0,
+                REG_PLL0_PARAM,
+                pll_reg_for_freq(to.round() as u16),
+            ))?;
+            FreeRtos::delay_ms(15);
+            Ok(())
+        }
+
+        /// Command an individual BM1370 chip's `REG_PLL0_PARAM` (`chip_idx` in `0..4`).
+        pub fn set_chip_frequency(&mut self, chip_idx: u8, freq_mhz: f32) -> Result<(), EspError> {
+            let chip_addr = (chip_idx & 3) * 2;
+            let target = (freq_mhz.round() as i32).clamp(56, 800) as u16;
+            self.write_all(&build_write_reg(
+                false,
+                chip_addr,
+                REG_PLL0_PARAM,
+                pll_reg_for_freq(target),
+            ))
         }
 
         /// Send a mining work packet to the 4-chip BM1370 chain.

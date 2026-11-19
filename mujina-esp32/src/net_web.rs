@@ -34,6 +34,104 @@ use esp_idf_svc::wifi::{
 #[cfg(feature = "esp32s3")]
 static DASHBOARD_HTML_GZ: &[u8] = include_bytes!("../assets/dashboard.html.gz");
 
+#[cfg(feature = "esp32s3")]
+static AUTH_JS: &[u8] = b"/* embedded */\n";
+
+#[cfg(feature = "esp32s3")]
+static LOGO_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><polygon points="32,6 56,22 50,52 32,58 14,52 8,22" fill="#0a0f1c" stroke="#00f0ff" stroke-width="3"/><polygon points="14,20 24,10 28,24" fill="#ff2e97"/><polygon points="50,20 40,10 36,24" fill="#ff2e97"/><circle cx="24" cy="34" r="3.5" fill="#00f0ff"/><circle cx="40" cy="34" r="3.5" fill="#00f0ff"/><polygon points="32,42 27,37 37,37" fill="#c8ff00"/></svg>"##;
+
+#[cfg(feature = "esp32s3")]
+static LED_HTML: &str = r##"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MUJINA // DISPLAY</title>
+<style>
+:root{--cyan:#00f0ff;--bg:#05060c;--panel:#0a0f1c;--line:#14243a;--ink:#d6f7ff;--dim:#4a6a86;--green:#1bff9c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:monospace}
+.wrap{max-width:760px;margin:0 auto;padding:24px 18px}.top{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}
+h1{margin:0;font-size:20px;letter-spacing:.14em}.menubar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.menubtn{background:#0a1120;border:1px solid var(--line);color:var(--cyan);text-decoration:none;padding:8px 13px;border-radius:4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase}
+.menubtn.on{border-color:var(--cyan);background:rgba(0,240,255,.1)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px}
+select,.btn{background:#0d1424;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px 12px;font:inherit}
+.btn{cursor:pointer;color:var(--cyan);border-color:var(--cyan)}
+.msg{margin-top:10px;font-size:12px;color:var(--green)}
+</style></head><body><div class="wrap">
+<div class="top"><h1>// MUJINA DISPLAY</h1><span style="color:var(--dim)">NerdQX ST7789 LCD</span></div>
+<div class="menubar"><a class="menubtn" href="/dashboard">Dashboard</a><a class="menubtn on" href="/led">LED / Display</a><a class="menubtn" href="/info">Info</a></div>
+<div class="card">
+<p style="margin-top:0;color:var(--dim);font-size:13px">NerdQX drives a 320&times;170 LilyGO ST7789 front LCD instead of external WS2812 LEDs. Theme changes sync both the LCD and web dashboard.</p>
+<div class="row"><label for="t">LCD &amp; Dashboard Theme</label><select id="t"><option value="cyberpunk">Cyberpunk Neon</option><option value="minimal">Minimal</option><option value="parasite">Parasite Retro B&amp;W</option></select></div>
+<div class="row" style="justify-content:flex-end"><button class="btn" id="save">Apply Theme</button></div>
+<div class="msg" id="m"></div>
+</div></div><script>
+const t=document.getElementById('t'),m=document.getElementById('m');
+fetch('/api/v0/display').then(r=>r.json()).then(d=>{if(d&&d.theme)t.value=d.theme;}).catch(()=>{});
+document.getElementById('save').onclick=async()=>{
+  try{localStorage.setItem('mujina-theme',t.value);}catch(e){}
+  const r=await fetch('/api/v0/display',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:t.value})});
+  m.textContent=r.ok?'Applied theme: '+t.value:'Failed ('+r.status+')';
+};
+</script></body></html>"##;
+
+#[cfg(feature = "esp32s3")]
+static INFO_HTML: &str = r##"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MUJINA // INFO</title>
+<style>
+:root{--cyan:#00f0ff;--amber:#ffb000;--green:#1bff9c;--red:#ff3860;--bg:#05060c;--panel:#0a0f1c;--line:#14243a;--dim:#4a6a86;--ink:#d6f7ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:monospace;font-variant-numeric:tabular-nums}
+.wrap{max-width:1080px;margin:0 auto;padding:24px 18px 50px}.top{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px;gap:10px;flex-wrap:wrap}
+h1{margin:0;font-size:20px;letter-spacing:.14em}.menubar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.menubtn{background:#0a1120;border:1px solid var(--line);color:var(--cyan);text-decoration:none;padding:8px 13px;border-radius:4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase}
+.menubtn.on{border-color:var(--cyan);background:rgba(0,240,255,.1)}
+.sec{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin:18px 0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.stat .lbl{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.1em}.stat .val{font-size:18px;font-weight:700;margin-top:4px}
+.val.cyan{color:var(--cyan)}.val.amber{color:var(--amber)}.val.green{color:var(--green)}.val.red{color:var(--red)}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{color:var(--dim);font-size:11px;text-transform:uppercase}
+</style></head><body><div class="wrap">
+<div class="top"><h1>// MUJINA INFO</h1><span id="conn" style="color:var(--dim)">connecting...</span></div>
+<div class="menubar"><a class="menubtn" href="/dashboard">Dashboard</a><a class="menubtn" href="/led">LED / Display</a><a class="menubtn on" href="/info">Info</a></div>
+<div id="body">loading...</div></div><script>
+const f1=v=>v==null?'--':(+v).toFixed(1),f2=v=>v==null?'--':(+v).toFixed(2);
+const stat=(l,v,u,c)=>`<div class="stat"><div class="lbl">${l}</div><div class="val ${c||''}">${v}${u?' <small>'+u+'</small>':''}</div></div>`;
+function render(d){
+  let h='<div class="sec">Chain Summary</div><div class="grid">';
+  h+=stat('Hashrate',f1(d.ghsspd),'GH/s','cyan');
+  h+=stat('Fail / Err Rate',f2(d.spd_dh),'%',d.spd_dh>2?'amber':'green');
+  h+=stat('Temp Avg / Max',f1(d.temp_avg)+' / '+f1(d.temp_max),'C',d.temp_max>70?'red':'');
+  h+=stat('Chips Online',d.asics_total,'of 4','');
+  h+=stat('Chain State',d.paused?'PAUSED':'MINING','',d.paused?'amber':'green');
+  h+=stat('Base Freq',((d.pll_freq_commanded||[])[0]||'--'),'MHz','');
+  h+=stat('Core Voltage',d.voltage_mv_commanded,'mV','amber');
+  h+='</div><div class="sec">TPS53647 Power &amp; Stratum</div><div class="grid">';
+  h+=stat('Input Voltage',f2(d.ina_bus_v),'V','');
+  h+=stat('Input Current',f2(d.ina_current_a),'A','');
+  h+=stat('Input Power',f1(d.ina_power_w),'W','amber');
+  h+=stat('Pool Diff',f2(d.difficulty),'','');
+  h+=stat('Shares Accepted',d.shares_accepted,'','green');
+  h+=stat('HW Errors',d.err_crc,'',d.err_crc>0?'amber':'');
+  h+='</div><div class="sec">Per-Chip BM1370 Telemetry</div><div class="tw"><table><thead><tr><th>Chip</th><th>Temp C</th><th>Freq MHz</th><th>Offset MHz</th><th>Hashrate</th><th>Error %</th><th>Hits</th></tr></thead><tbody>';
+  const offs=d.chip_offset_mhz||[];
+  (d.chips||[]).forEach((c,i)=>{
+    const off=offs[i]!=null?offs[i]:0;
+    h+=`<tr><td>chip${c.chip}</td><td>${f1(c.temp_c)}</td><td>${f1((c.pll_freq||[])[0])}</td><td>${(off>=0?'+':'')+f2(off)}</td><td>${f1(c.ghsspd)} GH/s</td><td>${f2(c.spd_dh)}%</td><td>${c.nonce_data}</td></tr>`;
+  });
+  h+='</tbody></table></div>';
+  document.getElementById('body').innerHTML=h;
+}
+async function tick(){
+  try{const r=await fetch('/nano3s-detail');if(!r.ok)throw new Error(r.status);
+    const d=await r.json();document.getElementById('conn').textContent='live';render(d);
+  }catch(e){document.getElementById('conn').textContent='error: '+e;}
+}
+tick();setInterval(tick,2000);
+</script></body></html>"##;
+
 /// Default fallback SoftAP SSID when no Wi-Fi credentials are configured.
 pub const FALLBACK_AP_SSID: &str = "Mujina-NerdQX";
 
@@ -136,12 +234,73 @@ pub fn save_config_nvs(nvs: &EspDefaultNvsPartition, cfg: &DeviceConfig) -> Resu
     Ok(())
 }
 
+/// Activity log item exposed via `/api/v0/boards/nerdqx/autotune`.
+#[derive(Debug, Clone)]
+pub struct TunerLogEntry {
+    pub created_uptime_s: u64,
+    pub frequency_mhz: f32,
+    pub core_voltage_mv: u16,
+    pub power_w: f32,
+    pub hashrate_ths: f32,
+    pub efficiency_j_th: f32,
+    pub asic_temp_c: f32,
+    pub message: String,
+}
+
+/// Embedded auto-tuner control & telemetry snapshot shared with the dashboard UI.
+#[derive(Debug, Clone)]
+pub struct EmbeddedTunerState {
+    pub enabled: bool,
+    pub profile: String,
+    pub target_axis: Option<String>,
+    pub target_value: Option<f32>,
+    pub continuous: bool,
+    pub phase: String,
+    pub fan_target_c: f32,
+    pub best_freq_mhz: Option<f32>,
+    pub best_vcore_mv: Option<u16>,
+    pub best_j_th: Option<f32>,
+    pub avg_ticks: u32,
+    pub avg_needed: u32,
+    pub per_chip_phase: String,
+    pub per_chip_last_event: Option<String>,
+    pub events: Vec<TunerLogEntry>,
+    pub dirty: bool,
+}
+
+impl Default for EmbeddedTunerState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            profile: String::from("balanced"),
+            target_axis: None,
+            target_value: None,
+            continuous: true,
+            phase: String::from("warmup"),
+            fan_target_c: 61.0,
+            best_freq_mhz: None,
+            best_vcore_mv: None,
+            best_j_th: None,
+            avg_ticks: 0,
+            avg_needed: 3,
+            per_chip_phase: String::from("waiting"),
+            per_chip_last_event: None,
+            events: Vec::new(),
+            dirty: false,
+        }
+    }
+}
+
 /// Live miner telemetry shared between the mining loop, HUD, and HTTP API.
 #[derive(Debug, Clone)]
 pub struct LiveTelemetry {
     pub hashrate_ghs: f32,
     pub chip_hashrates_ghs: [f32; 4],
     pub chip_shares: [u32; 4],
+    pub chip_offsets_mhz: [f32; 4],
+    pub chip_error_pct: [f32; 4],
+    pub fail_rate_pct: f32,
+    pub hw_errors: u32,
     pub chip_temps_c: [Option<f32>; 4],
     pub asic_temp_c: f32,
     pub vr_temp_c: f32,
@@ -150,17 +309,25 @@ pub struct LiveTelemetry {
     pub iout_a: f32,
     pub pin_w: f32,
     pub vcore_mv: u16,
+    pub target_vcore_mv: u16,
+    pub pending_manual_tune: Option<(f32, u16)>,
     pub chip_count: u8,
     pub fault_reason: Option<String>,
     pub freq_mhz: f32,
     pub fan_rpm: [Option<u16>; 2],
     pub fan_pct: u8,
+    pub fan_auto: bool,
+    pub fan_manual_pct: u8,
+    pub fan_curve: Vec<(f32, u8)>,
     pub psu_preset: &'static str,
     pub psu_budget_w: f32,
     pub ip_addr: String,
     pub wifi_ssid: String,
     pub is_ap_mode: bool,
+    pub paused: bool,
+    pub pause_dirty: Option<bool>,
     pub shares_accepted: u64,
+    pub shares_rejected: u64,
     pub best_diff: f64,
     pub pool_diff: f64,
     pub uptime_s: u64,
@@ -170,6 +337,7 @@ pub struct LiveTelemetry {
     pub pool_dirty: bool,
     pub series_ghs: Vec<f32>,
     pub ui_theme: UiTheme,
+    pub tuner: EmbeddedTunerState,
 }
 
 impl Default for LiveTelemetry {
@@ -178,6 +346,10 @@ impl Default for LiveTelemetry {
             hashrate_ghs: 0.0,
             chip_hashrates_ghs: [0.0; 4],
             chip_shares: [0; 4],
+            chip_offsets_mhz: [0.0; 4],
+            chip_error_pct: [0.0; 4],
+            fail_rate_pct: 0.0,
+            hw_errors: 0,
             chip_temps_c: [None; 4],
             asic_temp_c: 0.0,
             vr_temp_c: 0.0,
@@ -186,17 +358,25 @@ impl Default for LiveTelemetry {
             iout_a: 0.0,
             pin_w: 0.0,
             vcore_mv: 1150,
+            target_vcore_mv: 1150,
+            pending_manual_tune: None,
             chip_count: 0,
             fault_reason: None,
             freq_mhz: 495.0,
             fan_rpm: [None; 2],
             fan_pct: 65,
+            fan_auto: true,
+            fan_manual_pct: 65,
+            fan_curve: vec![(40.0, 35), (55.0, 55), (68.0, 80), (75.0, 100)],
             psu_preset: "stock",
             psu_budget_w: 144.0,
             ip_addr: String::from(AP_MODE_IP),
             wifi_ssid: String::from(FALLBACK_AP_SSID),
             is_ap_mode: true,
+            paused: false,
+            pause_dirty: None,
             shares_accepted: 0,
+            shares_rejected: 0,
             best_diff: 0.0,
             pool_diff: 512.0,
             uptime_s: 0,
@@ -206,6 +386,7 @@ impl Default for LiveTelemetry {
             pool_dirty: false,
             series_ghs: Vec::new(),
             ui_theme: UiTheme::Cyberpunk,
+            tuner: EmbeddedTunerState::default(),
         }
     }
 }
@@ -418,6 +599,253 @@ pub fn psu_info(preset: &str) -> Option<(&'static str, &'static str, f32, f32)> 
     }
 }
 
+/// Parse `PATCH /api/v0/boards/nerdqx/autotune` JSON body into updated `EmbeddedTunerState`.
+pub fn parse_autotune_patch(
+    body: &str,
+    current: &EmbeddedTunerState,
+) -> Result<EmbeddedTunerState, &'static str> {
+    let enabled_opt = extract_json_bool_field(body, "\"enabled\"");
+    let target_slice = extract_json_object_slice(body, "\"target\"");
+    let target_null = target_slice.is_none() && extract_json_null_field(body, "\"target\"");
+    let profile_opt = extract_json_string_field(body, "\"profile\"");
+    let cont_opt = extract_json_bool_field(body, "\"continuous\"");
+
+    let parsed_target = if let Some(ts) = target_slice {
+        let axis = extract_json_string_field(ts, "\"axis\"").unwrap_or_else(|| String::from("power"));
+        if axis != "power" && axis != "hashrate" {
+            return Err("invalid target axis");
+        }
+        let val = extract_json_f64_field(ts, "\"value\"").ok_or("missing target value")? as f32;
+        if !val.is_finite() {
+            return Err("invalid target value");
+        }
+        let (min_v, max_v) = if axis == "hashrate" { (0.5, 12.0) } else { (20.0, 240.0) };
+        if val < min_v || val > max_v {
+            return Err("target value out of range");
+        }
+        Some((axis, val))
+    } else {
+        None
+    };
+
+    if let Some(ref p) = profile_opt {
+        if !matches!(
+            p.as_str(),
+            "off" | "quiet" | "efficient" | "balanced" | "max_hash" | "target"
+        ) {
+            return Err("unknown tuner profile");
+        }
+    }
+
+    let next_enabled = if let Some(e) = enabled_opt {
+        e
+    } else if parsed_target.is_some() {
+        true
+    } else if let Some(ref p) = profile_opt {
+        p != "off"
+    } else {
+        current.enabled
+    };
+
+    let mut next = current.clone();
+    if let Some(c) = cont_opt {
+        next.continuous = c;
+    }
+
+    if !next_enabled {
+        next.enabled = false;
+        next.phase = String::from("off");
+        next.per_chip_phase = String::from("off");
+        next.target_axis = None;
+        next.target_value = None;
+        next.avg_ticks = 0;
+        next.dirty = true;
+        return Ok(next);
+    }
+
+    if let Some((axis, val)) = parsed_target {
+        let changed = !current.enabled
+            || current.target_axis.as_deref() != Some(axis.as_str())
+            || current.target_value != Some(val);
+        next.enabled = true;
+        next.profile = String::from("target");
+        next.target_axis = Some(axis);
+        next.target_value = Some(val);
+        if changed {
+            next.phase = String::from("warmup");
+            next.per_chip_phase = String::from("waiting");
+            next.avg_ticks = 0;
+            next.dirty = true;
+        }
+        return Ok(next);
+    }
+
+    if let Some(prof) = profile_opt {
+        if prof != "off" && prof != "target" {
+            let changed =
+                !current.enabled || current.target_axis.is_some() || current.profile != prof;
+            next.enabled = true;
+            next.fan_target_c = match prof.as_str() {
+                "quiet" => 65.0,
+                "efficient" => 62.0,
+                "max_hash" => 60.0,
+                _ => 61.0,
+            };
+            next.profile = prof;
+            next.target_axis = None;
+            next.target_value = None;
+            if changed {
+                next.phase = String::from("warmup");
+                next.per_chip_phase = String::from("waiting");
+                next.avg_ticks = 0;
+                next.dirty = true;
+            }
+            return Ok(next);
+        }
+    }
+
+    next.enabled = true;
+    if target_null {
+        next.target_axis = None;
+        next.target_value = None;
+    }
+    if !current.enabled {
+        next.phase = String::from("warmup");
+        next.per_chip_phase = String::from("waiting");
+        next.avg_ticks = 0;
+        next.dirty = true;
+    }
+    Ok(next)
+}
+
+/// Parse `PATCH /api/v0/boards/nerdqx/tuning` JSON body -> `(freq_mhz, core_voltage_mv)`.
+pub fn parse_manual_tuning_patch(
+    body: &str,
+    cur_freq: f32,
+    cur_mv: u16,
+) -> Result<(f32, u16), &'static str> {
+    let freq_opt = extract_json_f64_field(body, "\"frequency_mhz\"")
+        .or_else(|| extract_json_f64_field(body, "\"freq_mhz\""));
+    let mv_opt = extract_json_f64_field(body, "\"core_voltage_mv\"")
+        .or_else(|| extract_json_f64_field(body, "\"voltage_mv\""));
+    if freq_opt.is_none() && mv_opt.is_none() {
+        return Err("missing frequency_mhz or core_voltage_mv");
+    }
+    let next_freq = if let Some(f) = freq_opt {
+        if !f.is_finite() || !(50.0..=1200.0).contains(&f) {
+            return Err("frequency_mhz out of range");
+        }
+        (f as f32).clamp(100.0, 600.0)
+    } else {
+        cur_freq
+    };
+    let next_mv = if let Some(v) = mv_opt {
+        if !v.is_finite() || !(500.0..=1600.0).contains(&v) {
+            return Err("core_voltage_mv out of range");
+        }
+        (v.round() as i32).clamp(950, 1280) as u16
+    } else {
+        cur_mv
+    };
+    Ok((next_freq, next_mv))
+}
+
+/// Parse `PATCH /api/v0/boards/nerdqx/fan` (`{auto, percent}` or `{mode, manual_duty_percent}`).
+pub fn parse_fan_patch(body: &str) -> Result<(bool, Option<u8>), &'static str> {
+    let auto = if let Some(a) = extract_json_bool_field(body, "\"auto\"") {
+        a
+    } else if let Some(mode) = extract_json_string_field(body, "\"mode\"") {
+        match mode.as_str() {
+            "auto" => true,
+            "manual" => false,
+            _ => return Err("invalid fan mode"),
+        }
+    } else {
+        return Err("missing auto or mode field");
+    };
+    let pct_opt = extract_json_f64_field(body, "\"percent\"")
+        .or_else(|| extract_json_f64_field(body, "\"manual_duty_percent\""));
+    let pct = if let Some(p) = pct_opt {
+        if !p.is_finite() || !(0.0..=100.0).contains(&p) {
+            return Err("fan percent out of range");
+        }
+        Some((p.round() as u8).clamp(25, 100))
+    } else {
+        None
+    };
+    if !auto && pct.is_none() {
+        return Err("manual fan mode requires percent");
+    }
+    Ok((auto, pct))
+}
+
+/// Parse `PATCH /api/v0/boards/nerdqx/fan-curve` (`{"points":[{"temp_c":...,"duty_pct":...},...]}`).
+pub fn parse_fan_curve_patch(body: &str) -> Result<Vec<(f32, u8)>, &'static str> {
+    let slice = extract_bracket_slice(body, "\"points\"").ok_or("missing points array")?;
+    let mut pts = Vec::new();
+    let bytes = slice.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            let start = i;
+            let mut depth = 0usize;
+            while i < bytes.len() {
+                if bytes[i] == b'{' {
+                    depth += 1;
+                } else if bytes[i] == b'}' {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        let obj = &slice[start..=i];
+                        let t = extract_json_f64_field(obj, "\"temp_c\"")
+                            .ok_or("missing point temp_c")?;
+                        let d = extract_json_f64_field(obj, "\"duty_pct\"")
+                            .ok_or("missing point duty_pct")?;
+                        if !t.is_finite() || !(0.0..=150.0).contains(&t) {
+                            return Err("point temp_c out of range");
+                        }
+                        if !d.is_finite() || !(0.0..=100.0).contains(&d) {
+                            return Err("point duty_pct out of range");
+                        }
+                        pts.push((t as f32, (d.round() as u8).clamp(25, 100)));
+                        break;
+                    }
+                }
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    if !(2..=8).contains(&pts.len()) {
+        return Err("fan curve requires 2..=8 points");
+    }
+    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok(pts)
+}
+
+/// Piecewise linear fan curve evaluation across sorted `(temp_c, duty_pct)` points (25..=100% floor).
+pub fn eval_fan_curve_pct(points: &[(f32, u8)], temp_c: f32) -> u8 {
+    if points.is_empty() || !temp_c.is_finite() {
+        return 100;
+    }
+    if temp_c <= points[0].0 {
+        return points[0].1.clamp(25, 100);
+    }
+    for win in points.windows(2) {
+        let (t0, d0) = win[0];
+        let (t1, d1) = win[1];
+        if temp_c <= t1 {
+            let span = t1 - t0;
+            if span <= 0.01 {
+                return d1.clamp(25, 100);
+            }
+            let frac = ((temp_c - t0) / span).clamp(0.0, 1.0);
+            let duty = d0 as f32 + frac * (d1 as f32 - d0 as f32);
+            return (duty.round() as i32).clamp(25, 100) as u8;
+        }
+    }
+    points[points.len() - 1].1.clamp(25, 100)
+}
+
 /// Validate a `PATCH /api/v0/boards/nerdqx/psu` JSON body, enforcing `"confirm":true`
 /// for any 20 A / >180 W tier and rejecting unsupported presets (`3A`, `5A`, etc.).
 pub fn validate_psu_patch(body: &str) -> Result<(&'static str, &'static str, f32, f32), &'static str> {
@@ -486,7 +914,7 @@ fn handle_http_client(
     }
 
     match (head.method.as_str(), head.path.as_str()) {
-        ("GET", "/") => {
+        ("GET", "/") | ("GET", "/dashboard") => {
             if in_ap {
                 let cfg = load_config_nvs(nvs);
                 let html = render_setup_html(&cfg);
@@ -509,6 +937,64 @@ fn handle_http_client(
                     DASHBOARD_HTML_GZ,
                 );
             }
+        }
+        ("GET", "/pool") => {
+            write_http_response(
+                &mut stream,
+                "302 Found",
+                "text/plain; charset=utf-8",
+                &[("Location", "/dashboard#pool")],
+                b"Redirect to /dashboard#pool",
+            );
+        }
+        ("GET", "/tuning") => {
+            write_http_response(
+                &mut stream,
+                "302 Found",
+                "text/plain; charset=utf-8",
+                &[("Location", "/dashboard#tuning")],
+                b"Redirect to /dashboard#tuning",
+            );
+        }
+        ("GET", "/auth.js") => {
+            write_http_response(
+                &mut stream,
+                "200 OK",
+                "application/javascript",
+                &[("Cache-Control", "no-store")],
+                AUTH_JS,
+            );
+        }
+        ("GET", "/mujina-head-mark.svg") => {
+            write_http_response(
+                &mut stream,
+                "200 OK",
+                "image/svg+xml",
+                &[("Cache-Control", "public, max-age=86400")],
+                LOGO_SVG,
+            );
+        }
+        ("GET", "/info") => {
+            write_http_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                &[("Cache-Control", "no-cache")],
+                INFO_HTML.as_bytes(),
+            );
+        }
+        ("GET", "/led") => {
+            write_http_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                &[("Cache-Control", "no-cache")],
+                LED_HTML.as_bytes(),
+            );
+        }
+        ("GET", "/nano3s-detail") => {
+            let json = format_detail_json(&snap);
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("GET", "/setup") => {
             let cfg = load_config_nvs(nvs);
@@ -671,6 +1157,122 @@ fn handle_http_client(
             let json = format!(
                 "{{\"ok\":true,\"preset\":\"{code}\",\"power_budget_w\":{budget_w:.1},\"fuse_max_a\":{fuse_max_a:.1}}}"
             );
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/boards/nerdqx/autotune") | ("GET", "/api/v0/boards/nerdqx/tuner") => {
+            let json = format_autotune_json(&snap);
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/boards/nerdqx/autotune")
+        | ("POST", "/api/v0/boards/nerdqx/autotune")
+        | ("PATCH", "/api/v0/boards/nerdqx/tuner")
+        | ("POST", "/api/v0/boards/nerdqx/tuner") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let next_tuner = match parse_autotune_patch(&body_str, &snap.tuner) {
+                Ok(t) => t,
+                Err(msg) => {
+                    let err = format!("{{\"error\":\"{msg}\"}}");
+                    write_http_response(&mut stream, "400 Bad Request", "application/json", &[], err.as_bytes());
+                    return;
+                }
+            };
+            let updated_snap = if let Ok(mut guard) = telemetry.lock() {
+                guard.tuner = next_tuner;
+                guard.clone()
+            } else {
+                snap
+            };
+            let json = format_autotune_json(&updated_snap);
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/boards/nerdqx/tuning") | ("POST", "/api/v0/boards/nerdqx/tuning") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let (freq_mhz, mv) =
+                match parse_manual_tuning_patch(&body_str, snap.freq_mhz, snap.target_vcore_mv) {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        let err = format!("{{\"error\":\"{msg}\"}}");
+                        write_http_response(&mut stream, "400 Bad Request", "application/json", &[], err.as_bytes());
+                        return;
+                    }
+                };
+            if let Ok(mut guard) = telemetry.lock() {
+                guard.pending_manual_tune = Some((freq_mhz, mv));
+                guard.target_vcore_mv = mv;
+                guard.tuner.enabled = false;
+                guard.tuner.phase = String::from("off");
+                guard.tuner.per_chip_phase = String::from("off");
+                guard.tuner.dirty = true;
+            }
+            let json = format!("{{\"ok\":true,\"frequency_mhz\":{freq_mhz:.1},\"core_voltage_mv\":{mv}}}");
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/boards/nerdqx/fan") | ("POST", "/api/v0/boards/nerdqx/fan") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let (auto, pct_opt) = match parse_fan_patch(&body_str) {
+                Ok(v) => v,
+                Err(msg) => {
+                    let err = format!("{{\"error\":\"{msg}\"}}");
+                    write_http_response(&mut stream, "400 Bad Request", "application/json", &[], err.as_bytes());
+                    return;
+                }
+            };
+            let eff_pct = if let Ok(mut guard) = telemetry.lock() {
+                guard.fan_auto = auto;
+                if let Some(p) = pct_opt {
+                    guard.fan_manual_pct = p;
+                    if !auto {
+                        guard.fan_pct = p;
+                    }
+                }
+                guard.fan_pct
+            } else {
+                snap.fan_pct
+            };
+            let json = format!("{{\"ok\":true,\"auto\":{auto},\"percent\":{eff_pct}}}");
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/boards/nerdqx/fan-curve") => {
+            let json = format_fan_curve_json(&snap.fan_curve);
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/boards/nerdqx/fan-curve")
+        | ("POST", "/api/v0/boards/nerdqx/fan-curve") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let pts = match parse_fan_curve_patch(&body_str) {
+                Ok(p) => p,
+                Err(msg) => {
+                    let err = format!("{{\"error\":\"{msg}\"}}");
+                    write_http_response(&mut stream, "400 Bad Request", "application/json", &[], err.as_bytes());
+                    return;
+                }
+            };
+            let json = format_fan_curve_json(&pts);
+            if let Ok(mut guard) = telemetry.lock() {
+                guard.fan_curve = pts;
+            }
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/boards/nerdqx/pause")
+        | ("POST", "/api/v0/boards/nerdqx/pause")
+        | ("PATCH", "/api/v0/miner")
+        | ("POST", "/api/v0/miner") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let Some(paused) = extract_json_bool_field(&body_str, "\"paused\"") else {
+                write_http_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    &[],
+                    b"{\"error\":\"missing paused boolean\"}",
+                );
+                return;
+            };
+            if let Ok(mut guard) = telemetry.lock() {
+                guard.pause_dirty = Some(paused);
+                guard.paused = paused;
+            }
+            let json = format!("{{\"ok\":true,\"paused\":{paused}}}");
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("GET", "/api/v0/display") => {
@@ -926,15 +1528,19 @@ fn fmt_uptime(secs: u64) -> String {
 
 pub fn format_system_json(t: &LiveTelemetry) -> String {
     format!(
-        "{{\"mode\":\"embedded\",\"platform\":\"ESP32-S3\",\
+        "{{\"api\":1,\"mode\":\"embedded\",\"platform\":\"ESP32-S3\",\
          \"pool_connected\":{},\"chip_count\":{},\
          \"device\":{{\"model\":\"NerdQX\",\"can_reboot\":true,\"can_restart_miner\":true}},\
          \"firmware\":{{\"name\":\"mujina-esp32\",\"version\":\"5.1.0\"}},\
-         \"pool\":{{\"apply\":\"live\"}},\
-         \"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"chip_count\":{},\
+         \"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},\
+         \"power\":{{\"shared_rail\":true,\"ceiling_w\":null,\"psu_contract_w\":{:.1}}},\
+         \"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"chips\":{},\"chip_count\":{},\
          \"caps\":{{\"chip_grid\":\"per_chip\",\"temps\":[\"asic\",\"vr\"],\
-         \"fan\":\"board\",\"psu\":\"/api/v0/boards/nerdqx/psu\"}}}}]}}",
-        t.pool_connected, t.chip_count, t.chip_count
+         \"fan\":\"board\",\"fan_curve\":true,\
+         \"tuner\":\"/api/v0/boards/nerdqx/autotune\",\
+         \"manual_tuning\":\"/api/v0/boards/nerdqx/tuning\",\
+         \"psu\":\"/api/v0/boards/nerdqx/psu\"}}}}]}}",
+        t.pool_connected, t.chip_count, t.psu_budget_w, t.chip_count, t.chip_count
     )
 }
 
@@ -992,9 +1598,11 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
         }
         let _ = write!(
             chips_s,
-            "{{\"index\":{i},\"ghs\":{:.2},\"temp_c\":{}}}",
+            "{{\"index\":{i},\"ghs\":{:.2},\"temp_c\":{},\"offset_mhz\":{:.2},\"spd_dh\":{:.2}}}",
             t.chip_hashrates_ghs[i],
             fmt_opt_f32(t.chip_temps_c[i]),
+            t.chip_offsets_mhz[i],
+            t.chip_error_pct[i],
         );
     }
     chips_s.push(']');
@@ -1029,23 +1637,23 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
         .unwrap_or(&t.pool_url);
     let fault_json = fmt_opt_json_str(t.fault_reason.as_deref());
 
-    let mut s = String::with_capacity(1152);
+    let mut s = String::with_capacity(1400);
     let _ = write!(
         s,
         "{{\"ok\":true,\"miner_name\":\"nerdqx\",\
          \"pool_name\":\"{}\",\"pool_url\":\"{}\",\"pool_connected\":{},\
          \"chip_count\":{},\"fault\":{fault_json},\
          \"shares\":{},\"difficulty\":\"{}\",\"best_diff\":\"{}\",\
-         \"uptime\":\"{}\",\"paused\":false,\
+         \"uptime\":\"{}\",\"paused\":{},\
          \"fleet\":{{\"hashrate_ghs\":{hr_ghs:.2},\"hashrate_ths\":{hr_ths:.3},\
          \"boards_online\":1,\"avg_freq_mhz\":{:.0},\"avg_core_v\":{core_v:.3},\
-         \"avg_asic_c\":{},\"avg_vr_c\":{},\"total_power_w\":{:.1},\
+         \"avg_asic_c\":{},\"avg_vr_c\":{},\"avg_fail_rate_pct\":{:.2},\"total_power_w\":{:.1},\
          \"efficiency_jth\":{},\"avg_fan_rpm\":{},\"series\":{series_s}}},\
-         \"boards\":[{{\"board_name\":\"nerdqx\",\"model\":\"NerdQX\",\"chip_count\":{},\
+         \"boards\":[{{\"board_name\":\"nerdqx\",\"model\":\"NerdQX\",\"serial\":\"ESP32-S3R8\",\"chip_count\":{},\
          \"hashrate_ghs\":{hr_ghs:.2},\"hashrate_ths\":{hr_ths:.3},\
          \"series\":{series_s},\"freq_mhz\":{:.0},\"core_v\":{core_v:.3},\
          \"core_w\":{:.1},\"core_a\":{core_a:.2},\"input_v\":{:.2},\"input_a\":{:.2},\"input_w\":{:.1},\
-         \"efficiency_jth\":{},\"asic_c\":{},\"vr_c\":{},\
+         \"efficiency_jth\":{},\"asic_c\":{},\"vr_c\":{},\"fail_rate_pct\":{:.2},\
          \"chips\":{chips_s},\"fans\":{fans_s},\
          \"fan_rpm\":{},\"fan_pct\":{}}}]}}",
         json_escape(pool_name),
@@ -1056,9 +1664,11 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
         fmt_diff(t.pool_diff),
         fmt_diff(t.best_diff),
         fmt_uptime(t.uptime_s),
+        t.paused,
         t.freq_mhz,
         fmt_opt_f32(asic_c),
         fmt_opt_f32(vr_c),
+        t.fail_rate_pct,
         t.pin_w,
         fmt_opt_f32(eff),
         fmt_opt_u16(primary_rpm),
@@ -1071,10 +1681,144 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
         fmt_opt_f32(eff),
         fmt_opt_f32(asic_c),
         fmt_opt_f32(vr_c),
+        t.fail_rate_pct,
         fmt_opt_u16(primary_rpm),
         t.fan_pct,
     );
     s
+}
+
+/// Serialize `EmbeddedTunerState` + live metrics to `/api/v0/boards/nerdqx/autotune`.
+pub fn format_autotune_json(t: &LiveTelemetry) -> String {
+    let tu = &t.tuner;
+    let target_json = match (&tu.target_axis, tu.target_value) {
+        (Some(axis), Some(val)) => format!("{{\"axis\":\"{}\",\"value\":{val:.2}}}", json_escape(axis)),
+        _ => String::from("null"),
+    };
+    let best_json = match (tu.best_freq_mhz, tu.best_vcore_mv) {
+        (Some(f), Some(v)) => {
+            let j_str = fmt_opt_f32(tu.best_j_th);
+            format!("{{\"frequency_mhz\":{f:.1},\"core_voltage_mv\":{v},\"efficiency_j_th\":{j_str}}}")
+        }
+        _ => String::from("null"),
+    };
+    let last_ev_json = fmt_opt_json_str(tu.per_chip_last_event.as_deref());
+    let mut events_s = String::from("[");
+    for (i, ev) in tu.events.iter().enumerate() {
+        if i > 0 {
+            events_s.push(',');
+        }
+        let ago = t.uptime_s.saturating_sub(ev.created_uptime_s);
+        let _ = write!(
+            events_s,
+            "{{\"t_secs_ago\":{ago},\"frequency_mhz\":{:.1},\"core_voltage_mv\":{},\"power_w\":{:.1},\
+             \"hashrate_ths\":{:.2},\"efficiency_j_th\":{:.1},\"asic_temp_c\":{:.1},\"message\":\"{}\"}}",
+            ev.frequency_mhz,
+            ev.core_voltage_mv,
+            ev.power_w,
+            ev.hashrate_ths,
+            ev.efficiency_j_th,
+            ev.asic_temp_c,
+            json_escape(&ev.message),
+        );
+    }
+    events_s.push(']');
+
+    format!(
+        "{{\"enabled\":{},\"profile\":\"{}\",\"target\":{target_json},\"continuous\":{},\
+         \"phase\":\"{}\",\"fan_duty_percent\":{},\"fan_target_c\":{:.1},\
+         \"continuous_ceiling_w\":{:.1},\"frequency_mhz\":{:.1},\"core_voltage_mv\":{},\
+         \"setpoint\":{{\"frequency_mhz\":{:.1},\"core_voltage_mv\":{}}},\
+         \"averaging_progress\":{{\"ticks\":{},\"needed\":{}}},\
+         \"per_chip\":{{\"phase\":\"{}\",\"last_event\":{last_ev_json}}},\
+         \"best\":{best_json},\"events\":{events_s}}}",
+        tu.enabled,
+        json_escape(&tu.profile),
+        tu.continuous,
+        json_escape(&tu.phase),
+        t.fan_pct,
+        tu.fan_target_c,
+        t.psu_budget_w,
+        t.freq_mhz,
+        t.target_vcore_mv,
+        t.freq_mhz,
+        t.target_vcore_mv,
+        tu.avg_ticks,
+        tu.avg_needed,
+        json_escape(&tu.per_chip_phase),
+    )
+}
+
+/// Serialize the fan curve points array for `GET/PATCH /api/v0/boards/nerdqx/fan-curve`.
+pub fn format_fan_curve_json(points: &[(f32, u8)]) -> String {
+    let mut pts_s = String::from("{\"points\":[");
+    for (i, &(temp_c, duty_pct)) in points.iter().enumerate() {
+        if i > 0 {
+            pts_s.push(',');
+        }
+        let _ = write!(pts_s, "{{\"temp_c\":{temp_c:.1},\"duty_pct\":{duty_pct}}}");
+    }
+    pts_s.push_str("]}");
+    pts_s
+}
+
+/// Serialize per-chip & hardware detail for `GET /nano3s-detail` and `/info`.
+pub fn format_detail_json(t: &LiveTelemetry) -> String {
+    let mut temp_max: Option<f32> = None;
+    for v in t.chip_temps_c.into_iter().flatten() {
+        if v.is_finite() {
+            temp_max = Some(temp_max.map_or(v, |m| m.max(v)));
+        }
+    }
+    let mut chips_s = String::from("[");
+    let mut offs_s = String::from("[");
+    for i in 0..4 {
+        if i > 0 {
+            chips_s.push(',');
+            offs_s.push(',');
+        }
+        let chip_freq = (t.freq_mhz + t.chip_offsets_mhz[i]).max(56.25);
+        let _ = write!(offs_s, "{:.2}", t.chip_offsets_mhz[i]);
+        let _ = write!(
+            chips_s,
+            "{{\"chip\":{i},\"temp_c\":{},\"volt_mv\":{},\"pll_cnt\":[1,0,0,0],\
+             \"pll_freq\":[{chip_freq:.1}],\"ghsspd\":{:.2},\"spd_dh\":{:.2},\
+             \"nonce_timeout\":0,\"nonce_heartbeat\":0,\"nonce_data\":{}}}",
+            fmt_opt_f32(t.chip_temps_c[i]),
+            t.vcore_mv,
+            t.chip_hashrates_ghs[i],
+            t.chip_error_pct[i],
+            t.chip_shares[i],
+        );
+    }
+    chips_s.push(']');
+    offs_s.push(']');
+
+    format!(
+        "{{\"paused\":{},\"ipc_connected\":true,\"asics_total\":{},\"ghsspd\":{:.2},\
+         \"ghsmm\":4800.0,\"spd_dh\":{:.2},\"temp_avg\":{:.1},\"temp_max\":{},\
+         \"pll_freq_commanded\":[{:.1}],\"voltage_mv_commanded\":{},\
+         \"err_crc\":{},\"nonce_read_err\":0,\"nonce_bad_len\":0,\"nonce_overflow\":0,\"regread_err\":0,\
+         \"ina_bus_v\":{:.2},\"ina_current_a\":{:.2},\"ina_power_w\":{:.1},\
+         \"job_id\":0,\"difficulty\":{:.1},\"shares_found\":{},\"shares_accepted\":{},\
+         \"shares_rejected\":{},\"chip_offset_mhz\":{offs_s},\"chips\":{chips_s}}}",
+        t.paused,
+        t.chip_count,
+        t.hashrate_ghs,
+        t.fail_rate_pct,
+        t.asic_temp_c,
+        fmt_opt_f32(temp_max),
+        t.freq_mhz,
+        t.vcore_mv,
+        t.hw_errors,
+        t.vin_v,
+        t.iin_a,
+        t.pin_w,
+        t.pool_diff,
+        t.chip_shares.iter().sum::<u32>(),
+        t.shares_accepted,
+        t.shares_rejected,
+    )
 }
 
 pub fn format_miner_json(t: &LiveTelemetry) -> String {
@@ -1628,6 +2372,72 @@ fn extract_json_bool_field(body: &str, key: &str) -> Option<bool> {
     }
 }
 
+fn extract_json_null_field(body: &str, key: &str) -> bool {
+    let Some(pos) = body.find(key) else {
+        return false;
+    };
+    let rest = body[pos + key.len()..].trim_start();
+    let Some(after_colon) = rest.strip_prefix(':') else {
+        return false;
+    };
+    after_colon.trim_start().starts_with("null")
+}
+
+fn extract_json_f64_field(body: &str, key: &str) -> Option<f64> {
+    let idx = body.find(key)? + key.len();
+    let rest = body[idx..].trim_start().strip_prefix(':')?.trim_start();
+    let mut end = 0usize;
+    let bytes = rest.as_bytes();
+    while end < bytes.len() {
+        let b = bytes[end];
+        if b.is_ascii_digit() || b == b'.' || (end == 0 && b == b'-') {
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    if end == 0 {
+        return None;
+    }
+    rest[..end].parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn extract_json_object_slice<'a>(body: &'a str, key: &str) -> Option<&'a str> {
+    let idx = body.find(key)? + key.len();
+    let rest = body[idx..].trim_start().strip_prefix(':')?.trim_start();
+    if !rest.starts_with('{') {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut esc = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(&rest[..=i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn extract_u64_field(line: &str, key: &str) -> Option<u64> {
     let idx = line.find(key)? + key.len();
     let rest = line[idx..].trim_start().strip_prefix(':')?.trim_start();
@@ -1930,5 +2740,111 @@ mod tests {
         // Dropped 3A (216W) / 5A (360W) must always be rejected
         assert!(validate_psu_patch(r#"{"preset":"3A","confirm":true}"#).is_err());
         assert!(validate_psu_patch(r#"{"preset":"5A","confirm":true}"#).is_err());
+    }
+
+    #[test]
+    fn system_capabilities_and_detail_json_parity() {
+        let mut t = LiveTelemetry::default();
+        t.chip_count = 4;
+        t.pool_connected = true;
+        t.psu_budget_w = 192.0;
+        t.fail_rate_pct = 1.25;
+        t.chip_offsets_mhz = [6.25, 0.0, -6.25, 12.5];
+        t.chip_error_pct = [0.5, 0.0, 1.5, 0.0];
+        t.tuner.events.push(TunerLogEntry {
+            created_uptime_s: 10,
+            frequency_mhz: 500.0,
+            core_voltage_mv: 1150,
+            power_w: 88.0,
+            hashrate_ths: 4.9,
+            efficiency_j_th: 18.0,
+            asic_temp_c: 54.0,
+            message: String::from("test step"),
+        });
+        t.uptime_s = 25;
+
+        let sys = format_system_json(&t);
+        assert!(sys.contains("\"tuner\":\"/api/v0/boards/nerdqx/autotune\""));
+        assert!(sys.contains("\"manual_tuning\":\"/api/v0/boards/nerdqx/tuning\""));
+        assert!(sys.contains("\"fan_curve\":true"));
+        assert!(sys.contains("\"psu_contract_w\":192.0"));
+        assert!(sys.contains("\"ceiling_w\":null"));
+
+        let data = format_dashboard_data_json(&t);
+        assert!(data.contains("\"avg_fail_rate_pct\":1.25"));
+        assert!(data.contains("\"fail_rate_pct\":1.25"));
+        assert!(data.contains("\"offset_mhz\":6.25"));
+        assert!(data.contains("\"spd_dh\":1.50"));
+
+        let auto = format_autotune_json(&t);
+        assert!(auto.contains("\"profile\":\"balanced\""));
+        assert!(auto.contains("\"t_secs_ago\":15"));
+        assert!(auto.contains("\"message\":\"test step\""));
+
+        let detail = format_detail_json(&t);
+        assert!(detail.contains("\"paused\":false"));
+        assert!(detail.contains("\"chip_offset_mhz\":[6.25,0.00,-6.25,12.50]"));
+        assert!(detail.contains("\"asics_total\":4"));
+    }
+
+    #[test]
+    fn autotune_fan_curve_and_manual_parsers() {
+        let cur = EmbeddedTunerState::default();
+        let next = parse_autotune_patch(
+            r#"{"board_name":"nerdqx","continuous":false,"target":{"axis":"power","value":165}}"#,
+            &cur,
+        )
+        .unwrap();
+        assert!(next.enabled);
+        assert!(!next.continuous);
+        assert_eq!(next.target_axis.as_deref(), Some("power"));
+        assert_eq!(next.target_value, Some(165.0));
+
+        let off = parse_autotune_patch(r#"{"enabled":false,"profile":null}"#, &next).unwrap();
+        assert!(!off.enabled);
+        assert_eq!(off.phase, "off");
+
+        assert_eq!(
+            parse_manual_tuning_patch(r#"{"frequency_mhz":515,"core_voltage_mv":1165}"#, 495.0, 1150),
+            Ok((515.0, 1165))
+        );
+        assert!(parse_manual_tuning_patch(r#"{}"#, 495.0, 1150).is_err());
+
+        assert_eq!(parse_fan_patch(r#"{"auto":false,"percent":72}"#), Ok((false, Some(72))));
+        assert_eq!(parse_fan_patch(r#"{"auto":false,"percent":0}"#), Ok((false, Some(25))));
+        assert_eq!(parse_fan_patch(r#"{"mode":"auto"}"#), Ok((true, None)));
+        assert!(parse_fan_patch(r#"{"auto":false}"#).is_err());
+
+        let pts = parse_fan_curve_patch(
+            r#"{"points":[{"temp_c":60,"duty_pct":80},{"temp_c":40,"duty_pct":30}]}"#,
+        )
+        .unwrap();
+        assert_eq!(pts, vec![(40.0, 30), (60.0, 80)]);
+        assert_eq!(eval_fan_curve_pct(&pts, 50.0), 55);
+        assert_eq!(eval_fan_curve_pct(&pts, 30.0), 30);
+        assert_eq!(eval_fan_curve_pct(&pts, 75.0), 80);
+        assert_eq!(eval_fan_curve_pct(&[(40.0, 0), (60.0, 80)], 30.0), 25);
+    }
+
+    #[test]
+    fn sliding_window_hashrate_estimator_math() {
+        let mut win = crate::bm1370::ChainHashrateWindow::new();
+        for _ in 0..10 {
+            for chip in 0..4 {
+                win.record_valid(chip);
+            }
+            win.commit_second();
+        }
+        // 1 valid hit/s at diff 256 -> ~1099.51 GH/s per chip, ~4398 GH/s total, 0% errors.
+        for chip in 0..4 {
+            assert!((win.chip_ghs[chip] - 1099.51).abs() < 1.0);
+            assert_eq!(win.chip_err_pct[chip], 0.0);
+        }
+        assert!((win.total_ghs() - 4398.05).abs() < 3.0);
+        // Record 1 error + 1 valid on chip 0 over 1s -> overall chip 0 error rate = 1 / 12 = 8.33%.
+        win.record_valid(0);
+        win.record_error(0);
+        win.commit_second();
+        assert!((win.chip_err_pct[0] - (100.0 / 12.0)).abs() < 0.1);
     }
 }

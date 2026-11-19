@@ -9,17 +9,20 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
-use mujina_esp32::bm1370::Bm1370Chain;
+use mujina_esp32::bm1370::{Bm1370Chain, ChainHashrateWindow};
+use mujina_esp32::chip_tuner::{
+    tmux_safe_clamp, ChipTuneEngine, TuneInput, TEMP_HOT_C, VR_TEMP_LIMIT_C,
+};
 use mujina_esp32::hud_render::{draw_ap_qr_screen, draw_boot_splash, draw_main_hud, QrMode};
 use mujina_esp32::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use mujina_esp32::i2c_bus::NerdqxI2c;
 use mujina_esp32::lcd_driver::{rgb565, St7789Panel};
 use mujina_esp32::lcd_hud::{Screen, UiTheme};
 use mujina_esp32::net_web::{
-    compute_merkle_root, connect_wifi, hash_to_wire_words, header_difficulty, load_config_nvs,
-    new_shared_telemetry, save_config_nvs, start_captive_dns_server, start_http_server,
-    stratum_prevhash_to_internal, DeviceConfig, StratumClient, StratumEvent, StratumJob,
-    FALLBACK_AP_SSID,
+    compute_merkle_root, connect_wifi, eval_fan_curve_pct, hash_to_wire_words, header_difficulty,
+    load_config_nvs, new_shared_telemetry, save_config_nvs, start_captive_dns_server,
+    start_http_server, stratum_prevhash_to_internal, DeviceConfig, StratumClient, StratumEvent,
+    StratumJob, TunerLogEntry, FALLBACK_AP_SSID,
 };
 use mujina_esp32::qr_code::QrMatrix;
 use mujina_esp32::power_cooling::{
@@ -37,8 +40,10 @@ const DEFAULT_ASIC_FREQ_MHZ: u16 = 495;
 const STRATUM_CONNECT_TIMEOUT_MS: u64 = 3000;
 const STRATUM_POLL_TIMEOUT_MS: u64 = 20;
 const STRATUM_RECONNECT_INTERVAL_S: u64 = 10;
+const NTIME_ROLL_INTERVAL_S: u64 = 1;
 const WORK_ROTATE_INTERVAL_S: u64 = 20;
-const ASIC_TICKET_DIFF: f32 = 256.0;
+const AUTOTUNE_INTERVAL_S: u64 = 15;
+const MAX_TUNER_EVENTS: usize = 16;
 const STRATUM_USER_AGENT: &str = "mujina-esp32/0.1";
 
 #[derive(Clone)]
@@ -172,6 +177,110 @@ fn dispatch_work(
             nbits,
         ) {
             log::warn!("BM1370 send_work failed: {e:?}");
+        }
+    }
+}
+
+/// Fast 1-second `ntime` increment on the current Stratum work without rebuilding coinbase/merkle.
+fn roll_ntime_work(
+    slots: &mut [Option<ActiveAsicJob>; 16],
+    next_slot: &mut u8,
+    latest_slot: &mut usize,
+    asic: Option<&mut Bm1370Chain<'_>>,
+) -> bool {
+    let Some(prev) = slots[*latest_slot].as_ref().cloned() else {
+        return false;
+    };
+    let new_ntime = prev.ntime.wrapping_add(1);
+    let mut job = prev.job.clone();
+    job.ntime = format!("{new_ntime:08x}");
+
+    let slot = (*next_slot & 0x0F) as usize;
+    *next_slot = next_slot.wrapping_add(1) & 0x0F;
+    *latest_slot = slot;
+
+    let next_active = ActiveAsicJob {
+        job,
+        en2_hex: prev.en2_hex,
+        prev_internal: prev.prev_internal,
+        merkle_internal: prev.merkle_internal,
+        version: prev.version,
+        nbits: prev.nbits,
+        ntime: new_ntime,
+    };
+    let prev_wire = hash_to_wire_words(&next_active.prev_internal);
+    let merkle_wire = hash_to_wire_words(&next_active.merkle_internal);
+    let version = next_active.version;
+    let nbits = next_active.nbits;
+    slots[slot] = Some(next_active);
+
+    if let Some(chain) = asic {
+        let asic_job_byte = ((slot as u8) & 0x0F) << 3;
+        if let Err(e) = chain.send_work(
+            asic_job_byte,
+            version,
+            &prev_wire,
+            &merkle_wire,
+            new_ntime,
+            nbits,
+        ) {
+            log::warn!("BM1370 ntime-roll send_work failed: {e:?}");
+        }
+    }
+    true
+}
+
+/// Safely transition core frequency and core voltage (voltage-first when raising clock).
+fn apply_freq_and_vcore(
+    asic: &mut Option<Bm1370Chain<'_>>,
+    i2c: &mut Option<NerdqxI2c<'_>>,
+    cur_freq: &mut f32,
+    cur_mv: &mut u16,
+    req_freq: f32,
+    req_mv: u16,
+    offsets: &[f32; 4],
+) {
+    let tmux_ok = i2c.as_ref().is_some_and(|b| b.is_using_tmp451());
+    let (safe_f, safe_mv) = tmux_safe_clamp(
+        tmux_ok,
+        req_freq.clamp(100.0, 600.0),
+        req_mv.clamp(950, 1280) as u32,
+    );
+    let target_mv = safe_mv as u16;
+    let raising = safe_f > *cur_freq;
+
+    if raising && target_mv != *cur_mv {
+        let Some(bus) = i2c.as_mut() else {
+            log::warn!("Skipping clock raise to {safe_f:.1} MHz: I2C VR unavailable");
+            return;
+        };
+        match bus.set_vcore_mv_clamped(target_mv) {
+            Ok(applied) => *cur_mv = applied,
+            Err(e) => {
+                log::warn!("Skipping clock raise to {safe_f:.1} MHz: set_vcore_mv({target_mv}) failed ({e:?})");
+                return;
+            }
+        }
+    }
+    if (safe_f - *cur_freq).abs() >= 0.5 {
+        if let Some(chain) = asic.as_mut() {
+            if chain.set_chain_frequency(*cur_freq, safe_f).is_ok() {
+                *cur_freq = safe_f;
+                for (idx, &off) in offsets.iter().enumerate() {
+                    if off.abs() >= 0.5 {
+                        let _ = chain.set_chip_frequency(idx as u8, safe_f + off);
+                    }
+                }
+            }
+        } else {
+            *cur_freq = safe_f;
+        }
+    }
+    if !raising && target_mv != *cur_mv {
+        if let Some(bus) = i2c.as_mut() {
+            if let Ok(applied) = bus.set_vcore_mv_clamped(target_mv) {
+                *cur_mv = applied;
+            }
         }
     }
 }
@@ -392,6 +501,8 @@ fn app_main() {
     let mut latest_notify: Option<StratumJob> = None;
     let mut last_stratum_attempt = Instant::now() - Duration::from_secs(STRATUM_RECONNECT_INTERVAL_S);
     let mut last_work_dispatch = Instant::now();
+    let mut last_ntime_roll = Instant::now();
+    let mut last_autotune_tick = Instant::now();
 
     let mut job_slots: [Option<ActiveAsicJob>; 16] = Default::default();
     let mut next_slot: u8 = 0;
@@ -402,12 +513,18 @@ fn app_main() {
     let mut tick: u32 = 0;
     let mut frame: u32 = 0;
     let mut shares_accepted: u64 = 0;
+    let mut shares_rejected: u64 = 0;
     let mut best_diff: f64 = 0.0;
     let mut current_diff: f64 = 512.0;
 
+    let mut base_freq_mhz: f32 = DEFAULT_ASIC_FREQ_MHZ as f32;
+    let mut target_vcore_mv: u16 = DEFAULT_VCORE_MV;
+    let mut paused: bool = false;
+    let mut hw_errors: u32 = 0;
+
     let mut chip_shares: [u32; 4] = [0; 4];
-    let mut window_chip_hits: [u32; 4] = [0; 4];
-    let mut chip_hashrates_ghs: [f32; 4] = [0.0; 4];
+    let mut hr_window = ChainHashrateWindow::new();
+    let mut chip_tuner = ChipTuneEngine::new();
     let mut window_start = Instant::now();
     let mut last_series_push = Instant::now();
 
@@ -470,15 +587,116 @@ fn app_main() {
         prev_btn1_low = b1_low;
         prev_btn2_low = b2_low;
 
-        // Live Stratum connect / reload when requested via dashboard PATCH /api/v0/pool or reconnect backoff.
-        let pool_dirty = telemetry
-            .lock()
-            .map(|mut g| {
-                let dirty = g.pool_dirty;
+        // Consume dashboard control flags (pool update, pause/resume, manual tuning, autotuner reset).
+        let (pool_dirty, pause_req, manual_req, tuner_dirty, preset, ui_theme, fan_auto, fan_manual_pct, fan_curve) =
+            if let Ok(mut g) = telemetry.lock() {
+                let p_dirty = g.pool_dirty;
                 g.pool_dirty = false;
-                dirty
-            })
-            .unwrap_or(false);
+                let p_req = g.pause_dirty.take();
+                let m_req = g.pending_manual_tune.take();
+                let t_dirty = g.tuner.dirty;
+                g.tuner.dirty = false;
+                (
+                    p_dirty,
+                    p_req,
+                    m_req,
+                    t_dirty,
+                    g.psu_preset,
+                    g.ui_theme,
+                    g.fan_auto,
+                    g.fan_manual_pct,
+                    g.fan_curve.clone(),
+                )
+            } else {
+                (
+                    false,
+                    None,
+                    None,
+                    false,
+                    "stock",
+                    initial_theme,
+                    true,
+                    DEFAULT_FAN_DUTY_PCT,
+                    vec![(40.0, 35), (55.0, 55), (68.0, 80), (75.0, 100)],
+                )
+            };
+
+        if let Some(want_pause) = pause_req {
+            if want_pause && !paused {
+                paused = true;
+                if let Some(chain) = asic.as_mut() {
+                    chain.hold_reset_low();
+                }
+                hr_window.reset();
+                job_slots = Default::default();
+                log::info!("Miner paused via API");
+            } else if !want_pause && paused && !fault_latched {
+                paused = false;
+                hr_window.reset();
+                if let Some(chain) = asic.as_mut() {
+                    match chain.reset_and_init(base_freq_mhz.round() as u16) {
+                        Ok(cnt) if cnt == 4 => {
+                            detected_chips = cnt;
+                            log::info!("BM1370 4/4 chips re-initialized on resume");
+                        }
+                        Ok(cnt) => {
+                            detected_chips = cnt;
+                            log::error!("BM1370 resume enumeration mismatch: detected {cnt}/4 chips");
+                        }
+                        Err(e) => {
+                            detected_chips = 0;
+                            log::error!("BM1370 resume reset_and_init failed: {e:?}");
+                        }
+                    }
+                    let offsets = chip_tuner.offsets_mhz();
+                    for (idx, &off) in offsets.iter().enumerate() {
+                        if off.abs() >= 0.5 {
+                            let _ = chain.set_chip_frequency(idx as u8, base_freq_mhz + off);
+                        }
+                    }
+                }
+                if let (Some(client), Some(job)) = (stratum.as_mut(), latest_notify.as_ref()) {
+                    dispatch_work(
+                        job,
+                        client,
+                        &mut extranonce2_counter,
+                        &mut job_slots,
+                        &mut next_slot,
+                        &mut latest_slot,
+                        asic.as_mut(),
+                    );
+                    last_work_dispatch = Instant::now();
+                    last_ntime_roll = Instant::now();
+                }
+                log::info!("Miner resumed via API");
+            }
+        }
+
+        if let Some((req_freq, req_mv)) = manual_req {
+            if !fault_latched && !paused {
+                let prev_f = base_freq_mhz;
+                let prev_mv = target_vcore_mv;
+                chip_tuner.reset();
+                apply_freq_and_vcore(
+                    &mut asic,
+                    &mut i2c,
+                    &mut base_freq_mhz,
+                    &mut target_vcore_mv,
+                    req_freq,
+                    req_mv,
+                    &[0.0; 4],
+                );
+                hr_window.reset();
+                log::info!(
+                    "Manual tuning applied: {prev_f:.1}->{base_freq_mhz:.1} MHz @ {prev_mv}->{target_vcore_mv} mV"
+                );
+            }
+        }
+
+        if tuner_dirty {
+            chip_tuner.reset();
+            last_autotune_tick = Instant::now();
+        }
 
         if pool_dirty {
             cfg = load_config_nvs(&nvs);
@@ -537,7 +755,7 @@ fn app_main() {
             }
         }
 
-        // Poll Stratum JSON-RPC events and feed work to BM1370 chain (gated by !fault_latched).
+        // Poll Stratum JSON-RPC events and feed work to BM1370 chain (gated by !fault_latched && !paused).
         if let Some(client) = stratum.as_mut() {
             let mut drop_client = false;
             for _ in 0..8 {
@@ -549,7 +767,7 @@ fn app_main() {
                             client.extranonce1,
                             client.extranonce2_size
                         );
-                        if !fault_latched {
+                        if !fault_latched && !paused {
                             if let Some(job) = latest_notify.as_ref() {
                                 dispatch_work(
                                     job,
@@ -561,6 +779,7 @@ fn app_main() {
                                     asic.as_mut(),
                                 );
                                 last_work_dispatch = Instant::now();
+                                last_ntime_roll = Instant::now();
                             }
                         }
                     }
@@ -568,7 +787,7 @@ fn app_main() {
                         if job.clean_jobs {
                             job_slots = Default::default();
                         }
-                        if !fault_latched && (stratum_subscribed || !client.extranonce1.is_empty()) {
+                        if !fault_latched && !paused && (stratum_subscribed || !client.extranonce1.is_empty()) {
                             dispatch_work(
                                 &job,
                                 client,
@@ -579,6 +798,7 @@ fn app_main() {
                                 asic.as_mut(),
                             );
                             last_work_dispatch = Instant::now();
+                            last_ntime_roll = Instant::now();
                         }
                         latest_notify = Some(job);
                     }
@@ -592,6 +812,7 @@ fn app_main() {
                         if accepted && id > auth_req_id {
                             shares_accepted = shares_accepted.saturating_add(1);
                         } else if !accepted && id > auth_req_id {
+                            shares_rejected = shares_rejected.saturating_add(1);
                             log::warn!("Stratum rejected share id={id}");
                         }
                     }
@@ -607,20 +828,32 @@ fn app_main() {
 
             if !drop_client
                 && !fault_latched
+                && !paused
                 && (stratum_subscribed || !client.extranonce1.is_empty())
-                && last_work_dispatch.elapsed() >= Duration::from_secs(WORK_ROTATE_INTERVAL_S)
             {
-                if let Some(job) = latest_notify.as_ref() {
-                    dispatch_work(
-                        job,
-                        client,
-                        &mut extranonce2_counter,
+                if last_work_dispatch.elapsed() >= Duration::from_secs(WORK_ROTATE_INTERVAL_S) {
+                    if let Some(job) = latest_notify.as_ref() {
+                        dispatch_work(
+                            job,
+                            client,
+                            &mut extranonce2_counter,
+                            &mut job_slots,
+                            &mut next_slot,
+                            &mut latest_slot,
+                            asic.as_mut(),
+                        );
+                        last_work_dispatch = Instant::now();
+                        last_ntime_roll = Instant::now();
+                    }
+                } else if last_ntime_roll.elapsed() >= Duration::from_secs(NTIME_ROLL_INTERVAL_S) {
+                    if roll_ntime_work(
                         &mut job_slots,
                         &mut next_slot,
                         &mut latest_slot,
                         asic.as_mut(),
-                    );
-                    last_work_dispatch = Instant::now();
+                    ) {
+                        last_ntime_roll = Instant::now();
+                    }
                 }
             }
 
@@ -630,67 +863,73 @@ fn app_main() {
             }
         }
 
-        // Poll BM1370 nonces, verify share difficulty, attribute per-chip hashrate, and submit qualifying shares.
-        if let Some(chain) = asic.as_mut() {
-            while let Some(hit) = chain.poll_nonce() {
-                let chip_idx = (hit.chip_index as usize) & 3;
-                window_chip_hits[chip_idx] = window_chip_hits[chip_idx].saturating_add(1);
-                chip_shares[chip_idx] = chip_shares[chip_idx].saturating_add(1);
+        // Poll BM1370 nonces, verify share difficulty, update 120s sliding window, and submit shares.
+        if !paused && !fault_latched {
+            if let Some(chain) = asic.as_mut() {
+                while let Some(hit) = chain.poll_nonce() {
+                    let chip_idx = (hit.chip_index as usize) & 3;
+                    let slot_idx = ((hit.job_id >> 4) & 0x0F) as usize;
+                    let active_opt = job_slots[slot_idx]
+                        .as_ref()
+                        .or_else(|| job_slots[latest_slot].as_ref());
 
-                let slot_idx = ((hit.job_id >> 4) & 0x0F) as usize;
-                let active_opt = job_slots[slot_idx]
-                    .as_ref()
-                    .or_else(|| job_slots[latest_slot].as_ref());
-
-                if let Some(active) = active_opt {
-                    let full_version = active.version | ((hit.version_bits as u32) << 13);
-                    let share_diff = header_difficulty(
-                        full_version,
-                        &active.prev_internal,
-                        &active.merkle_internal,
-                        active.ntime,
-                        active.nbits,
-                        hit.nonce,
-                    );
-                    if share_diff.is_finite() && share_diff > best_diff {
-                        best_diff = share_diff;
-                    }
-                    if share_diff >= current_diff {
-                        if let Some(client) = stratum.as_mut() {
-                            let nonce_hex = format!("{:08x}", hit.nonce);
-                            let vb_hex = if client.version_rolling || hit.version_bits != 0 {
-                                Some(format!("{:08x}", (hit.version_bits as u32) << 13))
-                            } else {
-                                None
-                            };
-                            if let Err(e) = client.submit(
-                                &cfg.pool_user,
-                                &active.job.job_id,
-                                &active.en2_hex,
-                                &active.job.ntime,
-                                &nonce_hex,
-                                vb_hex.as_deref(),
-                            ) {
-                                log::warn!("Stratum submit failed: {e:?}");
+                    if let Some(active) = active_opt {
+                        let full_version = active.version | ((hit.version_bits as u32) << 13);
+                        let share_diff = header_difficulty(
+                            full_version,
+                            &active.prev_internal,
+                            &active.merkle_internal,
+                            active.ntime,
+                            active.nbits,
+                            hit.nonce,
+                        );
+                        if share_diff.is_finite() && share_diff >= 128.0 {
+                            hr_window.record_valid(chip_idx);
+                            chip_shares[chip_idx] = chip_shares[chip_idx].saturating_add(1);
+                            if share_diff > best_diff {
+                                best_diff = share_diff;
                             }
+                            if share_diff >= current_diff {
+                                if let Some(client) = stratum.as_mut() {
+                                    let nonce_hex = format!("{:08x}", hit.nonce);
+                                    let vb_hex = if client.version_rolling || hit.version_bits != 0 {
+                                        Some(format!("{:08x}", (hit.version_bits as u32) << 13))
+                                    } else {
+                                        None
+                                    };
+                                    if let Err(e) = client.submit(
+                                        &cfg.pool_user,
+                                        &active.job.job_id,
+                                        &active.en2_hex,
+                                        &active.job.ntime,
+                                        &nonce_hex,
+                                        vb_hex.as_deref(),
+                                    ) {
+                                        log::warn!("Stratum submit failed: {e:?}");
+                                    }
+                                }
+                            }
+                        } else {
+                            hr_window.record_error(chip_idx);
+                            hw_errors = hw_errors.saturating_add(1);
                         }
+                    } else {
+                        hr_window.record_error(chip_idx);
+                        hw_errors = hw_errors.saturating_add(1);
                     }
                 }
             }
         }
 
-        // Smooth 1-second EMA window for per-chip and total GH/s from ASIC_TICKET_DIFF.
-        let win_secs = window_start.elapsed().as_secs_f32();
-        if win_secs >= 1.0 {
-            for i in 0..4 {
-                let inst_ghs =
-                    (window_chip_hits[i] as f32) * ASIC_TICKET_DIFF * 4.294_967_3 / win_secs;
-                chip_hashrates_ghs[i] = chip_hashrates_ghs[i] * 0.70 + inst_ghs * 0.30;
-                window_chip_hits[i] = 0;
+        // Commit 1-second slice to 120-second sliding-window estimator.
+        if window_start.elapsed() >= Duration::from_secs(1) {
+            if !paused {
+                hr_window.commit_second();
             }
             window_start = Instant::now();
         }
-        let hashrate_ghs: f32 = chip_hashrates_ghs.iter().sum();
+        let chip_hashrates_ghs = hr_window.chip_ghs;
+        let hashrate_ghs: f32 = hr_window.total_ghs();
 
         let max_chip_temp_c = chip_temps
             .iter()
@@ -719,16 +958,10 @@ fn app_main() {
             last_series_push = Instant::now();
         }
 
-        let (preset, ui_theme) = if let Ok(guard) = telemetry.lock() {
-            (guard.psu_preset, guard.ui_theme)
-        } else {
-            ("stock", initial_theme)
-        };
-
         // Fail-closed thermal / power cutoff & dynamic fan curve (~4 Hz).
+        let eff_ceiling_w = power_config_for_preset(preset).effective_ceiling_w(vin_v);
         if tick % SENSOR_POLL_TICKS == 0 {
             let warmup_done = start_time.elapsed().as_secs() >= 5;
-            let eff_ceiling_w = power_config_for_preset(preset).effective_ceiling_w(vin_v);
             if !fault_latched {
                 if let Some(reason) = evaluate_safety_cutoff(
                     warmup_done,
@@ -752,7 +985,18 @@ fn app_main() {
                     fault_reason = Some(String::from(reason));
                 }
             }
-            let target_fan = compute_fan_duty_pct(max_chip_temp_c, vr_temp_opt, fault_latched);
+            let thermal_emergency = fault_latched
+                || max_chip_temp_c.is_none_or(|t| !t.is_finite() || t >= 75.0)
+                || vr_temp_opt.is_none_or(|v| !v.is_finite() || v >= 80.0);
+            let target_fan = if thermal_emergency {
+                let _ = compute_fan_duty_pct(max_chip_temp_c, vr_temp_opt, fault_latched);
+                100
+            } else if !fan_auto {
+                fan_manual_pct.min(100)
+            } else {
+                let ctrl_temp = max_chip_temp_c.unwrap_or(80.0);
+                eval_fan_curve_pct(&fan_curve, ctrl_temp)
+            };
             if target_fan != fan_pct {
                 fan_pct = target_fan;
                 if let Some(bus) = i2c.as_mut() {
@@ -761,9 +1005,206 @@ fn app_main() {
             }
         }
 
+        // Embedded auto-tuner cycle (every 15 seconds when enabled and actively mining).
+        let uptime_s = start_time.elapsed().as_secs();
+        if last_autotune_tick.elapsed() >= Duration::from_secs(AUTOTUNE_INTERVAL_S) {
+            last_autotune_tick = Instant::now();
+            if !fault_latched && !paused {
+                let mut tuner_snap = telemetry.lock().ok().map(|g| g.tuner.clone());
+                if let Some(mut tu) = tuner_snap.take() {
+                    if tu.enabled {
+                        let hr_ths = hashrate_ghs / 1000.0;
+                        let eff_jth_now = if hr_ths > 0.1 && pin_w > 1.0 {
+                            pin_w / hr_ths
+                        } else {
+                            999.0
+                        };
+                        let max_t = max_chip_temp_c.unwrap_or(avg_chip_temp_c);
+                        let vr_t = vr_temp_opt.unwrap_or(0.0);
+                        let mut event_msg: Option<String> = None;
+
+                        if tu.avg_ticks < tu.avg_needed {
+                            tu.avg_ticks += 1;
+                            tu.phase = String::from("warmup");
+                            tu.per_chip_phase = String::from("waiting");
+                            if tu.avg_ticks == 1 {
+                                event_msg = Some(format!(
+                                    "Warmup sampling ({}/{})",
+                                    tu.avg_ticks, tu.avg_needed
+                                ));
+                            }
+                        } else {
+                            if hr_ths >= 0.3 && pin_w > 1.0 {
+                                let better_eff = tu
+                                    .best_j_th
+                                    .is_none_or(|b| eff_jth_now < b && (tu.profile != "max_hash"));
+                                let better_hash = tu.profile == "max_hash"
+                                    && tu.best_j_th.is_none_or(|b| eff_jth_now <= b * 1.05);
+                                if better_eff || better_hash {
+                                    tu.best_freq_mhz = Some(base_freq_mhz);
+                                    tu.best_vcore_mv = Some(target_vcore_mv);
+                                    tu.best_j_th = Some(eff_jth_now);
+                                }
+                            }
+
+                            let (goal_f, goal_mv, prof_cap_w) = match tu.profile.as_str() {
+                                "quiet" => (400.0f32, 1100u16, 90.0f32),
+                                "efficient" => (450.0, 1120, 110.0),
+                                "max_hash" => (575.0, 1200, eff_ceiling_w),
+                                _ => (512.5, 1150, 144.0),
+                            };
+                            let cap_w = prof_cap_w.min(eff_ceiling_w * 0.96);
+                            let safe_cool = max_t < TEMP_HOT_C && vr_t < VR_TEMP_LIMIT_C - 15.0;
+                            let low_err = hr_window.board_err_pct <= 2.0;
+
+                            let mut next_f = base_freq_mhz;
+                            let mut next_mv = target_vcore_mv;
+                            let mut action_desc = "holding";
+
+                            if pin_w > cap_w || max_t >= TEMP_HOT_C || vr_t >= VR_TEMP_LIMIT_C - 15.0 {
+                                next_f = (base_freq_mhz - 12.5).max(300.0);
+                                next_mv = target_vcore_mv;
+                                tu.phase = String::from("throttling");
+                                action_desc = "thermal/power backoff";
+                            } else if !low_err {
+                                next_f = (base_freq_mhz - 12.5).max(300.0);
+                                next_mv = target_vcore_mv.max(1150);
+                                tu.phase = String::from("throttling");
+                                action_desc = "hw-error backoff";
+                            } else if let (Some(axis), Some(val)) =
+                                (tu.target_axis.as_deref(), tu.target_value)
+                            {
+                                let (cur_v, tol) = if axis == "hashrate" {
+                                    (hr_ths, (val * 0.02).max(0.08))
+                                } else {
+                                    (pin_w, (val * 0.02).max(2.0))
+                                };
+                                let diff = cur_v - val;
+                                if diff > tol {
+                                    next_f = (base_freq_mhz - 12.5).max(300.0);
+                                    tu.phase = String::from("seeking");
+                                    action_desc = "trimming clock to target";
+                                } else if diff < -tol && pin_w < cap_w * 0.96 && safe_cool {
+                                    next_f = (base_freq_mhz + 12.5).min(575.0);
+                                    next_mv = if next_f > 525.0 { 1180 } else { 1150 };
+                                    tu.phase = String::from("climbing");
+                                    action_desc = "climbing toward target";
+                                } else {
+                                    tu.phase = String::from(if tu.continuous { "tracking" } else { "holding" });
+                                    if hr_window.board_err_pct < 0.5 && target_vcore_mv > 1090 {
+                                        next_mv = target_vcore_mv - 10;
+                                        action_desc = "undervolt trim (-10 mV)";
+                                    }
+                                }
+                            } else if (tu.continuous || tu.phase != "holding") && safe_cool {
+                                if base_freq_mhz + 6.0 < goal_f && pin_w < cap_w * 0.93 && max_t < tu.fan_target_c {
+                                    next_f = (base_freq_mhz + 12.5).min(goal_f);
+                                    next_mv = goal_mv;
+                                    tu.phase = String::from("climbing");
+                                    action_desc = "climbing (+12.5 MHz)";
+                                } else if base_freq_mhz - 6.0 > goal_f {
+                                    next_f = (base_freq_mhz - 12.5).max(goal_f);
+                                    next_mv = goal_mv;
+                                    tu.phase = String::from("seeking");
+                                    action_desc = "stepping down (-12.5 MHz)";
+                                } else {
+                                    next_mv = goal_mv;
+                                    tu.phase = String::from(if tu.continuous { "tracking" } else { "holding" });
+                                    if tu.phase != "holding" {
+                                        action_desc = "settled in profile band";
+                                    }
+                                }
+                            }
+
+                            let prev_f = base_freq_mhz;
+                            let prev_mv = target_vcore_mv;
+                            let cur_offsets = chip_tuner.offsets_mhz();
+                            if (next_f - prev_f).abs() >= 0.5 || next_mv != prev_mv {
+                                apply_freq_and_vcore(
+                                    &mut asic,
+                                    &mut i2c,
+                                    &mut base_freq_mhz,
+                                    &mut target_vcore_mv,
+                                    next_f,
+                                    next_mv,
+                                    &cur_offsets,
+                                );
+                                hr_window.reset();
+                                event_msg = Some(format!(
+                                    "{}: {:.0} MHz @ {} mV ({action_desc})",
+                                    tu.profile, base_freq_mhz, target_vcore_mv
+                                ));
+                            }
+
+                            // Stage-2 per-chip PLL optimization when all 4 die temps are valid.
+                            if let [Some(t0), Some(t1), Some(t2), Some(t3)] = chip_temps {
+                                let inp = TuneInput {
+                                    chip_temps_c: [t0, t1, t2, t3],
+                                    chip_hashrates_ghs,
+                                    chip_error_pct: hr_window.chip_err_pct,
+                                    pin_w,
+                                    effective_ceiling_w: cap_w,
+                                    vr_temp_c: vr_t,
+                                };
+                                let old_offsets = chip_tuner.offsets_mhz();
+                                let out = chip_tuner.step(&inp);
+                                tu.per_chip_phase = String::from("optimizing");
+                                let mut changed = Vec::new();
+                                for idx in 0..4 {
+                                    if (out.offsets_mhz[idx] - old_offsets[idx]).abs() >= 0.5 {
+                                        if let Some(chain) = asic.as_mut() {
+                                            let _ = chain.set_chip_frequency(
+                                                idx as u8,
+                                                base_freq_mhz + out.offsets_mhz[idx],
+                                            );
+                                        }
+                                        changed.push(format!("c{idx}:{:+.1}", out.offsets_mhz[idx]));
+                                    }
+                                }
+                                if !changed.is_empty() {
+                                    let desc = changed.join(" ");
+                                    tu.per_chip_last_event = Some(desc.clone());
+                                    if event_msg.is_none() {
+                                        event_msg = Some(format!("Per-chip PLL: {desc}"));
+                                    }
+                                }
+                            }
+                        }
+
+                        if let Some(msg) = event_msg {
+                            tu.events.push(TunerLogEntry {
+                                created_uptime_s: uptime_s,
+                                frequency_mhz: base_freq_mhz,
+                                core_voltage_mv: target_vcore_mv,
+                                power_w: pin_w,
+                                hashrate_ths: hr_ths,
+                                efficiency_j_th: eff_jth_now,
+                                asic_temp_c: max_t,
+                                message: msg,
+                            });
+                            if tu.events.len() > MAX_TUNER_EVENTS {
+                                let excess = tu.events.len() - MAX_TUNER_EVENTS;
+                                tu.events.drain(0..excess);
+                            }
+                        }
+
+                        if let Ok(mut guard) = telemetry.lock() {
+                            if !guard.tuner.dirty {
+                                guard.tuner = tu;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if let Ok(mut guard) = telemetry.lock() {
             guard.chip_hashrates_ghs = chip_hashrates_ghs;
             guard.chip_shares = chip_shares;
+            guard.chip_offsets_mhz = chip_tuner.offsets_mhz();
+            guard.chip_error_pct = hr_window.chip_err_pct;
+            guard.fail_rate_pct = hr_window.board_err_pct;
+            guard.hw_errors = hw_errors;
             guard.chip_temps_c = chip_temps;
             guard.asic_temp_c = avg_chip_temp_c;
             guard.vr_temp_c = vr_temp_opt.unwrap_or(0.0);
@@ -772,15 +1213,18 @@ fn app_main() {
             guard.iout_a = iout_a;
             guard.pin_w = pin_w;
             guard.vcore_mv = vcore_mv;
+            guard.target_vcore_mv = target_vcore_mv;
             guard.chip_count = detected_chips;
             guard.fault_reason = fault_reason.clone();
-            guard.freq_mhz = DEFAULT_ASIC_FREQ_MHZ as f32;
+            guard.freq_mhz = base_freq_mhz;
             guard.fan_rpm = fan_rpms;
             guard.fan_pct = fan_pct;
+            guard.paused = paused;
             guard.shares_accepted = shares_accepted;
+            guard.shares_rejected = shares_rejected;
             guard.best_diff = best_diff;
             guard.pool_diff = current_diff;
-            guard.uptime_s = start_time.elapsed().as_secs();
+            guard.uptime_s = uptime_s;
             guard.pool_connected = stratum.is_some();
             guard.hashrate_ghs = hashrate_ghs;
             if push_series {
