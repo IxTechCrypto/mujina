@@ -16,8 +16,9 @@ use mujina_esp32::i2c_bus::NerdqxI2c;
 use mujina_esp32::lcd_driver::{rgb565, St7789Panel};
 use mujina_esp32::lcd_hud::{Screen, UiTheme};
 use mujina_esp32::net_web::{
-    connect_wifi, load_config_nvs, new_shared_telemetry, save_config_nvs, start_http_server,
-    StratumClient, StratumEvent, StratumJob, FALLBACK_AP_SSID,
+    connect_wifi, load_config_nvs, new_shared_telemetry, save_config_nvs,
+    start_captive_dns_server, start_http_server, StratumClient, StratumEvent, StratumJob,
+    FALLBACK_AP_SSID,
 };
 use mujina_esp32::qr_code::QrMatrix;
 
@@ -208,6 +209,10 @@ fn app_main() {
             None
         }
     };
+
+    if wifi_ok && is_ap_mode {
+        start_captive_dns_server();
+    }
 
     // 6. Precompute QR matrices for fast front-screen rendering.
     let wifi_qr_payload = format!("WIFI:T:nopass;S:{active_ssid};;");

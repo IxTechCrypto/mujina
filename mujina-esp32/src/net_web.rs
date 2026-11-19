@@ -2,9 +2,11 @@
 
 use std::fmt::Write as FmtWrite;
 use std::io::{self, BufRead, BufReader, Write as IoWrite};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+pub use crate::captive_dns::build_captive_dns_reply;
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
@@ -217,14 +219,44 @@ pub fn connect_wifi(
     Ok((wifi, ip, true, String::from(FALLBACK_AP_SSID)))
 }
 
+/// Start a lightweight UDP port 53 DNS responder that resolves every `A`/`ANY` query
+/// to `192.168.71.1` so phones trigger captive-portal popup automatically in SoftAP mode.
+pub fn start_captive_dns_server() {
+    let sock = match UdpSocket::bind("0.0.0.0:53") {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("Captive portal DNS failed to bind 0.0.0.0:53: {e:?}");
+            return;
+        }
+    };
+    log::info!("Captive portal DNS server listening on 0.0.0.0:53 -> {AP_MODE_IP}");
+
+    let _ = std::thread::Builder::new()
+        .name(String::from("captive_dns"))
+        .stack_size(8192)
+        .spawn(move || {
+            let mut buf = [0u8; 512];
+            loop {
+                let Ok((n, src)) = sock.recv_from(&mut buf) else {
+                    continue;
+                };
+                if let Some(reply) = build_captive_dns_reply(&buf[..n], [192, 168, 71, 1]) {
+                    let _ = sock.send_to(&reply, src);
+                }
+            }
+        });
+}
+
 /// Start the embedded HTTP server exposing Mujina v0 API endpoints, setup provisioning,
-/// and a compact status page.
+/// captive portal probe handlers, and a compact status page.
 pub fn start_http_server(
     telemetry: SharedTelemetry,
     nvs: EspDefaultNvsPartition,
 ) -> Result<EspHttpServer<'static>, EspError> {
     let http_cfg = HttpConfig {
         stack_size: 16384,
+        max_uri_handlers: 24,
+        uri_match_wildcard: true,
         ..Default::default()
     };
     let mut server = EspHttpServer::new(&http_cfg).map_err(|e| e.0)?;
@@ -376,14 +408,14 @@ pub fn start_http_server(
         Ok(())
     })?;
 
-    let t_root = telemetry;
-    let nvs_root = nvs;
+    let t_root = Arc::clone(&telemetry);
+    let nvs_root = nvs.clone();
     server.fn_handler::<EspIOError, _>("/", Method::Get, move |req| {
         let snap = t_root
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default();
-        let body = if snap.ip_addr == AP_MODE_IP {
+        let body = if snap.is_ap_mode || snap.ip_addr == AP_MODE_IP {
             let cfg = load_config_nvs(&nvs_root);
             render_setup_html(&cfg)
         } else {
@@ -413,6 +445,81 @@ pub fn start_http_server(
             &[("Content-Type", "text/html; charset=utf-8")],
         )?;
         resp.write_all(body.as_bytes())?;
+        Ok(())
+    })?;
+
+    // Apple iOS / macOS captive portal probes -> serve setup HTML directly (200 OK)
+    for path in ["/hotspot-detect.html", "/library/test/success.html"] {
+        let nvs_probe = nvs.clone();
+        server.fn_handler::<EspIOError, _>(path, Method::Get, move |req| {
+            let cfg = load_config_nvs(&nvs_probe);
+            let body = render_setup_html(&cfg);
+            let mut resp = req.into_response(
+                200,
+                Some("OK"),
+                &[
+                    ("Content-Type", "text/html; charset=utf-8"),
+                    ("Cache-Control", "no-store"),
+                ],
+            )?;
+            resp.write_all(body.as_bytes())?;
+            Ok(())
+        })?;
+    }
+
+    // Android / Windows / Firefox captive portal probes -> 302 redirect to setup UI
+    for path in [
+        "/generate_204",
+        "/gen_204",
+        "/connecttest.txt",
+        "/ncsi.txt",
+        "/redirect",
+        "/canonical.html",
+        "/success.txt",
+    ] {
+        let nvs_probe = nvs.clone();
+        server.fn_handler::<EspIOError, _>(path, Method::Get, move |req| {
+            let cfg = load_config_nvs(&nvs_probe);
+            let body = render_setup_html(&cfg);
+            let mut resp = req.into_response(
+                302,
+                Some("Found"),
+                &[
+                    ("Location", "http://192.168.71.1/setup"),
+                    ("Content-Type", "text/html; charset=utf-8"),
+                    ("Cache-Control", "no-store"),
+                ],
+            )?;
+            resp.write_all(body.as_bytes())?;
+            Ok(())
+        })?;
+    }
+
+    // Wildcard catch-all in SoftAP mode -> serve setup HTML for any arbitrary URL
+    let t_wild = telemetry;
+    let nvs_wild = nvs;
+    server.fn_handler::<EspIOError, _>("/*", Method::Get, move |req| {
+        let is_ap = t_wild
+            .lock()
+            .map(|g| g.is_ap_mode || g.ip_addr == AP_MODE_IP)
+            .unwrap_or(true);
+        if is_ap {
+            let cfg = load_config_nvs(&nvs_wild);
+            let body = render_setup_html(&cfg);
+            let mut resp = req.into_response(
+                200,
+                Some("OK"),
+                &[("Content-Type", "text/html; charset=utf-8")],
+            )?;
+            resp.write_all(body.as_bytes())?;
+        } else {
+            let mut resp = req.into_response(
+                404,
+                Some("Not Found"),
+                &[("Content-Type", "text/plain")],
+            )?;
+            resp.write_all(b"Not Found")?;
+        }
         Ok(())
     })?;
 

@@ -2,6 +2,8 @@
 #![cfg_attr(not(any(test, feature = "esp32s3")), no_std)]
 
 pub mod bm1370;
+#[cfg(any(test, feature = "esp32s3"))]
+pub mod captive_dns;
 pub mod chip_tuner;
 #[cfg(feature = "esp32s3")]
 pub mod hud_render;
