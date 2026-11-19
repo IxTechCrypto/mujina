@@ -397,7 +397,7 @@ impl Default for LiveTelemetry {
             fan_vr_pct: 60,
             fan_auto: true,
             fan_manual_pct: 25,
-            fan_curve: vec![(50.0, 25), (58.0, 25), (61.0, 45), (65.0, 75), (72.0, 100)],
+            fan_curve: vec![(50.0, 30), (58.0, 50), (60.0, 80), (62.0, 100)],
             psu_preset: "stock",
             psu_budget_w: 144.0,
             ip_addr: String::from(AP_MODE_IP),
@@ -1575,7 +1575,9 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
          \"firmware\":{{\"name\":\"mujina-esp32\",\"version\":\"5.1.0\"}},\
          \"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},\
          \"power\":{{\"shared_rail\":true,\"ceiling_w\":null,\"psu_contract_w\":{:.1}}},\
-         \"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"chips\":{},\"chip_count\":{},\
+         \"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"family\":\"nerdqx\",\"chips\":{},\"chip_count\":{},\
+         \"limits\":{{\"freq_mhz\":[{},{}],\"core_mv\":[{},{}],\"die_target_c\":[58,61],\
+         \"fan_min_pct\":{{\"vr\":{},\"asic\":{}}}}},\"profiles\":{},\
          \"caps\":{{\"chip_grid\":\"per_chip\",\"temps\":[\"asic\",\"vr\"],\
          \"fan\":\"board\",\"fan_curve\":true,\
          \"tuner\":\"/api/v0/boards/nerdqx/autotune\",\
@@ -1589,8 +1591,26 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
         t.free_psram_kb,
         t.psu_budget_w,
         t.chip_count,
-        t.chip_count
+        t.chip_count,
+        crate::chip_tuner::MIN_BASE_FREQ_MHZ as u32,
+        crate::chip_tuner::MAX_BASE_FREQ_MHZ as u32,
+        crate::chip_tuner::MIN_VCORE_MV,
+        crate::chip_tuner::MAX_VCORE_MV,
+        crate::chip_tuner::VR_FAN_MIN_PCT,
+        crate::chip_tuner::ASIC_FAN_MIN_PCT,
+        nerdqx_profiles_json()
     )
+}
+
+/// JSON array of the NerdQX tuner profiles (id, label, hint) for the dashboard.
+fn nerdqx_profiles_json() -> String {
+    let items: Vec<String> = crate::chip_tuner::NERDQX_PROFILES
+        .iter()
+        .map(|(id, label, hint)| {
+            format!("{{\"id\":\"{id}\",\"label\":\"{label}\",\"hint\":\"{hint}\"}}")
+        })
+        .collect();
+    format!("[{}]", items.join(","))
 }
 
 fn fmt_opt_json_str(opt: Option<&str>) -> String {
@@ -2827,6 +2847,11 @@ mod tests {
         assert!(sys.contains("\"fan_curve\":true"));
         assert!(sys.contains("\"psu_contract_w\":192.0"));
         assert!(sys.contains("\"ceiling_w\":null"));
+        assert!(sys.contains("\"family\":\"nerdqx\""));
+        assert!(sys.contains("\"freq_mhz\":[100,825]"));
+        assert!(sys.contains("\"core_mv\":[950,1280]"));
+        assert!(sys.contains("\"fan_min_pct\":{\"vr\":40,\"asic\":25}"));
+        assert!(sys.contains("\"id\":\"max_hash\",\"label\":\"Max hash\""));
 
         let data = format_dashboard_data_json(&t);
         assert!(data.contains("\"avg_fail_rate_pct\":1.25"));
@@ -2884,10 +2909,10 @@ mod tests {
         assert_eq!(eval_fan_curve_pct(&[(40.0, 0), (60.0, 80)], 30.0), 25);
 
         let def_t = LiveTelemetry::default();
-        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 50.0), 25);
-        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 58.0), 25);
-        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 61.0), 45);
-        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 65.0), 75);
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 50.0), 30);
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 58.0), 50);
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 60.0), 80);
+        assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 62.0), 100);
         assert_eq!(eval_fan_curve_pct(&def_t.fan_curve, 72.0), 100);
         assert!((58.0..=61.0).contains(&def_t.tuner.fan_target_c));
         for prof in ["quiet", "efficient", "balanced", "max_hash"] {

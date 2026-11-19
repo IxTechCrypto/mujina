@@ -86,6 +86,26 @@ pub fn vr_fan_duty_pct(vr_temp_c: Option<f32>) -> u8 {
     (VR_FAN_MIN_PCT as f32 + (t - 45.0) / 25.0 * span).round() as u8
 }
 
+/// NerdQX (BM1370) tuner profiles as `(id, label, hint)`. The dashboard builds its profile
+/// list from these, so NerdQX never shows Nano 3S wording or targets.
+pub const NERDQX_PROFILES: [(&str, &str, &str); 5] = [
+    ("quiet", "Quiet", "400 MHz @ 1150 mV, 90 W cap, lowest fan noise"),
+    ("efficient", "Efficient", "450 MHz @ 1120 mV, 110 W cap, best J/TH"),
+    ("balanced", "Balanced", "512 MHz @ 1150 mV, capped by the PSU tier"),
+    ("max_hash", "Max hash", "Climbs toward 825 MHz while dies stay under 58-61 C and under the PSU tier"),
+    ("target", "Target (power / hashrate)", "Holds a power (W) or hashrate (TH/s) setpoint"),
+];
+
+/// Goal `(base MHz, core mV, power cap W)` for a NerdQX tuner profile.
+pub fn nerdqx_profile_goal(profile: &str, eff_ceiling_w: f32) -> (f32, u16, f32) {
+    match profile {
+        "quiet" => (400.0, 1100, 90.0),
+        "efficient" => (450.0, 1120, 110.0),
+        "max_hash" => (MAX_BASE_FREQ_MHZ, vcore_for_freq_mv(MAX_BASE_FREQ_MHZ), eff_ceiling_w),
+        _ => (512.5, 1150, eff_ceiling_w),
+    }
+}
+
 /// When the TMUX/TMP451 mux is not detected, clamp to a conservative operating point.
 pub fn tmux_safe_clamp(tmux_ok: bool, freq_mhz: f32, mv: u32) -> (f32, u32) {
     if tmux_ok {

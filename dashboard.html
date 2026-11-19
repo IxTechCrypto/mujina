@@ -1741,7 +1741,37 @@ function capsOf(name) {
 }
 function activeCaps() { return capsOf(activeName()); }
 function boardUrl(kind, name) { return '/api/v0/boards/' + enc(name) + '/' + kind; }
-function hasCeiling() { return !!(SYS && SYS.power && SYS.power.ceiling_w != null); }
+// Device family comes from the board itself ("nerdqx", "nano3s"); older firmware without it
+// falls back to the Nano-only power-ceiling marker.
+function boardFamily(name) {
+  const b = SYS && SYS.boards ? SYS.boards.find(x => x.name === (name || activeName())) : null;
+  if (b && b.family) return b.family;
+  return (SYS && SYS.power && SYS.power.ceiling_w != null) ? 'nano3s' : 'generic';
+}
+function boardInfo(name) {
+  return SYS && SYS.boards ? (SYS.boards.find(x => x.name === (name || activeName())) || null) : null;
+}
+function hasCeiling() { return boardFamily() === 'nano3s'; }
+const STATIC_PROFILES = [['off','Off'],['quiet','Quiet'],['efficient','Efficient'],['balanced','Balanced'],['max_hash','Max hash'],['target','Target (power / hashrate)']];
+// Profile list per device: the board declares its own (NerdQX); others keep the static Nano/host list.
+function syncProfileOptions() {
+  const sel = $('ownProfile');
+  if (!sel) return;
+  const info = boardInfo();
+  const list = [['off','Off']].concat(info && info.profiles && info.profiles.length
+    ? info.profiles.map(p => [p.id, p.label, p.hint]) : STATIC_PROFILES.slice(1));
+  const key = list.map(p => p[0] + ':' + p[1]).join(',');
+  if (sel.dataset.profileKey === key) return;
+  const cur = sel.value;
+  sel.dataset.profileKey = key;
+  sel.innerHTML = '';
+  for (const [v, label, hint] of list) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = label; if (hint) o.title = hint;
+    sel.appendChild(o);
+  }
+  if (list.some(p => p[0] === cur)) sel.value = cur;
+}
 
 async function loadSystem() {
   try {
@@ -1840,8 +1870,12 @@ function applyBoardCaps() {
   show('manualSection', manual);
   show('tuningNone', !!SYS && !tuner && !manual);
   const nano = hasCeiling();
-  show('tunePresetRow', nano); show('tunePowerRow', nano); $('tuneFreq').min = nano ? 100 : 50; $('tuneFreq').max = nano ? 520 : 1200;
-  $('tuneVolt').min = nano ? 3300 : 500; $('tuneVolt').max = nano ? 3912 : 1600;
+  show('tunePresetRow', nano); show('tunePowerRow', nano); const lim = (boardInfo(name) || {}).limits || null;
+  const fr = lim && lim.freq_mhz ? lim.freq_mhz : (nano ? [100, 520] : [50, 1200]);
+  const mv = lim && lim.core_mv ? lim.core_mv : (nano ? [3300, 3912] : [500, 1600]);
+  $('tuneFreq').min = fr[0]; $('tuneFreq').max = fr[1];
+  $('tuneVolt').min = mv[0]; $('tuneVolt').max = mv[1];
+  syncProfileOptions();
   const fan = caps ? caps.fan : 'none';
   show('fanSection', !!SYS && fan && fan !== 'none');
   $('fanNote').textContent = fan === 'harness'

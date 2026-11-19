@@ -11,7 +11,7 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
 use mujina_esp32::bm1370::{Bm1370Chain, ChainHashrateWindow};
 use mujina_esp32::chip_tuner::{
-    tmux_safe_clamp, vcore_for_freq_mv, vr_fan_duty_pct, ChipTuneEngine, ASIC_FAN_MIN_PCT, MAX_BASE_FREQ_MHZ,
+    nerdqx_profile_goal, tmux_safe_clamp, vcore_for_freq_mv, vr_fan_duty_pct, ChipTuneEngine, ASIC_FAN_MIN_PCT, MAX_BASE_FREQ_MHZ,
     MAX_VCORE_MV, MIN_BASE_FREQ_MHZ, MIN_VCORE_MV, START_FREQ_MHZ, START_MV, TuneInput, TEMP_HOT_C, TEMP_TARGET_C, VR_TEMP_LIMIT_C,
 };
 use mujina_esp32::hud_render::{draw_ap_qr_screen, draw_boot_splash, draw_main_hud, QrMode};
@@ -674,7 +674,7 @@ fn app_main() {
                     initial_theme,
                     true,
                     DEFAULT_FAN_DUTY_PCT,
-                    vec![(50.0, 25), (58.0, 25), (61.0, 45), (65.0, 75), (72.0, 100)],
+                    vec![(50.0, 30), (58.0, 50), (60.0, 80), (62.0, 100)],
                 )
             };
 
@@ -1190,12 +1190,8 @@ fn app_main() {
                                 }
                             }
 
-                            let (goal_f, goal_mv, prof_cap_w) = match tu.profile.as_str() {
-                                "quiet" => (400.0f32, 1100u16, 90.0f32),
-                                "efficient" => (450.0, 1120, 110.0),
-                                "max_hash" => (MAX_BASE_FREQ_MHZ, vcore_for_freq_mv(MAX_BASE_FREQ_MHZ), eff_ceiling_w),
-                                _ => (512.5, 1150, eff_ceiling_w),
-                            };
+                            let (goal_f, goal_mv, prof_cap_w) =
+                                nerdqx_profile_goal(tu.profile.as_str(), eff_ceiling_w);
                             let cap_w = prof_cap_w.min(eff_ceiling_w * 0.96);
                             // Max-hash walks the voltage curve with the clock; other profiles hold a fixed mV.
                             let mv_for = |f: f32| {

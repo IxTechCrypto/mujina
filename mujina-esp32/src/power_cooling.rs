@@ -1,4 +1,4 @@
-//! Power & cooling presets mirroring Avalon Nano 3S semantics.
+//! Power & cooling presets for the NerdQX (15 A stock fuse tiers, optional 20 A upgraded air / AiO tiers).
 
 /// 15 A stock fuse hard cap (W) and default.
 pub const STOCK_DEFAULT_W: f32 = 144.0;
