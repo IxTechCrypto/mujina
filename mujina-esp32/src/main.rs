@@ -16,13 +16,13 @@ use mujina_esp32::chip_tuner::{
 use mujina_esp32::hud_render::{draw_ap_qr_screen, draw_boot_splash, draw_main_hud, QrMode};
 use mujina_esp32::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use mujina_esp32::i2c_bus::NerdqxI2c;
-use mujina_esp32::lcd_driver::{rgb565, St7789Panel};
+use mujina_esp32::lcd_driver::{rgb565, DmaFramebuffer, St7789Panel};
 use mujina_esp32::lcd_hud::{Screen, UiTheme};
 use mujina_esp32::net_web::{
     compute_merkle_root, connect_wifi, eval_fan_curve_pct, hash_to_wire_words, header_difficulty,
-    load_config_nvs, new_shared_telemetry, save_config_nvs, start_captive_dns_server,
-    start_http_server, stratum_prevhash_to_internal, DeviceConfig, StratumClient, StratumEvent,
-    StratumJob, TunerLogEntry, FALLBACK_AP_SSID,
+    load_config_nvs, new_shared_telemetry, reset_reason_name, save_config_nvs,
+    start_captive_dns_server, start_http_server, stratum_prevhash_to_internal, DeviceConfig,
+    StratumClient, StratumEvent, StratumJob, TunerLogEntry, FALLBACK_AP_SSID,
 };
 use mujina_esp32::qr_code::QrMatrix;
 use mujina_esp32::power_cooling::{
@@ -39,12 +39,28 @@ const DEFAULT_FAN_DUTY_PCT: u8 = 25;
 const DEFAULT_ASIC_FREQ_MHZ: u16 = 495;
 const STRATUM_CONNECT_TIMEOUT_MS: u64 = 3000;
 const STRATUM_POLL_TIMEOUT_MS: u64 = 20;
+const STRATUM_WRITE_TIMEOUT_MS: u64 = 500;
 const STRATUM_RECONNECT_INTERVAL_S: u64 = 10;
+const STRATUM_IDLE_TIMEOUT_S: u64 = 180;
+const WIFI_RECONNECT_INTERVAL_S: u64 = 5;
+const MAX_NONCES_PER_TICK: usize = 64;
 const NTIME_ROLL_INTERVAL_S: u64 = 1;
 const WORK_ROTATE_INTERVAL_S: u64 = 20;
 const AUTOTUNE_INTERVAL_S: u64 = 15;
 const MAX_TUNER_EVENTS: usize = 16;
 const STRATUM_USER_AGENT: &str = "mujina-esp32/0.1";
+
+fn read_heap_kb() -> (u32, u32, u32) {
+    unsafe {
+        let int_caps = esp_idf_svc::sys::MALLOC_CAP_INTERNAL | esp_idf_svc::sys::MALLOC_CAP_8BIT;
+        let free_int = (esp_idf_svc::sys::heap_caps_get_free_size(int_caps) / 1024) as u32;
+        let min_int = (esp_idf_svc::sys::heap_caps_get_minimum_free_size(int_caps) / 1024) as u32;
+        let free_psram =
+            (esp_idf_svc::sys::heap_caps_get_free_size(esp_idf_svc::sys::MALLOC_CAP_SPIRAM) / 1024)
+                as u32;
+        (free_int, min_int, free_psram)
+    }
+}
 
 #[derive(Clone)]
 struct ActiveAsicJob {
@@ -88,6 +104,7 @@ fn connect_stratum_client(cfg: &DeviceConfig) -> Option<(StratumClient, u64)> {
         Ok(mut client) => {
             log::info!("Stratum connected to {pool_addr}");
             let _ = client.set_read_timeout(Duration::from_millis(STRATUM_POLL_TIMEOUT_MS));
+            let _ = client.set_write_timeout(Duration::from_millis(STRATUM_WRITE_TIMEOUT_MS));
             if let Err(e) = client.configure_version_rolling() {
                 log::warn!("Stratum configure failed: {e:?}");
             }
@@ -300,7 +317,12 @@ fn main() {
 }
 
 fn app_main() {
-    log::info!("mujina-esp32 starting on NerdQX (ESP32-S3)");
+    let reset_reason = reset_reason_name(unsafe { esp_idf_svc::sys::esp_reset_reason() } as u32);
+    let (init_int_kb, init_min_kb, init_psram_kb) = read_heap_kb();
+    log::info!(
+        "mujina-esp32 starting on NerdQX (ESP32-S3) reset_reason={reset_reason} \
+         heap_internal={init_int_kb}KiB (min={init_min_kb}KiB) psram={init_psram_kb}KiB"
+    );
 
     let peripherals = Peripherals::take().expect("failed to take ESP32-S3 peripherals");
     let sysloop = EspSystemEventLoop::take().expect("failed to take EspSystemEventLoop");
@@ -321,11 +343,17 @@ fn app_main() {
         }
     };
 
-    let mut fb = vec![rgb565(5, 6, 12); (LCD_WIDTH as usize) * (LCD_HEIGHT as usize)];
+    let fb_len = (LCD_WIDTH as usize) * (LCD_HEIGHT as usize);
+    let bg = rgb565(5, 6, 12);
+    let mut fbs = [
+        DmaFramebuffer::new(fb_len, bg),
+        DmaFramebuffer::new(fb_len, bg),
+    ];
     for frame in 0..BOOT_SPLASH_FRAMES {
-        draw_boot_splash(&mut fb, frame, BOOT_SPLASH_FRAMES, initial_theme);
+        let fb = fbs[(frame as usize) & 1].as_mut_slice();
+        draw_boot_splash(fb, frame, BOOT_SPLASH_FRAMES, initial_theme);
         if let Some(p) = panel.as_mut() {
-            let _ = p.draw_full(&fb);
+            let _ = p.draw_full(fb);
         }
         thread::sleep(Duration::from_millis(BOOT_SPLASH_FRAME_MS));
     }
@@ -427,7 +455,7 @@ fn app_main() {
     // 5. Connect Wi-Fi (STA or SoftAP fallback), and start HTTP API.
     let telemetry = new_shared_telemetry();
 
-    let (_wifi, ip_addr, wifi_ok, is_ap_mode, active_ssid) = match connect_wifi(
+    let (mut wifi, mut ip_addr, wifi_ok, is_ap_mode, active_ssid) = match connect_wifi(
         peripherals.modem,
         sysloop,
         nvs.clone(),
@@ -460,6 +488,10 @@ fn app_main() {
         guard.pool_url = format!("stratum+tcp://{}:{}", cfg.pool_host, cfg.pool_port);
         guard.pool_user = cfg.pool_user.clone();
         guard.pool_dirty = want_initial_pool;
+        guard.reset_reason = reset_reason;
+        guard.free_internal_kb = init_int_kb;
+        guard.min_internal_kb = init_min_kb;
+        guard.free_psram_kb = init_psram_kb;
     }
 
     let _http_server = match start_http_server(telemetry.clone(), nvs.clone()) {
@@ -481,7 +513,7 @@ fn app_main() {
     let wifi_qr_payload = format!("WIFI:T:nopass;S:{active_ssid};;");
     let url_qr_payload = format!("http://{ip_addr}");
     let qr_wifi = QrMatrix::encode(wifi_qr_payload.as_bytes());
-    let qr_url = QrMatrix::encode(url_qr_payload.as_bytes());
+    let mut qr_url = QrMatrix::encode(url_qr_payload.as_bytes());
 
     let mut active_screen = if is_ap_mode {
         Screen::SystemQr
@@ -539,7 +571,18 @@ fn app_main() {
     let mut chip_temps: [Option<f32>; 4] = [None; 4];
     let mut fan_rpms: [Option<u16>; 2] = [None; 2];
 
+    let mut wifi_connected = wifi_ok && !is_ap_mode;
+    let mut last_wifi_check = Instant::now();
+    let mut last_stratum_rx = Instant::now();
+
+    unsafe {
+        let _ = esp_idf_svc::sys::esp_task_wdt_add(core::ptr::null_mut());
+    }
+
     loop {
+        unsafe {
+            let _ = esp_idf_svc::sys::esp_task_wdt_reset();
+        }
         // Handle front buttons with rising-edge press detection (active-low).
         let b1_low = btn1.as_ref().is_some_and(|b| b.is_low());
         let b2_low = btn2.as_ref().is_some_and(|b| b.is_low());
@@ -648,6 +691,9 @@ fn app_main() {
                             log::error!("BM1370 resume reset_and_init failed: {e:?}");
                         }
                     }
+                    unsafe {
+                        let _ = esp_idf_svc::sys::esp_task_wdt_reset();
+                    }
                     let offsets = chip_tuner.offsets_mhz();
                     for (idx, &off) in offsets.iter().enumerate() {
                         if off.abs() >= 0.5 {
@@ -707,19 +753,67 @@ fn app_main() {
             last_stratum_attempt = Instant::now() - Duration::from_secs(STRATUM_RECONNECT_INTERVAL_S);
         }
 
+        if wifi_ok
+            && !is_ap_mode
+            && last_wifi_check.elapsed() >= Duration::from_secs(WIFI_RECONNECT_INTERVAL_S)
+        {
+            last_wifi_check = Instant::now();
+            if let Some(w) = wifi.as_mut() {
+                let connected = w.is_connected().unwrap_or(false);
+                if !connected {
+                    if wifi_connected {
+                        log::warn!(
+                            "Wi-Fi STA link lost; dropping Stratum and triggering reconnect"
+                        );
+                    }
+                    wifi_connected = false;
+                    stratum = None;
+                    stratum_subscribed = false;
+                    let err = unsafe { esp_idf_svc::sys::esp_wifi_connect() };
+                    if err != 0 {
+                        log::debug!("esp_wifi_connect() returned {err}");
+                    }
+                } else if !wifi_connected {
+                    if let Ok(ip_info) = w.wifi().sta_netif().get_ip_info() {
+                        let new_ip = ip_info.ip.to_string();
+                        if new_ip != "0.0.0.0" {
+                            wifi_connected = true;
+                            if new_ip != ip_addr {
+                                ip_addr = new_ip;
+                                let next_url_qr = format!("http://{ip_addr}");
+                                qr_url = QrMatrix::encode(next_url_qr.as_bytes());
+                                if let Ok(mut guard) = telemetry.lock() {
+                                    guard.ip_addr = ip_addr.clone();
+                                }
+                            }
+                            log::info!("Wi-Fi STA reconnected ({active_ssid}): {ip_addr}");
+                        }
+                    }
+                }
+            }
+        }
+
         if stratum.is_none()
-            && wifi_ok
+            && wifi_connected
             && !is_ap_mode
             && !cfg.pool_host.is_empty()
             && !cfg.pool_user.is_empty()
             && last_stratum_attempt.elapsed() >= Duration::from_secs(STRATUM_RECONNECT_INTERVAL_S)
         {
             last_stratum_attempt = Instant::now();
-            if let Some((client, aid)) = connect_stratum_client(&cfg) {
+            unsafe {
+                let _ = esp_idf_svc::sys::esp_task_wdt_reset();
+            }
+            let res = connect_stratum_client(&cfg);
+            unsafe {
+                let _ = esp_idf_svc::sys::esp_task_wdt_reset();
+            }
+            if let Some((client, aid)) = res {
                 stratum = Some(client);
                 auth_req_id = aid;
                 stratum_subscribed = false;
                 latest_notify = None;
+                last_stratum_rx = Instant::now();
             }
         }
 
@@ -760,63 +854,71 @@ fn app_main() {
             let mut drop_client = false;
             for _ in 0..8 {
                 match client.poll_event() {
-                    Ok(Some(StratumEvent::Subscribed { .. })) => {
-                        stratum_subscribed = true;
-                        log::info!(
-                            "Stratum subscribed: en1={} en2_size={}",
-                            client.extranonce1,
-                            client.extranonce2_size
-                        );
-                        if !fault_latched && !paused {
-                            if let Some(job) = latest_notify.as_ref() {
-                                dispatch_work(
-                                    job,
-                                    client,
-                                    &mut extranonce2_counter,
-                                    &mut job_slots,
-                                    &mut next_slot,
-                                    &mut latest_slot,
-                                    asic.as_mut(),
+                    Ok(Some(ev)) => {
+                        last_stratum_rx = Instant::now();
+                        match ev {
+                            StratumEvent::Subscribed { .. } => {
+                                stratum_subscribed = true;
+                                log::info!(
+                                    "Stratum subscribed: en1={} en2_size={}",
+                                    client.extranonce1,
+                                    client.extranonce2_size
                                 );
-                                last_work_dispatch = Instant::now();
-                                last_ntime_roll = Instant::now();
+                                if !fault_latched && !paused {
+                                    if let Some(job) = latest_notify.as_ref() {
+                                        dispatch_work(
+                                            job,
+                                            client,
+                                            &mut extranonce2_counter,
+                                            &mut job_slots,
+                                            &mut next_slot,
+                                            &mut latest_slot,
+                                            asic.as_mut(),
+                                        );
+                                        last_work_dispatch = Instant::now();
+                                        last_ntime_roll = Instant::now();
+                                    }
+                                }
                             }
+                            StratumEvent::Notify(job) => {
+                                if job.clean_jobs {
+                                    job_slots = Default::default();
+                                }
+                                if !fault_latched
+                                    && !paused
+                                    && (stratum_subscribed || !client.extranonce1.is_empty())
+                                {
+                                    dispatch_work(
+                                        &job,
+                                        client,
+                                        &mut extranonce2_counter,
+                                        &mut job_slots,
+                                        &mut next_slot,
+                                        &mut latest_slot,
+                                        asic.as_mut(),
+                                    );
+                                    last_work_dispatch = Instant::now();
+                                    last_ntime_roll = Instant::now();
+                                }
+                                latest_notify = Some(job);
+                            }
+                            StratumEvent::SetDifficulty(diff) => {
+                                if diff.is_finite() && diff > 0.0 {
+                                    current_diff = diff;
+                                    log::info!("Stratum difficulty set to {diff}");
+                                }
+                            }
+                            StratumEvent::Response { id, accepted } => {
+                                if accepted && id > auth_req_id {
+                                    shares_accepted = shares_accepted.saturating_add(1);
+                                } else if !accepted && id > auth_req_id {
+                                    shares_rejected = shares_rejected.saturating_add(1);
+                                    log::warn!("Stratum rejected share id={id}");
+                                }
+                            }
+                            StratumEvent::Raw(_) => {}
                         }
                     }
-                    Ok(Some(StratumEvent::Notify(job))) => {
-                        if job.clean_jobs {
-                            job_slots = Default::default();
-                        }
-                        if !fault_latched && !paused && (stratum_subscribed || !client.extranonce1.is_empty()) {
-                            dispatch_work(
-                                &job,
-                                client,
-                                &mut extranonce2_counter,
-                                &mut job_slots,
-                                &mut next_slot,
-                                &mut latest_slot,
-                                asic.as_mut(),
-                            );
-                            last_work_dispatch = Instant::now();
-                            last_ntime_roll = Instant::now();
-                        }
-                        latest_notify = Some(job);
-                    }
-                    Ok(Some(StratumEvent::SetDifficulty(diff))) => {
-                        if diff.is_finite() && diff > 0.0 {
-                            current_diff = diff;
-                            log::info!("Stratum difficulty set to {diff}");
-                        }
-                    }
-                    Ok(Some(StratumEvent::Response { id, accepted })) => {
-                        if accepted && id > auth_req_id {
-                            shares_accepted = shares_accepted.saturating_add(1);
-                        } else if !accepted && id > auth_req_id {
-                            shares_rejected = shares_rejected.saturating_add(1);
-                            log::warn!("Stratum rejected share id={id}");
-                        }
-                    }
-                    Ok(Some(StratumEvent::Raw(_))) => {}
                     Ok(None) => break,
                     Err(e) => {
                         log::warn!("Stratum poll error ({e:?}); reconnecting");
@@ -824,6 +926,16 @@ fn app_main() {
                         break;
                     }
                 }
+            }
+
+            if !drop_client
+                && last_stratum_rx.elapsed() >= Duration::from_secs(STRATUM_IDLE_TIMEOUT_S)
+            {
+                log::warn!(
+                    "Stratum idle for {}s without messages; reconnecting",
+                    STRATUM_IDLE_TIMEOUT_S
+                );
+                drop_client = true;
             }
 
             if !drop_client
@@ -866,7 +978,10 @@ fn app_main() {
         // Poll BM1370 nonces, verify share difficulty, update 120s sliding window, and submit shares.
         if !paused && !fault_latched {
             if let Some(chain) = asic.as_mut() {
-                while let Some(hit) = chain.poll_nonce() {
+                for _ in 0..MAX_NONCES_PER_TICK {
+                    let Some(hit) = chain.poll_nonce() else {
+                        break;
+                    };
                     let chip_idx = (hit.chip_index as usize) & 3;
                     let slot_idx = ((hit.job_id >> 4) & 0x0F) as usize;
                     let active_opt = job_slots[slot_idx]
@@ -890,23 +1005,30 @@ fn app_main() {
                                 best_diff = share_diff;
                             }
                             if share_diff >= current_diff {
-                                if let Some(client) = stratum.as_mut() {
+                                let submit_err = if let Some(client) = stratum.as_mut() {
                                     let nonce_hex = format!("{:08x}", hit.nonce);
                                     let vb_hex = if client.version_rolling || hit.version_bits != 0 {
                                         Some(format!("{:08x}", (hit.version_bits as u32) << 13))
                                     } else {
                                         None
                                     };
-                                    if let Err(e) = client.submit(
-                                        &cfg.pool_user,
-                                        &active.job.job_id,
-                                        &active.en2_hex,
-                                        &active.job.ntime,
-                                        &nonce_hex,
-                                        vb_hex.as_deref(),
-                                    ) {
-                                        log::warn!("Stratum submit failed: {e:?}");
-                                    }
+                                    client
+                                        .submit(
+                                            &cfg.pool_user,
+                                            &active.job.job_id,
+                                            &active.en2_hex,
+                                            &active.job.ntime,
+                                            &nonce_hex,
+                                            vb_hex.as_deref(),
+                                        )
+                                        .err()
+                                } else {
+                                    None
+                                };
+                                if let Some(e) = submit_err {
+                                    log::warn!("Stratum submit failed ({e:?}); dropping connection");
+                                    stratum = None;
+                                    stratum_subscribed = false;
                                 }
                             }
                         } else {
@@ -1130,6 +1252,7 @@ fn app_main() {
                                     &cur_offsets,
                                 );
                                 hr_window.reset();
+                                tu.avg_ticks = 0;
                                 event_msg = Some(format!(
                                     "{}: {:.0} MHz @ {} mV ({action_desc})",
                                     tu.profile, base_freq_mhz, target_vcore_mv
@@ -1228,6 +1351,10 @@ fn app_main() {
             guard.pool_connected = stratum.is_some();
             guard.hashrate_ghs = hashrate_ghs;
             if push_series {
+                let (free_int_kb, min_int_kb, free_psram_kb) = read_heap_kb();
+                guard.free_internal_kb = free_int_kb;
+                guard.min_internal_kb = min_int_kb;
+                guard.free_psram_kb = free_psram_kb;
                 guard.series_ghs.push(hashrate_ghs);
                 if guard.series_ghs.len() > 60 {
                     let excess = guard.series_ghs.len() - 60;
@@ -1243,6 +1370,7 @@ fn app_main() {
             } else {
                 None
             };
+            let fb = fbs[(frame as usize) & 1].as_mut_slice();
 
             if active_screen == Screen::SystemQr {
                 let qr = match qr_mode {
@@ -1250,7 +1378,7 @@ fn app_main() {
                     QrMode::DashboardUrl => &qr_url,
                 };
                 draw_ap_qr_screen(
-                    &mut fb,
+                    fb,
                     qr,
                     qr_mode,
                     &active_ssid,
@@ -1262,7 +1390,7 @@ fn app_main() {
                 );
             } else {
                 draw_main_hud(
-                    &mut fb,
+                    fb,
                     hashrate_ghs,
                     max_chip_temp_c,
                     vr_temp_opt,
@@ -1278,7 +1406,7 @@ fn app_main() {
             }
 
             if let Some(p) = panel.as_mut() {
-                let _ = p.draw_full(&fb);
+                let _ = p.draw_full(fb);
             }
             frame = frame.wrapping_add(1);
         }

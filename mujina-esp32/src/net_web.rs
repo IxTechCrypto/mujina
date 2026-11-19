@@ -143,6 +143,29 @@ const DEFAULT_POOL_PASS: &str = "x";
 const DEFAULT_UI_THEME: &str = "cyberpunk";
 const AP_MODE_IP: &str = "192.168.71.1";
 
+/// Map an ESP-IDF `esp_reset_reason_t` numeric code (`0..=15`) to a stable telemetry label.
+pub fn reset_reason_name(code: u32) -> &'static str {
+    match code {
+        0 => "unknown",
+        1 => "poweron",
+        2 => "ext",
+        3 => "sw",
+        4 => "panic",
+        5 => "int_wdt",
+        6 => "task_wdt",
+        7 => "wdt",
+        8 => "deepsleep",
+        9 => "brownout",
+        10 => "sdio",
+        11 => "usb",
+        12 => "jtag",
+        13 => "efuse",
+        14 => "pwr_glitch",
+        15 => "cpu_lockup",
+        _ => "unknown",
+    }
+}
+
 /// Persistent Wi-Fi, Stratum pool, and UI theme configuration stored in ESP-IDF NVS.
 #[derive(Clone, Debug)]
 pub struct DeviceConfig {
@@ -337,6 +360,10 @@ pub struct LiveTelemetry {
     pub pool_dirty: bool,
     pub series_ghs: Vec<f32>,
     pub ui_theme: UiTheme,
+    pub reset_reason: &'static str,
+    pub free_internal_kb: u32,
+    pub min_internal_kb: u32,
+    pub free_psram_kb: u32,
     pub tuner: EmbeddedTunerState,
 }
 
@@ -386,6 +413,10 @@ impl Default for LiveTelemetry {
             pool_dirty: false,
             series_ghs: Vec::new(),
             ui_theme: UiTheme::Cyberpunk,
+            reset_reason: "unknown",
+            free_internal_kb: 0,
+            min_internal_kb: 0,
+            free_psram_kb: 0,
             tuner: EmbeddedTunerState::default(),
         }
     }
@@ -445,6 +476,11 @@ pub fn connect_wifi(
         wifi.start()?;
         match wifi.connect().and_then(|()| wifi.wait_netif_up()) {
             Ok(()) => {
+                unsafe {
+                    let _ = esp_idf_svc::sys::esp_wifi_set_ps(
+                        esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE,
+                    );
+                }
                 let ip = wifi.wifi().sta_netif().get_ip_info()?.ip.to_string();
                 log::info!("Wi-Fi STA connected ({ssid}): {ip}");
                 return Ok((wifi, ip, false, String::from(ssid)));
@@ -1531,6 +1567,7 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
     format!(
         "{{\"api\":1,\"mode\":\"embedded\",\"platform\":\"ESP32-S3\",\
          \"pool_connected\":{},\"chip_count\":{},\
+         \"reset_reason\":\"{}\",\"free_internal_kb\":{},\"min_internal_kb\":{},\"free_psram_kb\":{},\
          \"device\":{{\"model\":\"NerdQX\",\"can_reboot\":true,\"can_restart_miner\":true}},\
          \"firmware\":{{\"name\":\"mujina-esp32\",\"version\":\"5.1.0\"}},\
          \"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},\
@@ -1541,7 +1578,15 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
          \"tuner\":\"/api/v0/boards/nerdqx/autotune\",\
          \"manual_tuning\":\"/api/v0/boards/nerdqx/tuning\",\
          \"psu\":\"/api/v0/boards/nerdqx/psu\"}}}}]}}",
-        t.pool_connected, t.chip_count, t.psu_budget_w, t.chip_count, t.chip_count
+        t.pool_connected,
+        t.chip_count,
+        t.reset_reason,
+        t.free_internal_kb,
+        t.min_internal_kb,
+        t.free_psram_kb,
+        t.psu_budget_w,
+        t.chip_count,
+        t.chip_count
     )
 }
 
@@ -1824,10 +1869,11 @@ pub fn format_detail_json(t: &LiveTelemetry) -> String {
 
 pub fn format_miner_json(t: &LiveTelemetry) -> String {
     let fault_json = fmt_opt_json_str(t.fault_reason.as_deref());
-    let mut s = String::with_capacity(420);
+    let mut s = String::with_capacity(480);
     let _ = write!(
         s,
         "{{\"board\":\"nerdqx\",\"chip_count\":{},\"pool_connected\":{},\"fault\":{fault_json},\
+         \"reset_reason\":\"{}\",\"free_internal_kb\":{},\"min_internal_kb\":{},\"free_psram_kb\":{},\
          \"hashrate_ghs\":{:.2},\
          \"chip_hashrates_ghs\":[{:.2},{:.2},{:.2},{:.2}],\
          \"chip_temps_c\":[{},{},{},{}],\
@@ -1836,6 +1882,10 @@ pub fn format_miner_json(t: &LiveTelemetry) -> String {
          \"psu_preset\":\"{}\",\"ip_addr\":\"{}\",\"shares_accepted\":{}}}",
         t.chip_count,
         t.pool_connected,
+        t.reset_reason,
+        t.free_internal_kb,
+        t.min_internal_kb,
+        t.free_psram_kb,
         t.hashrate_ghs,
         t.chip_hashrates_ghs[0],
         t.chip_hashrates_ghs[1],
@@ -2149,6 +2199,10 @@ impl StratumClient {
 
     pub fn set_read_timeout(&self, timeout: Duration) -> io::Result<()> {
         self.stream.set_read_timeout(Some(timeout))
+    }
+
+    pub fn set_write_timeout(&self, timeout: Duration) -> io::Result<()> {
+        self.stream.set_write_timeout(Some(timeout))
     }
 
     fn send_line(&mut self, line: &str) -> io::Result<()> {
@@ -2860,5 +2914,34 @@ mod tests {
         win.record_error(0);
         win.commit_second();
         assert!((win.chip_err_pct[0] - (100.0 / 12.0)).abs() < 0.1);
+    }
+
+    #[test]
+    fn reset_reason_mapping_and_heap_telemetry_json() {
+        assert_eq!(reset_reason_name(0), "unknown");
+        assert_eq!(reset_reason_name(1), "poweron");
+        assert_eq!(reset_reason_name(4), "panic");
+        assert_eq!(reset_reason_name(6), "task_wdt");
+        assert_eq!(reset_reason_name(9), "brownout");
+        assert_eq!(reset_reason_name(15), "cpu_lockup");
+        assert_eq!(reset_reason_name(99), "unknown");
+
+        let mut t = LiveTelemetry::default();
+        t.reset_reason = reset_reason_name(6);
+        t.free_internal_kb = 180;
+        t.min_internal_kb = 140;
+        t.free_psram_kb = 7900;
+
+        let sys = format_system_json(&t);
+        assert!(sys.contains("\"reset_reason\":\"task_wdt\""));
+        assert!(sys.contains("\"free_internal_kb\":180"));
+        assert!(sys.contains("\"min_internal_kb\":140"));
+        assert!(sys.contains("\"free_psram_kb\":7900"));
+
+        let miner = format_miner_json(&t);
+        assert!(miner.contains("\"reset_reason\":\"task_wdt\""));
+        assert!(miner.contains("\"free_internal_kb\":180"));
+        assert!(miner.contains("\"min_internal_kb\":140"));
+        assert!(miner.contains("\"free_psram_kb\":7900"));
     }
 }

@@ -82,6 +82,13 @@ mod tests {
     }
 
     #[test]
+    fn cargo_config_wires_sdkconfig_and_partition_table() {
+        let cfg = include_str!("../.cargo/config.toml");
+        assert!(cfg.contains("sdkconfig.defaults.nerdqx"));
+        assert!(cfg.contains("--partition-table partitions.csv"));
+    }
+
+    #[test]
     fn power_presets() {
         let c = PowerCoolingConfig::default();
         assert_eq!(c.power_ceiling_w, 144.0);

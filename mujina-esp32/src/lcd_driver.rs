@@ -15,6 +15,49 @@ use crate::hw_pins::{
     LCD_BL, LCD_CS, LCD_DATA, LCD_DC, LCD_HEIGHT, LCD_PWR, LCD_RD, LCD_RST, LCD_WIDTH, LCD_WR,
 };
 
+pub struct DmaFramebuffer {
+    ptr: *mut u16,
+    len: usize,
+}
+
+impl DmaFramebuffer {
+    /// Allocate a 64-byte aligned framebuffer (PSRAM preferred, internal DMA RAM fallback).
+    pub fn new(len: usize, fill: u16) -> Self {
+        let bytes = len.checked_mul(2).expect("framebuffer size overflow");
+        let caps_psram = sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT;
+        let caps_dma = sys::MALLOC_CAP_DMA | sys::MALLOC_CAP_INTERNAL;
+        let ptr = unsafe {
+            let p = sys::heap_caps_aligned_alloc(64, bytes, caps_psram) as *mut u16;
+            if p.is_null() {
+                sys::heap_caps_aligned_alloc(64, bytes, caps_dma) as *mut u16
+            } else {
+                p
+            }
+        };
+        assert!(!ptr.is_null(), "failed to allocate 64B-aligned DMA framebuffer");
+        let slice = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
+        slice.fill(fill);
+        Self { ptr, len }
+    }
+
+    pub fn as_slice(&self) -> &[u16] {
+        unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
+    }
+
+    pub fn as_mut_slice(&mut self) -> &mut [u16] {
+        unsafe { core::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+
+impl Drop for DmaFramebuffer {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { sys::heap_caps_free(self.ptr as *mut _) };
+            self.ptr = ptr::null_mut();
+        }
+    }
+}
+
 pub struct St7789Panel {
     _bus: esp_lcd_i80_bus_handle_t,
     _io: esp_lcd_panel_io_handle_t,
@@ -60,7 +103,7 @@ impl St7789Panel {
             let mut io_config: esp_lcd_panel_io_i80_config_t = core::mem::zeroed();
             io_config.cs_gpio_num = LCD_CS as i32;
             io_config.pclk_hz = 10 * 1000 * 1000;
-            io_config.trans_queue_depth = 10;
+            io_config.trans_queue_depth = 2;
             io_config.lcd_cmd_bits = 8;
             io_config.lcd_param_bits = 8;
             io_config.dc_levels.set_dc_idle_level(0);
