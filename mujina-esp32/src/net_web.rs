@@ -1,18 +1,16 @@
 //! ESP-IDF Wi-Fi, embedded HTTP API, and Stratum V1 client for NerdQX (ESP32-S3).
 
 use std::fmt::Write as FmtWrite;
-use std::io::{self, BufRead, BufReader, Write as IoWrite};
-use std::net::{TcpStream, ToSocketAddrs, UdpSocket};
+use std::io::{self, BufRead, BufReader, Read as IoRead, Write as IoWrite};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use crate::captive_dns::build_captive_dns_reply;
+use crate::captive_dns::{parse_http_head, ParsedHttpHead};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
-use esp_idf_svc::http::server::{Configuration as HttpConfig, EspHttpServer};
-use esp_idf_svc::http::Method;
-use esp_idf_svc::io::{EspIOError, Write as EspWrite};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use esp_idf_svc::sys::EspError;
 use esp_idf_svc::wifi::{
@@ -247,283 +245,271 @@ pub fn start_captive_dns_server() {
         });
 }
 
-/// Start the embedded HTTP server exposing Mujina v0 API endpoints, setup provisioning,
-/// captive portal probe handlers, and a compact status page.
+/// Guard handle returned by [`start_http_server`].
+pub struct HttpServerHandle;
+
+const MAX_HTTP_HEADER_BYTES: usize = 8192;
+const MAX_HTTP_BODY_BYTES: usize = 4096;
+
+fn read_http_request(stream: &mut TcpStream) -> Option<(ParsedHttpHead, Vec<u8>)> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 512];
+    let head = loop {
+        if let Some(parsed) = parse_http_head(&buf) {
+            break parsed;
+        }
+        if buf.len() >= MAX_HTTP_HEADER_BYTES {
+            return None;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    };
+
+    let want_body = head.content_length.min(MAX_HTTP_BODY_BYTES);
+    let mut body = buf[head.body_offset..].to_vec();
+    while body.len() < want_body {
+        let need = want_body - body.len();
+        let to_read = need.min(chunk.len());
+        match stream.read(&mut chunk[..to_read]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+        }
+    }
+    if body.len() > want_body {
+        body.truncate(want_body);
+    }
+
+    Some((head, body))
+}
+
+fn write_http_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    extra_headers: &[(&str, &str)],
+    body: &[u8],
+) {
+    let mut hdr = String::with_capacity(256);
+    let _ = write!(
+        hdr,
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
+    for (k, v) in extra_headers {
+        let _ = write!(hdr, "{k}: {v}\r\n");
+    }
+    hdr.push_str("\r\n");
+    let _ = stream.write_all(hdr.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+fn is_ap_local_host(host: &str) -> bool {
+    let bare = host.split(':').next().unwrap_or("");
+    bare.is_empty() || bare == AP_MODE_IP || bare.eq_ignore_ascii_case("localhost")
+}
+
+fn is_known_app_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/" | "/setup"
+            | "/api/v0/setup"
+            | "/api/v0/miner"
+            | "/api/v0/boards/nerdqx/psu"
+            | "/api/v0/display"
+    )
+}
+
+fn handle_http_client(
+    mut stream: TcpStream,
+    telemetry: &SharedTelemetry,
+    nvs: &EspDefaultNvsPartition,
+) {
+    let Some((head, body)) = read_http_request(&mut stream) else {
+        return;
+    };
+
+    let snap = telemetry.lock().map(|g| g.clone()).unwrap_or_default();
+    let in_ap = snap.is_ap_mode || snap.ip_addr == AP_MODE_IP;
+
+    // Replicate ESP-Miner-NerdQAxePlus captive portal behavior in SoftAP mode:
+    // any probe domain or non-setup path returns 302 Found -> http://192.168.71.1/
+    // with non-empty body so iOS/Android/Windows automatically pop up the portal.
+    if in_ap && (!is_ap_local_host(&head.host) || !is_known_app_path(&head.path)) {
+        write_http_response(
+            &mut stream,
+            "302 Found",
+            "text/plain; charset=utf-8",
+            &[
+                ("Location", "http://192.168.71.1/"),
+                ("Cache-Control", "no-cache, no-store, must-revalidate"),
+            ],
+            b"Redirect to the captive portal",
+        );
+        return;
+    }
+
+    match (head.method.as_str(), head.path.as_str()) {
+        ("GET", "/api/v0/miner") => {
+            let json = format_miner_json(&snap);
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/boards/nerdqx/psu") => {
+            let json = format!(
+                "{{\"board\":\"nerdqx\",\"preset\":\"{}\",\"budget_w\":{:.1},\"vin_v\":{:.2},\"pin_w\":{:.1}}}",
+                snap.psu_preset, snap.psu_budget_w, snap.vin_v, snap.pin_w
+            );
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/display") => {
+            let json = format!("{{\"theme\":\"{}\"}}", snap.ui_theme.as_str());
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/display") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let Some(val) = extract_json_string_field(&body_str, "\"theme\"") else {
+                write_http_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    &[],
+                    b"{\"error\":\"missing theme field\"}",
+                );
+                return;
+            };
+            let theme = UiTheme::parse(&val);
+            if let Ok(mut guard) = telemetry.lock() {
+                guard.ui_theme = theme;
+            }
+            let mut cfg = load_config_nvs(nvs);
+            cfg.ui_theme = String::from(theme.as_str());
+            let _ = save_config_nvs(nvs, &cfg);
+            let json = format!("{{\"theme\":\"{}\"}}", theme.as_str());
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/setup") => {
+            let cfg = load_config_nvs(nvs);
+            let html = render_setup_html(&cfg);
+            write_http_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                &[("Cache-Control", "no-cache, no-store, must-revalidate")],
+                html.as_bytes(),
+            );
+        }
+        ("POST", "/api/v0/setup") | ("GET", "/api/v0/setup") => {
+            let form_str = if head.method == "POST" && !body.is_empty() {
+                String::from_utf8_lossy(&body).into_owned()
+            } else {
+                head.query.clone()
+            };
+            let cfg = parse_setup_form(&form_str, load_config_nvs(nvs));
+            if let Err(e) = save_config_nvs(nvs, &cfg) {
+                let err_html = format!("<h2>Save failed: {e:?}</h2>");
+                write_http_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    "text/html; charset=utf-8",
+                    &[],
+                    err_html.as_bytes(),
+                );
+                return;
+            }
+            let ok_html = format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\">\
+                 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+                 <title>Mujina NerdQX</title></head>\
+                 <body style=\"font-family:sans-serif;background:#0a0e14;color:#e2e8f0;padding:24px\">\
+                 <h2 style=\"color:#38bdf8\">Saved!</h2>\
+                 <p>Connecting to <strong>{}</strong> and rebooting NerdQX...</p>\
+                 </body></html>",
+                html_escape(&cfg.wifi_ssid)
+            );
+            write_http_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                &[("Cache-Control", "no-store")],
+                ok_html.as_bytes(),
+            );
+            drop(stream);
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(800));
+                esp_idf_svc::hal::reset::restart();
+            });
+        }
+        ("GET", "/") => {
+            let html = if in_ap {
+                let cfg = load_config_nvs(nvs);
+                render_setup_html(&cfg)
+            } else {
+                format!(
+                    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Mujina NerdQX</title></head>\
+                     <body style=\"font-family:monospace;background:#0a0e14;color:#e2e8f0;padding:16px\">\
+                     <h2>Mujina NerdQX</h2>\
+                     <p>Hashrate: {:.1} GH/s | Power: {:.1} W ({:.2} V) | VR: {:.1} C | Shares: {}</p>\
+                     <p>PSU: {} ({:.0} W) | IP: {}</p>\
+                     <p><a style=\"color:#38bdf8\" href=\"/setup\">Wi-Fi &amp; Pool Setup</a> | \
+                     <a style=\"color:#38bdf8\" href=\"/api/v0/miner\">/api/v0/miner</a> | \
+                     <a style=\"color:#38bdf8\" href=\"/api/v0/boards/nerdqx/psu\">/api/v0/boards/nerdqx/psu</a></p>\
+                     </body></html>",
+                    snap.hashrate_ghs,
+                    snap.pin_w,
+                    snap.vin_v,
+                    snap.vr_temp_c,
+                    snap.shares_accepted,
+                    snap.psu_preset,
+                    snap.psu_budget_w,
+                    snap.ip_addr,
+                )
+            };
+            write_http_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                &[("Cache-Control", "no-cache, no-store, must-revalidate")],
+                html.as_bytes(),
+            );
+        }
+        _ => {
+            write_http_response(&mut stream, "404 Not Found", "text/plain", &[], b"Not Found");
+        }
+    }
+}
+
+/// Start the pure-Rust port-80 HTTP server (supports 8 KiB headers and ESP-Miner-style
+/// `302 Found` captive portal redirects).
 pub fn start_http_server(
     telemetry: SharedTelemetry,
     nvs: EspDefaultNvsPartition,
-) -> Result<EspHttpServer<'static>, EspError> {
-    let http_cfg = HttpConfig {
-        stack_size: 16384,
-        max_uri_handlers: 24,
-        uri_match_wildcard: true,
-        ..Default::default()
+) -> Result<HttpServerHandle, EspError> {
+    let listener = match TcpListener::bind("0.0.0.0:80") {
+        Ok(l) => l,
+        Err(e) => {
+            log::error!("HTTP server failed to bind 0.0.0.0:80: {e:?}");
+            return Err(EspError::from_infallible::<{ esp_idf_svc::sys::ESP_FAIL }>());
+        }
     };
-    let mut server = EspHttpServer::new(&http_cfg).map_err(|e| e.0)?;
+    log::info!("Pure-Rust HTTP server listening on 0.0.0.0:80 (8 KiB header limit)");
 
-    let t_miner = Arc::clone(&telemetry);
-    server.fn_handler::<EspIOError, _>("/api/v0/miner", Method::Get, move |req| {
-        let snap = t_miner
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        let body = format_miner_json(&snap);
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "application/json")],
-        )?;
-        resp.write_all(body.as_bytes())?;
-        Ok(())
-    })?;
-
-    let t_psu = Arc::clone(&telemetry);
-    server.fn_handler::<EspIOError, _>("/api/v0/boards/nerdqx/psu", Method::Get, move |req| {
-        let (preset, budget_w, vin_v, pin_w) = t_psu
-            .lock()
-            .map(|g| (g.psu_preset, g.psu_budget_w, g.vin_v, g.pin_w))
-            .unwrap_or(("stock", 144.0, 0.0, 0.0));
-        let body = format!(
-            "{{\"board\":\"nerdqx\",\"preset\":\"{preset}\",\"budget_w\":{budget_w:.1},\"vin_v\":{vin_v:.2},\"pin_w\":{pin_w:.1}}}"
-        );
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "application/json")],
-        )?;
-        resp.write_all(body.as_bytes())?;
-        Ok(())
-    })?;
-
-    let t_display_get = Arc::clone(&telemetry);
-    server.fn_handler::<EspIOError, _>("/api/v0/display", Method::Get, move |req| {
-        let theme = t_display_get
-            .lock()
-            .map(|g| g.ui_theme)
-            .unwrap_or_default();
-        let body = format!("{{\"theme\":\"{}\"}}", theme.as_str());
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "application/json")],
-        )?;
-        resp.write_all(body.as_bytes())?;
-        Ok(())
-    })?;
-
-    let t_display_patch = Arc::clone(&telemetry);
-    let nvs_display = nvs.clone();
-    server.fn_handler::<EspIOError, _>("/api/v0/display", Method::Patch, move |mut req| {
-        let mut raw = Vec::with_capacity(256);
-        let mut buf = [0u8; 256];
-        while raw.len() < 1024 {
-            match req.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    let take = n.min(1024 - raw.len());
-                    raw.extend_from_slice(&buf[..take]);
+    let _ = std::thread::Builder::new()
+        .name(String::from("http_srv"))
+        .stack_size(24 * 1024)
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                if let Ok(stream) = incoming {
+                    handle_http_client(stream, &telemetry, &nvs);
                 }
-                Err(e) => return Err(e),
             }
-        }
-
-        let body_str = String::from_utf8_lossy(&raw);
-        let theme = match extract_json_string_field(&body_str, "\"theme\"") {
-            Some(val) => UiTheme::parse(&val),
-            None => {
-                let mut resp = req.into_response(
-                    400,
-                    Some("Bad Request"),
-                    &[("Content-Type", "application/json")],
-                )?;
-                resp.write_all(b"{\"error\":\"missing theme field\"}")?;
-                return Ok(());
-            }
-        };
-
-        if let Ok(mut guard) = t_display_patch.lock() {
-            guard.ui_theme = theme;
-        }
-        let mut cfg = load_config_nvs(&nvs_display);
-        cfg.ui_theme = String::from(theme.as_str());
-        save_config_nvs(&nvs_display, &cfg)?;
-
-        let body = format!("{{\"theme\":\"{}\"}}", theme.as_str());
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "application/json")],
-        )?;
-        resp.write_all(body.as_bytes())?;
-        Ok(())
-    })?;
-
-    let nvs_setup = nvs.clone();
-    server.fn_handler::<EspIOError, _>("/setup", Method::Get, move |req| {
-        let cfg = load_config_nvs(&nvs_setup);
-        let body = render_setup_html(&cfg);
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "text/html; charset=utf-8")],
-        )?;
-        resp.write_all(body.as_bytes())?;
-        Ok(())
-    })?;
-
-    let nvs_post = nvs.clone();
-    server.fn_handler::<EspIOError, _>("/api/v0/setup", Method::Post, move |mut req| {
-        let mut raw = Vec::with_capacity(512);
-        let mut buf = [0u8; 256];
-        while raw.len() < 2048 {
-            match req.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    let take = n.min(2048 - raw.len());
-                    raw.extend_from_slice(&buf[..take]);
-                }
-                Err(e) => return Err(e),
-            }
-        }
-
-        let body_str = String::from_utf8_lossy(&raw);
-        let cfg = parse_setup_form(&body_str, load_config_nvs(&nvs_post));
-        save_config_nvs(&nvs_post, &cfg)?;
-
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "text/html; charset=utf-8")],
-        )?;
-        resp.write_all(
-            b"<!doctype html><html><head><meta charset=\"utf-8\"><title>Mujina NerdQX</title></head>\
-              <body style=\"font-family:monospace;background:#0a0e14;color:#e2e8f0;padding:24px\">\
-              <h2>Saved! Rebooting NerdQX...</h2></body></html>",
-        )?;
-
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(500));
-            esp_idf_svc::hal::reset::restart();
         });
-        Ok(())
-    })?;
 
-    let t_root = Arc::clone(&telemetry);
-    let nvs_root = nvs.clone();
-    server.fn_handler::<EspIOError, _>("/", Method::Get, move |req| {
-        let snap = t_root
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        let body = if snap.is_ap_mode || snap.ip_addr == AP_MODE_IP {
-            let cfg = load_config_nvs(&nvs_root);
-            render_setup_html(&cfg)
-        } else {
-            format!(
-                "<!doctype html><html><head><meta charset=\"utf-8\"><title>Mujina NerdQX</title></head>\
-                 <body style=\"font-family:monospace;background:#0a0e14;color:#e2e8f0;padding:16px\">\
-                 <h2>Mujina NerdQX</h2>\
-                 <p>Hashrate: {:.1} GH/s | Power: {:.1} W ({:.2} V) | VR: {:.1} C | Shares: {}</p>\
-                 <p>PSU: {} ({:.0} W) | IP: {}</p>\
-                 <p><a style=\"color:#38bdf8\" href=\"/setup\">Wi-Fi &amp; Pool Setup</a> | \
-                 <a style=\"color:#38bdf8\" href=\"/api/v0/miner\">/api/v0/miner</a> | \
-                 <a style=\"color:#38bdf8\" href=\"/api/v0/boards/nerdqx/psu\">/api/v0/boards/nerdqx/psu</a></p>\
-                 </body></html>",
-                snap.hashrate_ghs,
-                snap.pin_w,
-                snap.vin_v,
-                snap.vr_temp_c,
-                snap.shares_accepted,
-                snap.psu_preset,
-                snap.psu_budget_w,
-                snap.ip_addr,
-            )
-        };
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "text/html; charset=utf-8")],
-        )?;
-        resp.write_all(body.as_bytes())?;
-        Ok(())
-    })?;
-
-    // Apple iOS / macOS captive portal probes -> serve setup HTML directly (200 OK)
-    for path in ["/hotspot-detect.html", "/library/test/success.html"] {
-        let nvs_probe = nvs.clone();
-        server.fn_handler::<EspIOError, _>(path, Method::Get, move |req| {
-            let cfg = load_config_nvs(&nvs_probe);
-            let body = render_setup_html(&cfg);
-            let mut resp = req.into_response(
-                200,
-                Some("OK"),
-                &[
-                    ("Content-Type", "text/html; charset=utf-8"),
-                    ("Cache-Control", "no-store"),
-                ],
-            )?;
-            resp.write_all(body.as_bytes())?;
-            Ok(())
-        })?;
-    }
-
-    // Android / Windows / Firefox captive portal probes -> 302 redirect to setup UI
-    for path in [
-        "/generate_204",
-        "/gen_204",
-        "/connecttest.txt",
-        "/ncsi.txt",
-        "/redirect",
-        "/canonical.html",
-        "/success.txt",
-    ] {
-        let nvs_probe = nvs.clone();
-        server.fn_handler::<EspIOError, _>(path, Method::Get, move |req| {
-            let cfg = load_config_nvs(&nvs_probe);
-            let body = render_setup_html(&cfg);
-            let mut resp = req.into_response(
-                302,
-                Some("Found"),
-                &[
-                    ("Location", "http://192.168.71.1/setup"),
-                    ("Content-Type", "text/html; charset=utf-8"),
-                    ("Cache-Control", "no-store"),
-                ],
-            )?;
-            resp.write_all(body.as_bytes())?;
-            Ok(())
-        })?;
-    }
-
-    // Wildcard catch-all in SoftAP mode -> serve setup HTML for any arbitrary URL
-    let t_wild = telemetry;
-    let nvs_wild = nvs;
-    server.fn_handler::<EspIOError, _>("/*", Method::Get, move |req| {
-        let is_ap = t_wild
-            .lock()
-            .map(|g| g.is_ap_mode || g.ip_addr == AP_MODE_IP)
-            .unwrap_or(true);
-        if is_ap {
-            let cfg = load_config_nvs(&nvs_wild);
-            let body = render_setup_html(&cfg);
-            let mut resp = req.into_response(
-                200,
-                Some("OK"),
-                &[("Content-Type", "text/html; charset=utf-8")],
-            )?;
-            resp.write_all(body.as_bytes())?;
-        } else {
-            let mut resp = req.into_response(
-                404,
-                Some("Not Found"),
-                &[("Content-Type", "text/plain")],
-            )?;
-            resp.write_all(b"Not Found")?;
-        }
-        Ok(())
-    })?;
-
-    Ok(server)
+    Ok(HttpServerHandle)
 }
 
 fn html_escape(s: &str) -> String {
@@ -547,27 +533,29 @@ fn render_setup_html(cfg: &DeviceConfig) -> String {
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>Mujina NerdQX Setup</title>\
          <style>\
-         body{{font-family:monospace;background:#0a0e14;color:#e2e8f0;margin:0;padding:24px}}\
-         .card{{max-width:440px;margin:0 auto;background:#111827;border:1px solid #1f2937;border-radius:8px;padding:20px}}\
-         h2{{margin:0 0 16px;color:#38bdf8}}\
+         body{{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0a0e14;color:#e2e8f0;margin:0;padding:18px}}\
+         .card{{max-width:420px;margin:0 auto;background:#111827;border:1px solid #1f2937;border-radius:10px;padding:18px}}\
+         h2{{margin:0 0 12px;color:#ffb020;font-size:20px}}\
          label{{display:block;margin:10px 0 4px;font-size:13px;color:#94a3b8}}\
-         input{{width:100%;box-sizing:border-box;padding:8px 10px;background:#0a0e14;color:#e2e8f0;border:1px solid #334155;border-radius:4px;font-family:monospace}}\
-         button{{margin-top:18px;width:100%;padding:10px;background:#0284c7;color:#fff;border:0;border-radius:4px;font-family:monospace;font-weight:bold;cursor:pointer}}\
+         input[type=text],input[type=password],input[type=number]{{width:100%;box-sizing:border-box;padding:10px;background:#0a0e14;color:#f8fafc;border:1px solid #334155;border-radius:6px;font-size:15px}}\
+         .row{{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px;color:#94a3b8}}\
+         button{{margin-top:16px;width:100%;padding:12px;background:#0284c7;color:#fff;border:0;border-radius:6px;font-size:16px;font-weight:bold;cursor:pointer}}\
          </style></head><body><div class=\"card\">\
          <h2>Mujina NerdQX Setup</h2>\
          <form method=\"POST\" action=\"/api/v0/setup\" enctype=\"application/x-www-form-urlencoded\">\
-         <label for=\"wifi_ssid\">Wi-Fi SSID</label>\
-         <input id=\"wifi_ssid\" name=\"wifi_ssid\" value=\"{}\" required>\
+         <label for=\"wifi_ssid\">Wi-Fi Network (SSID)</label>\
+         <input id=\"wifi_ssid\" name=\"wifi_ssid\" type=\"text\" value=\"{}\" required>\
          <label for=\"wifi_pass\">Wi-Fi Password</label>\
          <input id=\"wifi_pass\" name=\"wifi_pass\" type=\"password\" value=\"{}\">\
+         <label class=\"row\"><input type=\"checkbox\" onclick=\"var p=document.getElementById('wifi_pass');p.type=this.checked?'text':'password'\"> Show password</label>\
          <label for=\"pool_host\">Pool Host</label>\
-         <input id=\"pool_host\" name=\"pool_host\" value=\"{}\" required>\
+         <input id=\"pool_host\" name=\"pool_host\" type=\"text\" value=\"{}\" required>\
          <label for=\"pool_port\">Pool Port</label>\
          <input id=\"pool_port\" name=\"pool_port\" type=\"number\" min=\"1\" max=\"65535\" value=\"{}\" required>\
          <label for=\"pool_user\">Pool User (BTC Address / Worker)</label>\
-         <input id=\"pool_user\" name=\"pool_user\" value=\"{}\">\
+         <input id=\"pool_user\" name=\"pool_user\" type=\"text\" value=\"{}\">\
          <label for=\"pool_pass\">Pool Password</label>\
-         <input id=\"pool_pass\" name=\"pool_pass\" value=\"{}\">\
+         <input id=\"pool_pass\" name=\"pool_pass\" type=\"text\" value=\"{}\">\
          <button type=\"submit\">Save &amp; Reboot</button>\
          </form></div></body></html>",
         html_escape(&cfg.wifi_ssid),
