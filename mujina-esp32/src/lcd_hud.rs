@@ -283,85 +283,6 @@ impl Screen {
     }
 }
 
-/// Telemetry snapshot drawn by the HUD screens (plain data so it can be unit-tested on the host).
-#[derive(Clone, Debug, Default)]
-pub struct HudData {
-    pub hashrate_ghs: f32,
-    pub chip_hashrates_ghs: [f32; 4],
-    pub chip_temps_c: [Option<f32>; 4],
-    pub chip_offsets_mhz: [f32; 4],
-    pub chip_error_pct: [f32; 4],
-    pub vr_temp_c: Option<f32>,
-    pub fan_asic_pct: u8,
-    pub fan_vr_pct: u8,
-    pub vin_v: f32,
-    pub iin_a: f32,
-    pub pin_w: f32,
-    pub budget_w: f32,
-    pub psu_tier: String,
-    pub vcore_mv: u16,
-    pub freq_mhz: f32,
-    pub profile: String,
-    pub phase: String,
-    pub eff_jth: Option<f32>,
-    pub pool_url: String,
-    pub pool_user: String,
-    pub pool_connected: bool,
-    pub shares_accepted: u64,
-    pub shares_rejected: u64,
-    pub best_diff: f64,
-    pub pool_diff: f64,
-    pub hw_errors: u32,
-    pub uptime_s: u64,
-    pub net_nbits: u32,
-}
-
-/// Network difficulty from a compact `nbits` target (`0` when invalid).
-pub fn network_difficulty(nbits: u32) -> f64 {
-    let exp = (nbits >> 24) as i32;
-    let mant = (nbits & 0x00FF_FFFF) as f64;
-    if mant == 0.0 || exp == 0 {
-        return 0.0;
-    }
-    (65535.0 / mant) * 256f64.powi(0x1d - exp)
-}
-
-/// Compact difficulty text: `512`, `282.5K`, `1.31M`, `102T`.
-pub fn fmt_diff(d: f64) -> String {
-    if !d.is_finite() || d <= 0.0 {
-        return String::from("---");
-    }
-    const UNITS: [(&str, f64); 5] = [("P", 1e15), ("T", 1e12), ("G", 1e9), ("M", 1e6), ("K", 1e3)];
-    for (suffix, scale) in UNITS {
-        if d >= scale {
-            let v = d / scale;
-            return if v >= 100.0 {
-                format!("{v:.0}{suffix}")
-            } else if v >= 10.0 {
-                format!("{v:.1}{suffix}")
-            } else {
-                format!("{v:.2}{suffix}")
-            };
-        }
-    }
-    format!("{d:.0}")
-}
-
-/// `HH:MM:SS` (hours keep counting past 99).
-pub fn fmt_hms(secs: u64) -> String {
-    format!("{:02}:{:02}:{:02}", secs / 3600, (secs / 60) % 60, secs % 60)
-}
-
-/// Pool `host:port` without the `stratum+tcp://` style scheme.
-pub fn pool_host(url: &str) -> &str {
-    url.split_once("://").map_or(url, |(_, rest)| rest)
-}
-
-/// Worker name: the text after the last `.` of `address.worker` (or the whole user).
-pub fn worker_name(user: &str) -> &str {
-    user.rsplit_once('.').map_or(user, |(_, w)| w)
-}
-
 /// Footer button hint shown on the system/QR screen.
 pub const BUTTON_HINT: &str = "BTN1:NEXT  BTN2:PREV";
 
@@ -501,23 +422,6 @@ mod tests {
         assert_eq!(seen, Screen::ALL.to_vec());
         assert_eq!(s.next(), Screen::MainHud);
         assert_eq!(Screen::MainHud.prev(), Screen::SystemQr);
-    }
-
-    #[test]
-    fn hud_formatters() {
-        assert_eq!(fmt_diff(0.0), "---");
-        assert_eq!(fmt_diff(512.0), "512");
-        assert_eq!(fmt_diff(283_400.0), "283K");
-        assert_eq!(fmt_diff(28_300.0), "28.3K");
-        assert_eq!(fmt_diff(1_313_000.0), "1.31M");
-        assert_eq!(fmt_diff(101_600_000_000_000.0), "102T");
-        assert_eq!(fmt_hms(3_725), "01:02:05");
-        assert_eq!(pool_host("stratum+tcp://pool.example.com:3333"), "pool.example.com:3333");
-        assert_eq!(worker_name("bc1qabc.nerdqx1"), "nerdqx1");
-        assert_eq!(worker_name("plainuser"), "plainuser");
-        assert!((network_difficulty(0x1d00ffff) - 1.0).abs() < 1e-9);
-        assert!(network_difficulty(0x17034219) > 1.0e13);
-        assert_eq!(network_difficulty(0), 0.0);
     }
 
     #[test]

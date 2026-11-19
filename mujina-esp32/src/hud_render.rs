@@ -4,9 +4,13 @@
 
 use crate::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use crate::lcd_driver::{fill_rect, rgb565};
+use crate::hud_data::{
+    fmt_diff, fmt_hms, fmt_usd, fmt_utc_clock, network_difficulty, pool_host, worker_name, HudData,
+};
+use crate::market::{blocks_to_halving, fmt_thousands};
 use crate::lcd_hud::{
-    fmt_diff, fmt_hms, network_difficulty, pool_host, worker_name, CutoffDial, HudData, Rect, Screen,
-    ScreenLayout, UiTheme, BOOT_SPLASH_LAYOUT, BUTTON_HINT, FOOTER_HEIGHT, PAGE_HEIGHT, PAGE_Y,
+    CutoffDial, Rect, Screen, ScreenLayout, UiTheme, BOOT_SPLASH_LAYOUT, BUTTON_HINT, FOOTER_HEIGHT,
+    PAGE_HEIGHT, PAGE_Y,
 };
 use crate::qr_code::QrMatrix;
 use crate::ui_assets::{
@@ -223,10 +227,11 @@ fn draw_arc_segment(
     start_deg: f32,
     sweep_deg: f32,
     color: u16,
+    y_min: i32,
 ) {
     let r_in2 = r_inner * r_inner;
     let r_out2 = r_outer * r_outer;
-    let y0 = (cy - r_outer).max(23);
+    let y0 = (cy - r_outer).max(y_min);
     let y1 = (cy + r_outer).min(LCD_HEIGHT as i32 - 1);
     let x0 = (cx - r_outer).max(0);
     let x1 = (cx + r_outer).min(LCD_WIDTH as i32 - 1);
@@ -331,10 +336,10 @@ pub fn draw_main_hud(
     let dial = CutoffDial::MAIN_HUD;
     let cx = dial.cx as i32;
     let cy = dial.cy as i32;
-    let sweep_start = ((frame * 10) % 360) as f32;
-    draw_arc_segment(fb, cx, cy, 75, 83, sweep_start, 78.0, st.primary);
-    let inner_start = (360.0 - ((frame * 7) % 360) as f32).rem_euclid(360.0);
-    draw_arc_segment(fb, cx, cy, 66, 70, inner_start, 56.0, st.secondary);
+    let sweep_start = ((frame * 4) % 360) as f32;
+    draw_arc_segment(fb, cx, cy, 75, 83, sweep_start, 78.0, st.primary, 23);
+    let inner_start = (360.0 - ((frame * 3) % 360) as f32).rem_euclid(360.0);
+    draw_arc_segment(fb, cx, cy, 66, 70, inner_start, 56.0, st.secondary, 23);
 
     // Hero hashrate inside cutoff circle
     let (hr_val, hr_unit) = if hashrate_ghs >= 1000.0 {
@@ -499,18 +504,21 @@ fn draw_card(fb: &mut [u16], st: &ThemeStyle, r: Rect) {
 }
 
 /// Horizontal progress bar: outlined track plus `frac` (0..=1) fill.
-fn draw_bar(fb: &mut [u16], st: &ThemeStyle, r: Rect, frac: f32, color: u16) {
+fn draw_bar(fb: &mut [u16], st: &ThemeStyle, r: Rect, frac: f32, color: u16, frame: u32) {
     fill_rect(fb, r.x as i32, r.y as i32, r.w as i32, r.h as i32, st.card_line);
     let f = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
     let w = (r.w as f32 * f) as i32;
     if w > 0 {
         fill_rect(fb, r.x as i32, r.y as i32, w, r.h as i32, color);
+        // Bright glint sliding along the filled part, like the Nano 3S dial sweeps.
+        let glint = 6;
+        let gx = ((frame as i32 * 3) % (w + glint)) - glint;
+        let x0 = gx.max(0);
+        let x1 = (gx + glint).min(w);
+        if x1 > x0 {
+            fill_rect(fb, r.x as i32 + x0, r.y as i32, x1 - x0, r.h as i32, st.text_primary);
+        }
     }
-}
-
-fn draw_centered(fb: &mut [u16], r: Rect, y: i32, text: &str, font: &UiFont, color: u16) {
-    let w = measure_aa_text(text, font);
-    draw_aa_text(fb, r.x as i32 + ((r.w as i32 - w) / 2).max(0), y, text, font, color);
 }
 
 fn temp_color(st: &ThemeStyle, t: Option<f32>) -> u16 {
@@ -526,17 +534,22 @@ fn temp_text(t: Option<f32>) -> String {
 }
 
 /// Start a data screen: themed header from the HUD template, flat page body, screen title.
-fn begin_page(fb: &mut [u16], st: &ThemeStyle, title: &str) {
+fn begin_page(fb: &mut [u16], st: &ThemeStyle, title: &str, frame: u32) {
     fb[..FRAME_LEN].copy_from_slice(st.hud_bg);
     fill_rect(fb, 0, PAGE_Y as i32, LCD_WIDTH as i32, PAGE_HEIGHT as i32, st.page_bg);
     let w = measure_aa_text(title, st.font_sm);
-    draw_aa_text(fb, (LCD_WIDTH as i32 - w - 8).max(74), 6, title, st.font_sm, st.primary);
+    let tx = (LCD_WIDTH as i32 - w - 8).max(86);
+    draw_aa_text(fb, tx, 6, title, st.font_sm, st.primary);
+    // Header activity ring: two counter-rotating arcs.
+    let (cx, cy) = (tx - 12, 11);
+    draw_arc_segment(fb, cx, cy, 5, 8, ((frame * 14) % 360) as f32, 100.0, st.primary, 0);
+    draw_arc_segment(fb, cx, cy, 2, 4, (360 - (frame * 9) % 360) as f32, 130.0, st.secondary, 0);
 }
 
 /// `ChipDieGrid`: one card per BM1370 with die temp, hashrate, clock offset, error rate and load bar.
-pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, theme: UiTheme) {
+pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let st = theme_style(theme);
-    begin_page(fb, &st, "CHIP DIES");
+    begin_page(fb, &st, "CHIP DIES", frame);
     let (cards, bars) = match Screen::ChipDieGrid.layout() {
         ScreenLayout::ChipDieGrid { cards, load_bars } => (cards, load_bars),
         _ => unreachable!(),
@@ -557,15 +570,15 @@ pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, theme: UiTheme) {
         let err = d.chip_error_pct[i];
         let err_col = if err > 2.0 { st.warn } else { st.ok };
         draw_aa_text(fb, x, y + 96, &format!("ERR {err:.1}%"), st.font_sm, err_col);
-        draw_bar(fb, &st, bars[i], hr / top, st.secondary);
+        draw_bar(fb, &st, bars[i], hr / top, st.secondary, frame.wrapping_add(i as u32 * 7));
     }
     draw_page_dots(fb, Screen::ChipDieGrid, theme);
 }
 
 /// `TunerPsu`: left PSU/power card with budget bar, right auto-tuner card.
-pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, theme: UiTheme) {
+pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let st = theme_style(theme);
-    begin_page(fb, &st, "POWER / TUNER");
+    begin_page(fb, &st, "POWER / TUNER", frame);
     let (psu, bar, tuner) = match Screen::TunerPsu.layout() {
         ScreenLayout::TunerPsu { psu_card, power_bar, tuner_card } => (psu_card, power_bar, tuner_card),
         _ => unreachable!(),
@@ -578,7 +591,7 @@ pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, theme: UiTheme) {
     draw_aa_text(fb, x, y + 58, &format!("of {:.0} W budget", d.budget_w), st.font_sm, st.text_muted);
     let frac = if d.budget_w > 0.0 { d.pin_w / d.budget_w } else { 0.0 };
     let bar_col = if frac >= 0.95 { st.warn } else { st.ok };
-    draw_bar(fb, &st, bar, frac, bar_col);
+    draw_bar(fb, &st, bar, frac, bar_col, frame);
     draw_aa_text(fb, x, y + 100, &format!("{:.2} V  {:.1} A", d.vin_v, d.iin_a), st.font_val, st.primary);
     draw_aa_text(fb, x, y + 118, &format!("CORE {} mV", d.vcore_mv), st.font_sm, st.text_muted);
 
@@ -599,9 +612,9 @@ pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, theme: UiTheme) {
 }
 
 /// `PoolShares`: accepted/rejected/best summary and pool, worker and difficulty rows.
-pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, theme: UiTheme) {
+pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let st = theme_style(theme);
-    begin_page(fb, &st, "POOL / SHARES");
+    begin_page(fb, &st, "POOL / SHARES", frame);
     let (summary, rows) = match Screen::PoolShares.layout() {
         ScreenLayout::PoolShares { summary_bar, rows } => (summary_bar, rows),
         _ => unreachable!(),
@@ -617,7 +630,7 @@ pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, theme: UiTheme) {
     let items = [
         ("POOL", pool_host(&d.pool_url).to_string()),
         ("WORKER", worker_name(&d.pool_user).to_string()),
-        ("DIFFICULTY", format!("{}   HW ERR {}", fmt_diff(d.pool_diff), d.hw_errors)),
+        ("DIFFICULTY", format!("POOL {}  NET {}  ERR {}", fmt_diff(d.pool_diff), fmt_diff(network_difficulty(d.net_nbits)), d.hw_errors)),
     ];
     for (i, (label, value)) in items.iter().enumerate() {
         let r = rows[i];
@@ -632,26 +645,74 @@ pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, theme: UiTheme) {
     draw_page_dots(fb, Screen::PoolShares, theme);
 }
 
-/// `ClockBtc`: uptime clock (no wall-clock source on the device), seconds bar, best share and network difficulty.
-pub fn draw_clock(fb: &mut [u16], d: &HudData, theme: UiTheme) {
+/// `ClockBtc`: animated radar dial with the UTC clock (uptime until SNTP sets the time),
+/// Bitcoin block height with halving countdown, and BTC/USD price.
+pub fn draw_clock(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let st = theme_style(theme);
-    begin_page(fb, &st, "UPTIME / NETWORK");
+    begin_page(fb, &st, "CLOCK / BTC", frame);
     let (clock, sec, left, right) = match Screen::ClockBtc.layout() {
-        ScreenLayout::ClockBtc { clock_box, sec_bar, left_card, right_card } => (clock_box, sec_bar, left_card, right_card),
+        ScreenLayout::ClockBtc { clock_box, sec_bar, left_card, right_card } => {
+            (clock_box, sec_bar, left_card, right_card)
+        }
         _ => unreachable!(),
     };
     draw_card(fb, &st, clock);
-    draw_centered(fb, clock, clock.y as i32 + 10, "UPTIME", st.font_sm, st.text_muted);
-    draw_centered(fb, clock, clock.y as i32 + 28, &fmt_hms(d.uptime_s), st.font_hero, st.text_primary);
-    draw_bar(fb, &st, sec, (d.uptime_s % 60) as f32 / 59.0, st.primary);
-    for (r, label, value) in [
-        (left, "BEST SHARE", fmt_diff(d.best_diff)),
-        (right, "NETWORK DIFF", fmt_diff(network_difficulty(d.net_nbits))),
-    ] {
-        draw_card(fb, &st, r);
-        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + 6, label, st.font_sm, st.text_muted);
-        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + 24, &value, st.font_hero, st.primary);
-    }
+
+    // Radar dial (Nano 3S style concentric sweeps) on the left of the clock box.
+    let (cx, cy) = (clock.x as i32 + 38, clock.y as i32 + clock.h as i32 / 2);
+    let clip = clock.y as i32 + 1;
+    let secs = d.utc_s.map_or(d.uptime_s % 60, |u| u % 60);
+    draw_arc_segment(fb, cx, cy, 31, 34, 0.0, 360.0, st.card_line, clip);
+    draw_arc_segment(fb, cx, cy, 31, 34, 270.0, (secs as f32 + 1.0) * 6.0, st.ok, clip);
+    draw_arc_segment(fb, cx, cy, 24, 28, ((frame * 5) % 360) as f32, 80.0, st.primary, clip);
+    draw_arc_segment(fb, cx, cy, 17, 20, (360 - (frame * 8) % 360) as f32, 60.0, st.secondary, clip);
+    let bw = measure_aa_text("BTC", st.font_sm);
+    draw_aa_text(fb, cx - bw / 2, cy - 5, "BTC", st.font_sm, st.primary);
+
+    let text_x = clock.x as i32 + 84;
+    let (hm, ss, label) = match d.utc_s {
+        Some(u) => {
+            let (hm, ss) = fmt_utc_clock(u);
+            (hm, ss, "UTC")
+        }
+        None => {
+            let t = fmt_hms(d.uptime_s);
+            (t[..5].to_string(), t[6..].to_string(), "UPTIME")
+        }
+    };
+    draw_aa_text(fb, text_x, clock.y as i32 + 14, &hm, st.font_hero, st.text_primary);
+    let hw = measure_aa_text(&hm, st.font_hero);
+    draw_aa_text(fb, text_x + hw + 6, clock.y as i32 + 26, &format!(":{ss}"), st.font_val, st.primary);
+    draw_aa_text(fb, text_x, clock.y as i32 + 48, label, st.font_sm, st.text_muted);
+    let blink = (frame / 5) % 2 == 0;
+    let hr_txt = format!("{:.2} TH/S", d.hashrate_ghs / 1000.0);
+    let hrw = measure_aa_text(&hr_txt, st.font_sm);
+    let hr_col = if blink { st.ok } else { st.text_muted };
+    draw_aa_text(fb, clock.right() as i32 - hrw - 10, clock.y as i32 + 48, &hr_txt, st.font_sm, hr_col);
+
+    draw_bar(fb, &st, sec, secs as f32 / 59.0, st.primary, frame);
+
+    // Block height + halving countdown.
+    draw_card(fb, &st, left);
+    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 2, "BLOCK HEIGHT", st.font_sm, st.text_muted);
+    let (height, sub) = match d.btc_height {
+        Some(h) => (
+            fmt_thousands(h as u64),
+            format!("HALVING IN {}", fmt_thousands(blocks_to_halving(h) as u64)),
+        ),
+        None => (String::from("---"), String::from("WAITING FOR NETWORK")),
+    };
+    let inner_w = left.w as i32 - 16;
+    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 13, &fit_text(&height, st.font_hero, inner_w), st.font_hero, st.primary);
+    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 35, &fit_text(&sub, st.font_sm, inner_w), st.font_sm, st.text_muted);
+
+    // BTC / USD price.
+    draw_card(fb, &st, right);
+    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 2, "BTC / USD", st.font_sm, st.text_muted);
+    let price = fmt_usd(d.btc_price_usd);
+    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 13, &fit_text(&price, st.font_hero, inner_w), st.font_hero, st.ok);
+    let psub = if d.btc_price_usd.is_some() { "COINGECKO" } else { "WAITING FOR NETWORK" };
+    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 35, psub, st.font_sm, st.text_muted);
     draw_page_dots(fb, Screen::ClockBtc, theme);
 }
 

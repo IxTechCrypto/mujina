@@ -21,7 +21,8 @@ use mujina_esp32::hud_render::{
 use mujina_esp32::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use mujina_esp32::i2c_bus::NerdqxI2c;
 use mujina_esp32::lcd_driver::{rgb565, DmaFramebuffer, St7789Panel};
-use mujina_esp32::lcd_hud::{HudData, Screen, UiTheme};
+use mujina_esp32::hud_data::HudData;
+use mujina_esp32::lcd_hud::{Screen, UiTheme};
 use mujina_esp32::net_web::{
     compute_merkle_root, connect_wifi, eval_fan_curve_pct, hash_to_wire_words, header_difficulty,
     load_config_nvs, new_shared_telemetry, reset_reason_name,
@@ -38,6 +39,7 @@ const BOOT_SPLASH_FRAMES: u32 = 30;
 const BOOT_SPLASH_FRAME_MS: u64 = 40;
 const LOOP_TICK_MS: u64 = 50;
 const SENSOR_POLL_TICKS: u32 = 5; // 250 ms (~4 Hz)
+const RENDER_TICKS: u32 = 2; // 100 ms (~10 FPS) so the dial sweeps animate smoothly
 const DEFAULT_VCORE_MV: u16 = START_MV;
 const DEFAULT_FAN_DUTY_PCT: u8 = 50;
 const DEFAULT_ASIC_FREQ_MHZ: u16 = START_FREQ_MHZ;
@@ -109,7 +111,20 @@ fn hud_snapshot(t: &LiveTelemetry, vr_temp: Option<f32>, net_nbits: u32) -> HudD
         hw_errors: t.hw_errors,
         uptime_s: t.uptime_s,
         net_nbits,
+        btc_height: t.btc_height,
+        btc_price_usd: t.btc_price_usd,
+        utc_s: wall_clock_utc_s(),
     }
+}
+
+/// Seconds since the Unix epoch once SNTP has set the clock (`None` before that).
+fn wall_clock_utc_s() -> Option<u64> {
+    const MIN_VALID_UNIX_S: u64 = 1_704_067_200; // 2024-01-01
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
+        .filter(|s| *s >= MIN_VALID_UNIX_S)
 }
 
 fn parse_hex_u32(s: &str) -> u32 {
@@ -619,6 +634,16 @@ fn app_main() {
     let mut last_wifi_check = Instant::now();
     let mut last_stratum_rx = Instant::now();
 
+    // Wall clock (needed for TLS certificate checks and the LCD clock) and BTC market data.
+    let _sntp = if wifi_connected {
+        esp_idf_svc::sntp::EspSntp::new_default().ok()
+    } else {
+        None
+    };
+    if !is_ap_mode {
+        mujina_esp32::market::spawn(telemetry.clone());
+    }
+
     unsafe {
         let _ = esp_idf_svc::sys::esp_task_wdt_add(core::ptr::null_mut());
     }
@@ -637,6 +662,9 @@ fn app_main() {
         }
         if b2_low && !prev_btn2_low {
             active_screen = active_screen.prev();
+        }
+        if let Some(n) = telemetry.lock().ok().and_then(|mut g| g.screen_req.take()) {
+            active_screen = Screen::ALL[(n as usize) % Screen::ALL.len()];
         }
         let btn_edge = (b1_low && !prev_btn1_low) || (b2_low && !prev_btn2_low);
         prev_btn1_low = b1_low;
@@ -1385,7 +1413,7 @@ fn app_main() {
         }
 
         // Render screen on every sensor poll or button state change (~4 Hz animation)
-        if tick % SENSOR_POLL_TICKS == 0 || btn_edge {
+        if tick % RENDER_TICKS == 0 || btn_edge {
             let eff_jth = if hashrate_ghs > 0.1 && pin_w > 0.1 {
                 Some(pin_w / (hashrate_ghs / 1000.0))
             } else {
@@ -1403,13 +1431,13 @@ fn app_main() {
                 None
             };
             match (active_screen, hud.as_ref()) {
-                (Screen::ChipDieGrid, Some(d)) => draw_chip_grid(fb, d, ui_theme),
-                (Screen::TunerPsu, Some(d)) => draw_tuner_psu(fb, d, ui_theme),
-                (Screen::PoolShares, Some(d)) => draw_pool_shares(fb, d, ui_theme),
-                (Screen::ClockBtc, Some(d)) => draw_clock(fb, d, ui_theme),
+                (Screen::ChipDieGrid, Some(d)) => draw_chip_grid(fb, d, frame, ui_theme),
+                (Screen::TunerPsu, Some(d)) => draw_tuner_psu(fb, d, frame, ui_theme),
+                (Screen::PoolShares, Some(d)) => draw_pool_shares(fb, d, frame, ui_theme),
+                (Screen::ClockBtc, Some(d)) => draw_clock(fb, d, frame, ui_theme),
                 (Screen::SystemQr, _) => {
-                    // Alternate Wi-Fi join / dashboard QR every ~6 s (24 frames at ~4 Hz).
-                    let qr_mode = if (frame / 24) % 2 == 0 { qr_base_mode } else { qr_base_mode.toggle() };
+                    // Alternate Wi-Fi join / dashboard QR every ~6 s (60 frames at ~10 FPS).
+                    let qr_mode = if (frame / 60) % 2 == 0 { qr_base_mode } else { qr_base_mode.toggle() };
                     let qr = match qr_mode {
                         QrMode::WifiJoin => &qr_wifi,
                         QrMode::DashboardUrl => &qr_url,
@@ -1446,6 +1474,12 @@ fn app_main() {
                 }
             }
 
+            if mujina_esp32::hud_data::SHOT_REQ.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                if let Ok(mut shot) = mujina_esp32::hud_data::FRAME_SHOT.lock() {
+                    shot.clear();
+                    shot.extend_from_slice(&fb[..]);
+                }
+            }
             if let Some(p) = panel.as_mut() {
                 let _ = p.draw_full(fb);
             }

@@ -341,6 +341,11 @@ pub struct LiveTelemetry {
     pub fan_pct: u8,
     /// VR fan (EMC2302 ch1) duty; `fan_pct` is the ASIC fan (ch2).
     pub fan_vr_pct: u8,
+    /// Bitcoin tip height / USD price from mempool.space and CoinGecko (LCD clock screen).
+    pub btc_height: Option<u32>,
+    pub btc_price_usd: Option<f64>,
+    /// LCD screen index requested over HTTP (`PATCH /api/v0/display/screen`), consumed by the display loop.
+    pub screen_req: Option<u8>,
     pub fan_auto: bool,
     pub fan_manual_pct: u8,
     pub fan_curve: Vec<(f32, u8)>,
@@ -395,6 +400,9 @@ impl Default for LiveTelemetry {
             fan_rpm: [None; 2],
             fan_pct: 50,
             fan_vr_pct: 60,
+            btc_height: None,
+            btc_price_usd: None,
+            screen_req: None,
             fan_auto: true,
             fan_manual_pct: 25,
             fan_curve: vec![(50.0, 30), (58.0, 50), (60.0, 80), (62.0, 100)],
@@ -1340,6 +1348,51 @@ fn handle_http_client(
             let _ = save_config_nvs(nvs, &cfg);
             let json = format!("{{\"theme\":\"{}\"}}", theme.as_str());
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/display/screen") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let n = extract_json_f64_field(&body_str, "\"screen\"")
+                .filter(|v| v.is_finite() && (0.0..6.0).contains(v))
+                .map(|v| v as u8);
+            let Some(n) = n else {
+                write_http_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    &[],
+                    b"{\"error\":\"screen must be 0..5\"}",
+                );
+                return;
+            };
+            if let Ok(mut guard) = telemetry.lock() {
+                guard.screen_req = Some(n);
+            }
+            let json = format!("{{\"screen\":{n}}}");
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/display/screenshot") => {
+            use crate::hud_data::{frame_to_bmp, FRAME_SHOT, SHOT_REQ};
+            use std::sync::atomic::Ordering;
+            if let Ok(mut f) = FRAME_SHOT.lock() {
+                f.clear();
+            }
+            SHOT_REQ.store(true, Ordering::SeqCst);
+            let mut frame: Vec<u16> = Vec::new();
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if let Ok(f) = FRAME_SHOT.lock() {
+                    if !f.is_empty() {
+                        frame = f.clone();
+                        break;
+                    }
+                }
+            }
+            if frame.is_empty() {
+                write_http_response(&mut stream, "503 Service Unavailable", "text/plain", &[], b"no frame");
+            } else {
+                let bmp = frame_to_bmp(&frame, crate::hw_pins::LCD_WIDTH as usize, crate::hw_pins::LCD_HEIGHT as usize);
+                write_http_response(&mut stream, "200 OK", "image/bmp", &[("Cache-Control", "no-store")], &bmp);
+            }
         }
         ("POST", "/api/v0/reboot") | ("POST", "/api/v0/restart") => {
             write_http_response(&mut stream, "200 OK", "application/json", &[], b"{\"ok\":true}");

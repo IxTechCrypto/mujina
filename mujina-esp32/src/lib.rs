@@ -7,12 +7,16 @@ pub mod captive_dns;
 pub mod chip_tuner;
 #[cfg(feature = "esp32s3")]
 pub mod hud_render;
+#[cfg(any(test, feature = "esp32s3"))]
+pub mod hud_data;
 pub mod hw_pins;
 #[cfg(feature = "esp32s3")]
 pub mod i2c_bus;
 #[cfg(feature = "esp32s3")]
 pub mod lcd_driver;
 pub mod lcd_hud;
+#[cfg(any(test, feature = "esp32s3"))]
+pub mod market;
 #[cfg(any(test, feature = "esp32s3"))]
 pub mod net_web;
 pub mod power_cooling;
