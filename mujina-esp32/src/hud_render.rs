@@ -400,7 +400,7 @@ fn draw_trace_pulses(fb: &mut [u16], st: &ThemeStyle, cx: i32, cy: i32, frame: u
         let l1 = dx.abs().max(dy.abs()).max(1);
         let total = l1 + (CARD_X - kx);
         let period = total + TAIL + 6;
-        let head = ((frame as i32 * 6) + i as i32 * (period / 4 + 7)) % period;
+        let head = ((frame as i32 * 3) + i as i32 * (period / 4 + 7)) % period;
         let accent = st.accents[i];
         let point = |s: i32| -> (i32, i32) {
             if s < l1 {
@@ -490,14 +490,14 @@ pub fn draw_main_hud(
     let cy = dial.cy as i32;
     // Several short arcs in different accent colours, rotating at different speeds.
     let ac = st.accents;
-    let outer = ((frame * 4) % 360) as f32;
+    let outer = ((frame * 2) % 360) as f32;
     for (k, col) in [ac[0], ac[1], ac[3]].iter().enumerate() {
         draw_arc_segment(fb, cx, cy, 94, 100, outer + k as f32 * 120.0, 22.0, *col, 23);
     }
-    let mid = (360.0 - ((frame * 3) % 360) as f32).rem_euclid(360.0);
+    let mid = (360.0 - ((frame * 3 / 2) % 360) as f32).rem_euclid(360.0);
     draw_arc_segment(fb, cx, cy, 82, 86, mid, 16.0, ac[2], 23);
     draw_arc_segment(fb, cx, cy, 82, 86, mid + 180.0, 16.0, ac[0], 23);
-    let inner = ((frame * 6) % 360) as f32;
+    let inner = ((frame * 3) % 360) as f32;
     draw_arc_segment(fb, cx, cy, 71, 75, inner, 14.0, ac[3], 23);
     draw_arc_segment(fb, cx, cy, 71, 75, inner + 180.0, 14.0, ac[1], 23);
 
@@ -667,7 +667,7 @@ fn draw_bar(fb: &mut [u16], st: &ThemeStyle, r: Rect, frac: f32, color: u16, fra
         fill_rect(fb, r.x as i32, r.y as i32, w, r.h as i32, color);
         // Bright glint sliding along the filled part, like the Nano 3S dial sweeps.
         let glint = 6;
-        let gx = ((frame as i32 * 3) % (w + glint)) - glint;
+        let gx = ((frame as i32 * 3 / 2) % (w + glint)) - glint;
         let x0 = gx.max(0);
         let x1 = (gx + glint).min(w);
         if x1 > x0 {
@@ -697,8 +697,8 @@ fn begin_page(fb: &mut [u16], st: &ThemeStyle, title: &str, frame: u32) {
     draw_aa_text(fb, tx, 4, title, st.font_val, st.primary);
     // Header activity ring: two counter-rotating arcs.
     let (cx, cy) = (tx - 12, 11);
-    draw_arc_segment(fb, cx, cy, 5, 8, ((frame * 14) % 360) as f32, 100.0, st.primary, 0);
-    draw_arc_segment(fb, cx, cy, 2, 4, (360 - (frame * 9) % 360) as f32, 130.0, st.secondary, 0);
+    draw_arc_segment(fb, cx, cy, 5, 8, ((frame * 7) % 360) as f32, 100.0, st.primary, 0);
+    draw_arc_segment(fb, cx, cy, 2, 4, (360 - (frame * 9 / 2) % 360) as f32, 130.0, st.secondary, 0);
 }
 
 /// `ChipDieGrid`: 2x2 cards, one per BM1370, with a large die temperature and a load bar.
@@ -842,8 +842,8 @@ pub fn draw_clock(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let secs = d.utc_s.map_or(d.uptime_s % 60, |u| u % 60);
     draw_arc_segment(fb, cx, cy, 26, 29, 0.0, 360.0, st.card_line, clip);
     draw_arc_segment(fb, cx, cy, 26, 29, 270.0, (secs as f32 + 1.0) * 6.0, st.ok, clip);
-    draw_arc_segment(fb, cx, cy, 20, 23, ((frame * 5) % 360) as f32, 80.0, st.primary, clip);
-    draw_arc_segment(fb, cx, cy, 14, 17, (360 - (frame * 8) % 360) as f32, 60.0, st.secondary, clip);
+    draw_arc_segment(fb, cx, cy, 20, 23, ((frame * 5 / 2) % 360) as f32, 80.0, st.primary, clip);
+    draw_arc_segment(fb, cx, cy, 14, 17, (360 - (frame * 4) % 360) as f32, 60.0, st.secondary, clip);
     let bw = measure_aa_text("BTC", st.font_val);
     draw_aa_text(fb, cx - bw / 2 + 1, cy - 6, "BTC", st.font_val, st.primary);
 

@@ -39,7 +39,7 @@ const BOOT_SPLASH_FRAMES: u32 = 30;
 const BOOT_SPLASH_FRAME_MS: u64 = 40;
 const LOOP_TICK_MS: u64 = 50;
 const SENSOR_POLL_TICKS: u32 = 5; // 250 ms (~4 Hz)
-const RENDER_TICKS: u32 = 2; // 100 ms (~10 FPS) so the dial sweeps animate smoothly
+const RENDER_TICKS: u32 = 1; // every 50 ms tick: 20 FPS target for smooth dial sweeps
 const DEFAULT_VCORE_MV: u16 = START_MV;
 const DEFAULT_FAN_DUTY_PCT: u8 = 50;
 const DEFAULT_ASIC_FREQ_MHZ: u16 = START_FREQ_MHZ;
@@ -602,6 +602,12 @@ fn app_main() {
     let start_time = Instant::now();
     let mut tick: u32 = 0;
     let mut frame: u32 = 0;
+    // Display timing statistics (logged and served by GET /api/v0/display every ~10 s).
+    let mut st_window = Instant::now();
+    let mut st_frames: u32 = 0;
+    let mut st_render_us: u64 = 0;
+    let mut st_draw_us: u64 = 0;
+    let mut st_loop_max_us: u64 = 0;
     let mut shares_accepted: u64 = 0;
     let mut shares_rejected: u64 = 0;
     let mut best_diff: f64 = 0.0;
@@ -649,6 +655,7 @@ fn app_main() {
     }
 
     loop {
+        let loop_t0 = Instant::now();
         unsafe {
             let _ = esp_idf_svc::sys::esp_task_wdt_reset();
         }
@@ -1414,6 +1421,7 @@ fn app_main() {
 
         // Render screen on every sensor poll or button state change (~4 Hz animation)
         if tick % RENDER_TICKS == 0 || btn_edge {
+            let render_t0 = Instant::now();
             let eff_jth = if hashrate_ghs > 0.1 && pin_w > 0.1 {
                 Some(pin_w / (hashrate_ghs / 1000.0))
             } else {
@@ -1480,13 +1488,45 @@ fn app_main() {
                     shot.extend_from_slice(&fb[..]);
                 }
             }
+            let draw_t0 = Instant::now();
+            st_render_us += (draw_t0 - render_t0).as_micros() as u64;
             if let Some(p) = panel.as_mut() {
                 let _ = p.draw_full(fb);
             }
+            st_draw_us += draw_t0.elapsed().as_micros() as u64;
+            st_frames += 1;
             frame = frame.wrapping_add(1);
+        }
+        st_loop_max_us = st_loop_max_us.max(loop_t0.elapsed().as_micros() as u64);
+        if st_window.elapsed() >= Duration::from_secs(10) && st_frames > 0 {
+            use std::sync::atomic::Ordering::Relaxed;
+            let secs = st_window.elapsed().as_secs_f32();
+            let fps_x10 = (st_frames as f32 / secs * 10.0) as u32;
+            let render_us = (st_render_us / st_frames as u64) as u32;
+            let draw_us = (st_draw_us / st_frames as u64) as u32;
+            mujina_esp32::hud_data::DISPLAY_FPS_X10.store(fps_x10, Relaxed);
+            mujina_esp32::hud_data::DISPLAY_RENDER_US.store(render_us, Relaxed);
+            mujina_esp32::hud_data::DISPLAY_DRAW_US.store(draw_us, Relaxed);
+            mujina_esp32::hud_data::DISPLAY_LOOP_MAX_US.store(st_loop_max_us as u32, Relaxed);
+            log::info!(
+                "display: {:.1} fps, render {:.1} ms, panel transfer {:.1} ms, longest loop {:.1} ms",
+                fps_x10 as f32 / 10.0,
+                render_us as f32 / 1000.0,
+                draw_us as f32 / 1000.0,
+                st_loop_max_us as f32 / 1000.0
+            );
+            st_window = Instant::now();
+            st_frames = 0;
+            st_render_us = 0;
+            st_draw_us = 0;
+            st_loop_max_us = 0;
         }
 
         tick = tick.wrapping_add(1);
-        thread::sleep(Duration::from_millis(LOOP_TICK_MS));
+        // Pace to a fixed period: sleep only for what is left of the tick, so the
+        // render time does not stretch the frame interval.
+        let spent = loop_t0.elapsed();
+        let budget = Duration::from_millis(LOOP_TICK_MS);
+        thread::sleep(if spent < budget { budget - spent } else { Duration::from_millis(1) });
     }
 }

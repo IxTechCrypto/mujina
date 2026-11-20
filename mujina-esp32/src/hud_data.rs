@@ -162,3 +162,12 @@ mod tests {
         assert_eq!(network_difficulty(0), 0.0);
     }
 }
+
+/// Display loop statistics, refreshed every ~10 s by the main loop and served by `GET /api/v0/display`.
+pub static DISPLAY_FPS_X10: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Average time to render one frame into the framebuffer, microseconds.
+pub static DISPLAY_RENDER_US: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Average time of the panel transfer (`draw_full`), microseconds.
+pub static DISPLAY_DRAW_US: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Longest main-loop iteration in the window, microseconds.
+pub static DISPLAY_LOOP_MAX_US: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
