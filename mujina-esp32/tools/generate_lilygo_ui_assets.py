@@ -349,8 +349,8 @@ HUD_CARDS = [
     (186, 92, 128, 29, "EFF"),
     (186, 125, 128, 29, "FAN"),
 ]
-DIAL_CX, DIAL_CY = 50, 134
-TRACE_STARTS = [(DIAL_CX + 56, DIAL_CY - 65), (DIAL_CX + 76, DIAL_CY - 40), (DIAL_CX + 85, DIAL_CY - 12), (DIAL_CX + 84, DIAL_CY + 16)]
+DIAL_CX, DIAL_CY = 58, 134
+TRACE_STARTS = [(DIAL_CX + 76, DIAL_CY - 65), (DIAL_CX + 92, DIAL_CY - 40), (DIAL_CX + 99, DIAL_CY - 12), (DIAL_CX + 99, DIAL_CY + 16)]
 
 
 def render_hud_cyber() -> Image.Image:
@@ -367,9 +367,9 @@ def render_hud_cyber() -> Image.Image:
 
     # CutoffDial tracks
     dcx, dcy = DIAL_CX * SCALE, DIAL_CY * SCALE
-    draw_smooth_arc(d, dcx, dcy, 79 * SCALE, 0, 360, 8 * SCALE, (18, 28, 44, 235), round_caps=False)
-    draw_smooth_arc(d, dcx, dcy, 68 * SCALE, 0, 360, 4 * SCALE, (0, 240, 255, 36), round_caps=False)
-    draw_smooth_arc(d, dcx, dcy, 58 * SCALE, 0, 360, 2 * SCALE, (255, 176, 0, 32), round_caps=False)
+    draw_smooth_arc(d, dcx, dcy, 96 * SCALE, 0, 360, 8 * SCALE, (18, 28, 44, 235), round_caps=False)
+    draw_smooth_arc(d, dcx, dcy, 84 * SCALE, 0, 360, 4 * SCALE, (0, 240, 255, 36), round_caps=False)
+    draw_smooth_arc(d, dcx, dcy, 73 * SCALE, 0, 360, 2 * SCALE, (255, 176, 0, 32), round_caps=False)
 
     f_lbl = get_font(SPACE_MONO, 7.6 * SCALE)
     accents = [(255, 176, 0, 255), (0, 240, 255, 255), (27, 255, 156, 255), (255, 46, 151, 255)]
@@ -397,13 +397,13 @@ def render_hud_minimal() -> Image.Image:
 
     dcx, dcy = DIAL_CX * SCALE, DIAL_CY * SCALE
     rim_l = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
-    draw_smooth_arc(ImageDraw.Draw(rim_l), dcx, dcy, 79 * SCALE, 0, 360, 9.5 * SCALE, (255, 255, 255, 205))
-    draw_smooth_arc(ImageDraw.Draw(rim_l), dcx, dcy, 68 * SCALE, 0, 360, 5.5 * SCALE, (255, 255, 255, 185))
+    draw_smooth_arc(ImageDraw.Draw(rim_l), dcx, dcy, 96 * SCALE, 0, 360, 9.5 * SCALE, (255, 255, 255, 205))
+    draw_smooth_arc(ImageDraw.Draw(rim_l), dcx, dcy, 84 * SCALE, 0, 360, 5.5 * SCALE, (255, 255, 255, 185))
     scr.alpha_composite(rim_l)
 
     tr_l = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
-    draw_smooth_arc(ImageDraw.Draw(tr_l), dcx, dcy, 79 * SCALE, 0, 360, 7.5 * SCALE, (15, 23, 42, 24))
-    draw_smooth_arc(ImageDraw.Draw(tr_l), dcx, dcy, 68 * SCALE, 0, 360, 4.0 * SCALE, (15, 23, 42, 20))
+    draw_smooth_arc(ImageDraw.Draw(tr_l), dcx, dcy, 96 * SCALE, 0, 360, 7.5 * SCALE, (15, 23, 42, 24))
+    draw_smooth_arc(ImageDraw.Draw(tr_l), dcx, dcy, 84 * SCALE, 0, 360, 4.0 * SCALE, (15, 23, 42, 20))
     scr.alpha_composite(tr_l)
 
     d = ImageDraw.Draw(scr, "RGBA")
@@ -436,11 +436,11 @@ def render_hud_parasite() -> Image.Image:
     for i in range(36):
         ang = math.radians(i * 10.0)
         major = (i % 3 == 0)
-        r_out = 84 * SCALE
-        r_in = (75 if major else 78) * SCALE
+        r_out = 100 * SCALE
+        r_in = (91 if major else 94) * SCALE
         d.line([(dcx + r_in * math.cos(ang), dcy + r_in * math.sin(ang)), (dcx + r_out * math.cos(ang), dcy + r_out * math.sin(ang))],
                fill=(255, 255, 255, 255) if major else (68, 68, 68, 255), width=int((2.0 if major else 1.0) * SCALE))
-    draw_smooth_arc(d, dcx, dcy, 68 * SCALE, 0, 360, 2 * SCALE, (70, 70, 70, 255), round_caps=False)
+    draw_smooth_arc(d, dcx, dcy, 84 * SCALE, 0, 360, 2 * SCALE, (70, 70, 70, 255), round_caps=False)
 
     f_lbl = get_font(COURIER_BOLD, 8.0 * SCALE)
     for i, (cx, cy, cw, ch, lbl) in enumerate(HUD_CARDS):

@@ -347,6 +347,44 @@ pub fn draw_boot_splash(fb: &mut [u16], frame: u32, total_frames: u32, theme: Ui
     }
 }
 
+/// Energy pulses that run from the hashrate dial along each circuit trace to its metric card.
+/// The geometry mirrors `TRACE_STARTS` / `HUD_CARDS` in `tools/generate_lilygo_ui_assets.py`.
+fn draw_trace_pulses(fb: &mut [u16], st: &ThemeStyle, cx: i32, cy: i32, frame: u32) {
+    const DYS: [i32; 4] = [-65, -40, -12, 16];
+    const DXS: [i32; 4] = [76, 92, 99, 99];
+    const CARD_X: i32 = 186;
+    const CARD_YS: [i32; 4] = [40, 73, 106, 139];
+    for i in 0..4 {
+        let (sx, sy) = (cx + DXS[i], cy + DYS[i]);
+        let ey = CARD_YS[i];
+        let kx = (sx + (ey - sy).abs()).min(CARD_X - 8);
+        let (dx, dy) = (kx - sx, ey - sy);
+        let l1 = dx.abs().max(dy.abs()).max(1);
+        let total = l1 + (CARD_X - kx);
+        let period = total + 40;
+        let head = ((frame as i32 * 5) + i as i32 * 31) % period;
+        // Head plus a short fading tail, each point placed along the polyline.
+        for (k, back) in [0i32, 4, 8, 12].iter().enumerate() {
+            let s = head - back;
+            if s < 0 || s > total {
+                continue;
+            }
+            let (px, py) = if s < l1 {
+                (sx + dx * s / l1, sy + dy * s / l1)
+            } else {
+                (kx + (s - l1), ey)
+            };
+            let (size, col) = match k {
+                0 => (3, st.text_primary),
+                1 => (3, st.primary),
+                2 => (2, st.primary),
+                _ => (2, st.secondary),
+            };
+            fill_rect(fb, px - size / 2, py - size / 2, size, size, col);
+        }
+    }
+}
+
 /// Draw `MainHud` using the 4x-supersampled template background, animated dial arcs,
 /// Wi-Fi AP/STA network name & IP in the header, and anti-aliased card values.
 #[allow(clippy::too_many_arguments)]
@@ -402,9 +440,11 @@ pub fn draw_main_hud(
     let cx = dial.cx as i32;
     let cy = dial.cy as i32;
     let sweep_start = ((frame * 4) % 360) as f32;
-    draw_arc_segment(fb, cx, cy, 75, 83, sweep_start, 78.0, st.primary, 23);
+    draw_arc_segment(fb, cx, cy, 92, 100, sweep_start, 78.0, st.primary, 23);
     let inner_start = (360.0 - ((frame * 3) % 360) as f32).rem_euclid(360.0);
-    draw_arc_segment(fb, cx, cy, 66, 70, inner_start, 56.0, st.secondary, 23);
+    draw_arc_segment(fb, cx, cy, 82, 86, inner_start, 56.0, st.secondary, 23);
+
+    draw_trace_pulses(fb, &st, cx, cy, frame);
 
     // Hero hashrate inside cutoff circle
     let (hr_val, hr_unit) = if hashrate_ghs >= 1000.0 {

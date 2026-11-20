@@ -132,11 +132,11 @@ pub struct CutoffDial {
 
 impl CutoffDial {
     pub const MAIN_HUD: Self = Self {
-        cx: 50,
+        cx: 58,
         cy: 134,
-        r_outer: 86,
-        r_mid: 74,
-        r_inner: 62,
+        r_outer: 100,
+        r_mid: 84,
+        r_inner: 73,
         ring_width: 9,
     };
 
