@@ -1330,12 +1330,18 @@ fn handle_http_client(
         ("GET", "/api/v0/display") => {
             use std::sync::atomic::Ordering::Relaxed;
             let json = format!(
-                "{{\"theme\":\"{}\",\"fps\":{:.1},\"render_ms\":{:.1},\"draw_ms\":{:.1},\"loop_max_ms\":{:.1}}}",
+                "{{\"theme\":\"{}\",\"fps\":{:.1},\"render_ms\":{:.1},\"draw_ms\":{:.1},\"loop_max_ms\":{:.1},\"hud_stages_ms\":[{:.1},{:.1},{:.1},{:.1},{:.1},{:.1}]}}",
                 snap.ui_theme.as_str(),
                 crate::hud_data::DISPLAY_FPS_X10.load(Relaxed) as f32 / 10.0,
                 crate::hud_data::DISPLAY_RENDER_US.load(Relaxed) as f32 / 1000.0,
                 crate::hud_data::DISPLAY_DRAW_US.load(Relaxed) as f32 / 1000.0,
                 crate::hud_data::DISPLAY_LOOP_MAX_US.load(Relaxed) as f32 / 1000.0,
+                crate::hud_data::DISPLAY_STAGE_US[0].load(Relaxed) as f32 / 1000.0,
+                crate::hud_data::DISPLAY_STAGE_US[1].load(Relaxed) as f32 / 1000.0,
+                crate::hud_data::DISPLAY_STAGE_US[2].load(Relaxed) as f32 / 1000.0,
+                crate::hud_data::DISPLAY_STAGE_US[3].load(Relaxed) as f32 / 1000.0,
+                crate::hud_data::DISPLAY_STAGE_US[4].load(Relaxed) as f32 / 1000.0,
+                crate::hud_data::DISPLAY_STAGE_US[5].load(Relaxed) as f32 / 1000.0,
             );
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }

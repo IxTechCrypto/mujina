@@ -313,6 +313,9 @@ fn draw_rect_outline(fb: &mut [u16], r: Rect, color: u16) {
     fill_rect(fb, x + w - 1, y, 1, h, color);
 }
 
+/// Fill an annular arc: points between `r_inner` and `r_outer` of `(cx, cy)` whose angle (clockwise from +x,
+/// screen coordinates) lies within `sweep_deg` of `start_deg`. Only the ring's own pixels are visited and the
+/// angle test uses two cross products against the arc's end vectors, so there is no per-pixel trigonometry.
 fn draw_arc_segment(
     fb: &mut [u16],
     cx: i32,
@@ -328,25 +331,50 @@ fn draw_arc_segment(
     let r_out2 = r_outer * r_outer;
     let y0 = (cy - r_outer).max(y_min);
     let y1 = (cy + r_outer).min(LCD_HEIGHT as i32 - 1);
-    let x0 = (cx - r_outer).max(0);
-    let x1 = (cx + r_outer).min(LCD_WIDTH as i32 - 1);
-    let start = start_deg.rem_euclid(360.0);
+    let sweep = sweep_deg.clamp(0.0, 360.0);
+    let full = sweep >= 359.5;
+    // A sweep over 180 degrees is drawn as everything except the complementary (shorter) arc.
+    let (a0, span, invert) = if sweep > 180.0 {
+        ((start_deg + sweep).rem_euclid(360.0), 360.0 - sweep, true)
+    } else {
+        (start_deg.rem_euclid(360.0), sweep, false)
+    };
+    let (s0, c0) = a0.to_radians().sin_cos();
+    let (s1, c1) = (a0 + span).to_radians().sin_cos();
+    let w = LCD_WIDTH as i32;
     for y in y0..=y1 {
         let dy = y - cy;
         let dy2 = dy * dy;
+        if dy2 > r_out2 {
+            continue;
+        }
+        let xo = ((r_out2 - dy2) as f32).sqrt() as i32;
+        let xi = if dy2 < r_in2 { ((r_in2 - dy2) as f32).sqrt() as i32 } else { 0 };
         let base = (y as usize) * (LCD_WIDTH as usize);
-        for x in x0..=x1 {
-            let dx = x - cx;
-            let d2 = dx * dx + dy2;
-            if d2 >= r_in2 && d2 <= r_out2 {
-                let mut ang = (dy as f32).atan2(dx as f32).to_degrees();
-                if ang < 0.0 {
-                    ang += 360.0;
+        // Left and right spans of the ring on this row (a single span when the row misses the hole).
+        for (lo, hi) in [(cx - xo, cx - xi), (cx + xi, cx + xo)] {
+            if xi == 0 && lo > cx - xo {
+                continue; // single span already drawn by the left pass
+            }
+            let (lo, hi) = if xi == 0 { (cx - xo, cx + xo) } else { (lo, hi) };
+            for x in lo.max(0)..=hi.min(w - 1) {
+                let dx = x - cx;
+                let d2 = dx * dx + dy2;
+                if d2 < r_in2 || d2 > r_out2 {
+                    continue;
                 }
-                let rel = (ang - start).rem_euclid(360.0);
-                if rel <= sweep_deg {
+                let inside = if full {
+                    true
+                } else {
+                    let in_arc = c0 * dy as f32 - s0 * dx as f32 >= 0.0 && dx as f32 * s1 - dy as f32 * c1 >= 0.0;
+                    in_arc != invert
+                };
+                if inside {
                     fb[base + x as usize] = color;
                 }
+            }
+            if xi == 0 {
+                break;
             }
         }
     }
@@ -447,6 +475,13 @@ fn draw_trace_pulses(fb: &mut [u16], st: &ThemeStyle, cx: i32, cy: i32, frame: u
     }
 }
 
+/// Record the time since the previous lap in `DISPLAY_STAGE_US[i]` and restart the lap timer.
+fn lap(i: usize, t: &mut std::time::Instant) {
+    let now = std::time::Instant::now();
+    crate::hud_data::DISPLAY_STAGE_US[i].store((now - *t).as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
+    *t = now;
+}
+
 /// Draw `MainHud` using the 4x-supersampled template background, animated dial arcs,
 /// Wi-Fi AP/STA network name & IP in the header, and anti-aliased card values.
 #[allow(clippy::too_many_arguments)]
@@ -465,7 +500,9 @@ pub fn draw_main_hud(
     theme: UiTheme,
 ) {
     let st = theme_style(theme);
+    let mut lap_t = std::time::Instant::now();
     fb[..FRAME_LEN].copy_from_slice(st.hud_bg);
+    lap(0, &mut lap_t);
 
     // Header right: IP only (the SSID is on the QR screen), in the readable font.
     let hdr_info = if is_ap_mode { format!("AP {ip}") } else { ip.to_string() };
@@ -484,6 +521,7 @@ pub fn draw_main_hud(
     draw_aa_text(fb, ix, 2, &hdr_info, st.font_ip, hdr_col);
     let _ = preset;
 
+    lap(1, &mut lap_t);
     // Animated sweeping arcs inside bottom-left CutoffDial::MAIN_HUD
     let dial = CutoffDial::MAIN_HUD;
     let cx = dial.cx as i32;
@@ -501,7 +539,9 @@ pub fn draw_main_hud(
     draw_arc_segment(fb, cx, cy, 71, 75, inner, 14.0, ac[3], 23);
     draw_arc_segment(fb, cx, cy, 71, 75, inner + 180.0, 14.0, ac[1], 23);
 
+    lap(2, &mut lap_t);
     draw_trace_pulses(fb, &st, cx, cy, frame);
+    lap(3, &mut lap_t);
 
     // Hero hashrate inside cutoff circle
     let (hr_val, hr_unit) = if hashrate_ghs >= 1000.0 {
@@ -516,6 +556,7 @@ pub fn draw_main_hud(
     let uw = measure_aa_text(hr_unit, st.font_val);
     draw_aa_text(fb, (cx - uw / 2).max(6), cy + 20, hr_unit, st.font_val, st.primary);
 
+    lap(4, &mut lap_t);
     // 4 Telemetry callout card values (cards + labels already drawn in BG_HUD_*)
     let cards = match Screen::MainHud.layout() {
         ScreenLayout::MainHud { callout_cards, .. } => callout_cards,
@@ -564,6 +605,7 @@ pub fn draw_main_hud(
         let w = measure_aa_text(&val, st.font_hero);
         draw_aa_text(fb, card.right() as i32 - w - 8, card.y as i32 + (card.h as i32 - 26) / 2, &val, st.font_hero, col);
     }
+    lap(5, &mut lap_t);
 }
 
 /// Render the Front Wi-Fi AP & Scannable QR Code screen styled in the active Nano 3S theme.

@@ -171,3 +171,14 @@ pub static DISPLAY_RENDER_US: std::sync::atomic::AtomicU32 = std::sync::atomic::
 pub static DISPLAY_DRAW_US: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Longest main-loop iteration in the window, microseconds.
 pub static DISPLAY_LOOP_MAX_US: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Per-stage time of the last main-HUD frame, microseconds: background copy, header, dial arcs,
+/// trace pulses, hero number, callout cards. Diagnostic only.
+pub static DISPLAY_STAGE_US: [std::sync::atomic::AtomicU32; 6] = [
+    std::sync::atomic::AtomicU32::new(0),
+    std::sync::atomic::AtomicU32::new(0),
+    std::sync::atomic::AtomicU32::new(0),
+    std::sync::atomic::AtomicU32::new(0),
+    std::sync::atomic::AtomicU32::new(0),
+    std::sync::atomic::AtomicU32::new(0),
+];
