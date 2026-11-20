@@ -361,9 +361,9 @@ def render_hud_cyber() -> Image.Image:
     # Header bar
     d.rectangle([0, 0, CW, 22 * SCALE], fill=(10, 15, 28, 235))
     d.line([(0, 22 * SCALE), (CW, 22 * SCALE)], fill=(0, 240, 255, 150), width=SCALE)
-    f_b = get_font(ORBITRON, 8.5 * SCALE)
-    d.text((6 * SCALE, 6 * SCALE), "//", font=f_b, fill=(255, 46, 151, 255))
-    d.text((20 * SCALE, 6 * SCALE), "MUJINA", font=f_b, fill=(255, 255, 255, 255))
+    f_b = get_font(ORBITRON, 12.5 * SCALE)
+    d.text((6 * SCALE, 3.5 * SCALE), "//", font=f_b, fill=(255, 46, 151, 255))
+    d.text((25 * SCALE, 3.5 * SCALE), "MUJINA", font=f_b, fill=(255, 255, 255, 255))
 
     # CutoffDial tracks
     dcx, dcy = DIAL_CX * SCALE, DIAL_CY * SCALE
@@ -418,7 +418,7 @@ def render_hud_minimal() -> Image.Image:
         draw_glass_card(scr, cx * SCALE, cy * SCALE, cw * SCALE, ch * SCALE, 8 * SCALE, glass_fill, glass_rim, shadow, rim_w=1.2)
 
     d = ImageDraw.Draw(scr, "RGBA")
-    d.text((12 * SCALE, 5.5 * SCALE), "MUJINA", font=get_font(SEGOE_BOLD, 8.6 * SCALE), fill=(30, 41, 59, 255))
+    d.text((12 * SCALE, 3 * SCALE), "MUJINA", font=get_font(SEGOE_BOLD, 12.5 * SCALE), fill=(30, 41, 59, 255))
     f_lbl = get_font(SEGOE_BOLD, 8.0 * SCALE)
     for cx, cy, cw, ch, lbl in HUD_CARDS:
         d.text(((cx + 8) * SCALE, (cy + 9) * SCALE), lbl.title() if lbl != "VR" and lbl != "EFF" else lbl, font=f_lbl, fill=(92, 111, 132, 255))
@@ -430,7 +430,7 @@ def render_hud_parasite() -> Image.Image:
     d = ImageDraw.Draw(scr, "RGBA")
     d.rectangle([0, 0, CW - 1, CH - 1], outline=(255, 255, 255, 255), width=SCALE)
     d.line([(0, 22 * SCALE), (CW, 22 * SCALE)], fill=(255, 255, 255, 255), width=SCALE)
-    d.text((6 * SCALE, 6 * SCALE), "MUJINA // QX", font=get_font(COURIER_BOLD, 8.2 * SCALE), fill=(255, 255, 255, 255))
+    d.text((6 * SCALE, 4 * SCALE), "MUJINA // QX", font=get_font(COURIER_BOLD, 12 * SCALE), fill=(255, 255, 255, 255))
 
     dcx, dcy = DIAL_CX * SCALE, DIAL_CY * SCALE
     for i in range(36):
@@ -464,9 +464,9 @@ def render_qr_cyber() -> Image.Image:
     d = ImageDraw.Draw(scr, "RGBA")
     d.rectangle([0, 0, CW, 22 * SCALE], fill=(10, 15, 28, 235))
     d.line([(0, 22 * SCALE), (CW, 22 * SCALE)], fill=(0, 240, 255, 150), width=SCALE)
-    f_b = get_font(ORBITRON, 8.5 * SCALE)
-    d.text((6 * SCALE, 6 * SCALE), "//", font=f_b, fill=(255, 46, 151, 255))
-    d.text((20 * SCALE, 6 * SCALE), "MUJINA", font=f_b, fill=(255, 255, 255, 255))
+    f_b = get_font(ORBITRON, 12.5 * SCALE)
+    d.text((6 * SCALE, 3.5 * SCALE), "//", font=f_b, fill=(255, 46, 151, 255))
+    d.text((25 * SCALE, 3.5 * SCALE), "MUJINA", font=f_b, fill=(255, 255, 255, 255))
 
     draw_chamfered_card(d, 8 * SCALE, 27 * SCALE, 134 * SCALE, 134 * SCALE, 5 * SCALE, (10, 15, 28, 228), (0, 240, 255, 185), 1.2 * SCALE)
     d.rectangle([13 * SCALE, 32 * SCALE, 137 * SCALE, 156 * SCALE], fill=(255, 255, 255, 255))
@@ -485,7 +485,7 @@ def render_qr_minimal() -> Image.Image:
     draw_glass_card(scr, 148 * SCALE, 27 * SCALE, 164 * SCALE, 134 * SCALE, 10 * SCALE, glass_fill, glass_rim, shadow, rim_w=1.3)
     d = ImageDraw.Draw(scr, "RGBA")
     d.rectangle([13 * SCALE, 32 * SCALE, 137 * SCALE, 156 * SCALE], fill=(255, 255, 255, 255))
-    d.text((12 * SCALE, 5.5 * SCALE), "MUJINA", font=get_font(SEGOE_BOLD, 8.6 * SCALE), fill=(30, 41, 59, 255))
+    d.text((12 * SCALE, 3 * SCALE), "MUJINA", font=get_font(SEGOE_BOLD, 12.5 * SCALE), fill=(30, 41, 59, 255))
     return scr
 
 
@@ -494,7 +494,7 @@ def render_qr_parasite() -> Image.Image:
     d = ImageDraw.Draw(scr, "RGBA")
     d.rectangle([0, 0, CW - 1, CH - 1], outline=(255, 255, 255, 255), width=SCALE)
     d.line([(0, 22 * SCALE), (CW, 22 * SCALE)], fill=(255, 255, 255, 255), width=SCALE)
-    d.text((6 * SCALE, 6 * SCALE), "MUJINA // AP", font=get_font(COURIER_BOLD, 8.2 * SCALE), fill=(255, 255, 255, 255))
+    d.text((6 * SCALE, 4 * SCALE), "MUJINA // QX", font=get_font(COURIER_BOLD, 12 * SCALE), fill=(255, 255, 255, 255))
     d.rectangle([8 * SCALE, 27 * SCALE, 142 * SCALE, 161 * SCALE], fill=(255, 255, 255, 255), outline=(255, 255, 255, 255), width=SCALE)
     d.rectangle([148 * SCALE, 27 * SCALE, 312 * SCALE, 161 * SCALE], fill=(0, 0, 0, 255), outline=(212, 212, 212, 255), width=SCALE)
     d.rectangle([148 * SCALE, 27 * SCALE, 151 * SCALE, 161 * SCALE], fill=(255, 51, 51, 255))
@@ -561,6 +561,9 @@ FONT_SPECS = [
     ("FONT_COURIER_22", COURIER_BOLD, 22.0),
     ("FONT_COURIER_11", COURIER_BOLD, 11.0),
     ("FONT_COURIER_8", COURIER_BOLD, 8.4),
+    ("FONT_ORBITRON_15", ORBITRON, 15.0),
+    ("FONT_BAHN_16", BAHNSCHRIFT, 16.0),
+    ("FONT_COURIER_15", COURIER_BOLD, 15.0),
 ]
 
 

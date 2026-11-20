@@ -19,7 +19,8 @@ use crate::ui_assets::{
 };
 use crate::ui_fonts::{
     UiFont, UiGlyph, FONT_BAHN_12, FONT_BAHN_24, FONT_COURIER_11, FONT_COURIER_22, FONT_COURIER_8,
-    FONT_ORBITRON_11, FONT_ORBITRON_22, FONT_SEGOE_8, FONT_SPACE_8,
+    FONT_BAHN_16, FONT_COURIER_15, FONT_ORBITRON_11, FONT_ORBITRON_15, FONT_ORBITRON_22,
+    FONT_SEGOE_8, FONT_SPACE_8,
 };
 
 const FRAME_LEN: usize = (LCD_WIDTH as usize) * (LCD_HEIGHT as usize);
@@ -50,6 +51,10 @@ struct ThemeStyle {
     font_val: &'static UiFont,
     #[allow(dead_code)]
     font_sm: &'static UiFont,
+    /// Header IP address font (between `font_val` and `font_hero`).
+    font_ip: &'static UiFont,
+    /// Cycling accent colours (card neon, dial sweeps, trace pulses).
+    accents: [u16; 4],
     text_primary: u16,
     text_muted: u16,
     primary: u16,
@@ -72,6 +77,8 @@ fn theme_style(theme: UiTheme) -> ThemeStyle {
             font_hero: &FONT_ORBITRON_22,
             font_val: &FONT_ORBITRON_11,
             font_sm: &FONT_SPACE_8,
+            font_ip: &FONT_ORBITRON_15,
+            accents: [rgb565(255, 176, 0), rgb565(0, 240, 255), rgb565(27, 255, 156), rgb565(255, 46, 151)],
             text_primary: rgb565(255, 255, 255),
             text_muted: rgb565(132, 162, 192),
             primary: rgb565(255, 176, 0),
@@ -90,6 +97,8 @@ fn theme_style(theme: UiTheme) -> ThemeStyle {
             font_hero: &FONT_BAHN_24,
             font_val: &FONT_BAHN_12,
             font_sm: &FONT_SEGOE_8,
+            font_ip: &FONT_BAHN_16,
+            accents: [rgb565(0, 102, 204), rgb565(16, 185, 129), rgb565(124, 58, 237), rgb565(14, 165, 233)],
             text_primary: rgb565(30, 41, 59),
             text_muted: rgb565(92, 111, 132),
             primary: rgb565(0, 102, 204),
@@ -108,6 +117,8 @@ fn theme_style(theme: UiTheme) -> ThemeStyle {
             font_hero: &FONT_COURIER_22,
             font_val: &FONT_COURIER_11,
             font_sm: &FONT_COURIER_8,
+            font_ip: &FONT_COURIER_15,
+            accents: [rgb565(255, 51, 51), rgb565(255, 255, 255), rgb565(165, 165, 165), rgb565(255, 51, 51)],
             text_primary: rgb565(255, 255, 255),
             text_muted: rgb565(165, 165, 165),
             primary: rgb565(255, 255, 255),
@@ -275,6 +286,22 @@ fn draw_value_unit(
     draw_aa_text(fb, x + w + 4, y + 11, unit, st.font_val, st.text_muted);
 }
 
+/// Fill a rectangle with its four corners cut at 45 degrees by `c` pixels.
+fn fill_chamfer(fb: &mut [u16], x: i32, y: i32, w: i32, h: i32, c: i32, color: u16) {
+    for row in 0..h {
+        let inset = (c - row).max(c - (h - 1 - row)).max(0);
+        fill_rect(fb, x + inset, y + row, w - 2 * inset, 1, color);
+    }
+}
+
+/// Cyberpunk card: chamfered corners, 1 px outline and a neon strip on the left edge.
+fn draw_card_chamfer(fb: &mut [u16], st: &ThemeStyle, r: Rect, accent: u16) {
+    let (x, y, w, h, c) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32, 7);
+    fill_chamfer(fb, x, y, w, h, c, st.card_line);
+    fill_chamfer(fb, x + 1, y + 1, w - 2, h - 2, c - 1, st.card_bg);
+    fill_rect(fb, x, y + c, 3, h - 2 * c, accent);
+}
+
 fn draw_rect_outline(fb: &mut [u16], r: Rect, color: u16) {
     let x = r.x as i32;
     let y = r.y as i32;
@@ -376,9 +403,8 @@ fn draw_trace_pulses(fb: &mut [u16], st: &ThemeStyle, cx: i32, cy: i32, frame: u
             };
             let (size, col) = match k {
                 0 => (3, st.text_primary),
-                1 => (3, st.primary),
-                2 => (2, st.primary),
-                _ => (2, st.secondary),
+                1 => (3, st.accents[i]),
+                _ => (2, st.accents[i]),
             };
             fill_rect(fb, px - size / 2, py - size / 2, size, size, col);
         }
@@ -408,8 +434,8 @@ pub fn draw_main_hud(
     // Header right: IP only (the SSID is on the QR screen), in the readable font.
     let hdr_info = if is_ap_mode { format!("AP {ip}") } else { ip.to_string() };
     let _ = wifi_ssid;
-    let iw = measure_aa_text(&hdr_info, st.font_val);
-    let ix = (LCD_WIDTH as i32 - iw - 8).max(74);
+    let iw = measure_aa_text(&hdr_info, st.font_ip);
+    let ix = (LCD_WIDTH as i32 - iw - 8).max(120);
     let hdr_col = if is_ap_mode {
         if theme == UiTheme::Parasite {
             st.secondary
@@ -419,30 +445,25 @@ pub fn draw_main_hud(
     } else {
         st.text_primary
     };
-    draw_aa_text(fb, ix, 4, &hdr_info, st.font_val, hdr_col);
-
-    // Preset pill next to the brand if room remains
-    let pw = (measure_aa_text(preset, st.font_val) + 10).min(56);
-    if 74 + pw + 4 < ix {
-        let px = 72;
-        fill_rect(fb, px, 3, pw, 16, st.pill_bg);
-        draw_rect_outline(fb, Rect::new(px as u16, 3, pw as u16, 16), st.secondary);
-        let p_fg = if theme == UiTheme::Parasite {
-            rgb565(0, 0, 0)
-        } else {
-            st.text_primary
-        };
-        draw_aa_text(fb, px + 5, 4, preset, st.font_val, p_fg);
-    }
+    draw_aa_text(fb, ix, 2, &hdr_info, st.font_ip, hdr_col);
+    let _ = preset;
 
     // Animated sweeping arcs inside bottom-left CutoffDial::MAIN_HUD
     let dial = CutoffDial::MAIN_HUD;
     let cx = dial.cx as i32;
     let cy = dial.cy as i32;
-    let sweep_start = ((frame * 4) % 360) as f32;
-    draw_arc_segment(fb, cx, cy, 92, 100, sweep_start, 78.0, st.primary, 23);
-    let inner_start = (360.0 - ((frame * 3) % 360) as f32).rem_euclid(360.0);
-    draw_arc_segment(fb, cx, cy, 82, 86, inner_start, 56.0, st.secondary, 23);
+    // Several short arcs in different accent colours, rotating at different speeds.
+    let ac = st.accents;
+    let outer = ((frame * 4) % 360) as f32;
+    for (k, col) in [ac[0], ac[1], ac[3]].iter().enumerate() {
+        draw_arc_segment(fb, cx, cy, 94, 100, outer + k as f32 * 120.0, 22.0, *col, 23);
+    }
+    let mid = (360.0 - ((frame * 3) % 360) as f32).rem_euclid(360.0);
+    draw_arc_segment(fb, cx, cy, 82, 86, mid, 16.0, ac[2], 23);
+    draw_arc_segment(fb, cx, cy, 82, 86, mid + 180.0, 16.0, ac[0], 23);
+    let inner = ((frame * 6) % 360) as f32;
+    draw_arc_segment(fb, cx, cy, 71, 75, inner, 14.0, ac[3], 23);
+    draw_arc_segment(fb, cx, cy, 71, 75, inner + 180.0, 14.0, ac[1], 23);
 
     draw_trace_pulses(fb, &st, cx, cy, frame);
 
@@ -567,35 +588,27 @@ pub fn draw_ap_qr_screen(
     let ix = 156i32;
     let iw = 150i32;
     let net_label = if is_ap_mode { "WIFI (AP)" } else { "WIFI" };
-    draw_aa_text(fb, ix, 32, net_label, st.font_val, st.text_muted);
-    draw_aa_text(fb, ix, 46, &fit_text(wifi_ssid, st.font_val, iw), st.font_val, st.primary);
+    draw_aa_text(fb, ix, 36, net_label, st.font_val, st.text_muted);
+    draw_aa_text(fb, ix, 52, &fit_text(wifi_ssid, st.font_val, iw), st.font_val, st.primary);
 
-    draw_aa_text(fb, ix, 68, "DASHBOARD", st.font_val, st.text_muted);
+    draw_aa_text(fb, ix, 82, "DASHBOARD", st.font_val, st.text_muted);
     let url = format!("http://{ip}");
-    draw_aa_text(fb, ix, 82, &fit_text(&url, st.font_val, iw), st.font_val, st.text_primary);
+    draw_aa_text(fb, ix, 98, &fit_text(&url, st.font_val, iw), st.font_val, st.text_primary);
 
     // Mode pill: SCAN TO JOIN WIFI vs SCAN FOR DASHBOARD
     let mode_txt = match qr_mode {
         QrMode::WifiJoin => "SCAN: JOIN WIFI",
         QrMode::DashboardUrl => "SCAN: DASHBOARD",
     };
-    fill_rect(fb, ix, 102, 148, 20, st.pill_bg);
-    draw_rect_outline(fb, Rect::new(ix as u16, 102, 148, 20), st.secondary);
+    fill_rect(fb, ix, 126, 148, 24, st.pill_bg);
+    draw_rect_outline(fb, Rect::new(ix as u16, 126, 148, 24), st.secondary);
     let m_fg = if theme == UiTheme::Parasite {
         rgb565(0, 0, 0)
     } else {
         st.secondary
     };
-    draw_aa_text(fb, ix + 8, 105, mode_txt, st.font_val, m_fg);
-
-    // Live safety temps
-    let t_str = match (chip_temp_c, vr_temp_c) {
-        (Some(c), Some(v)) => format!("ASIC {c:.0}° VR {v:.0}°"),
-        (Some(c), None) => format!("ASIC {c:.0}°"),
-        _ => String::from("SENSORS READY"),
-    };
-    draw_aa_text(fb, ix, 130, &t_str, st.font_val, st.ok);
-    draw_aa_text(fb, ix, 146, "BTN1 NEXT  BTN2 PREV", st.font_val, st.text_muted);
+    draw_aa_text(fb, ix + 8, 131, mode_txt, st.font_val, m_fg);
+    let _ = (chip_temp_c, vr_temp_c);
 }
 
 fn fit_text(text: &str, font: &UiFont, max_w: i32) -> String {
@@ -663,10 +676,10 @@ pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let top = d.chip_hashrates_ghs.iter().cloned().fold(1.0f32, f32::max);
     for i in 0..4 {
         let c = cards[i];
-        draw_card(fb, &st, c);
-        let x = c.x as i32 + 8;
+        draw_card_chamfer(fb, &st, c, st.accents[i]);
+        let x = c.x as i32 + 10;
         let y = c.y as i32;
-        let right = c.right() as i32 - 8;
+        let right = c.right() as i32 - 10;
         draw_aa_text(fb, x, y + 4, &format!("CHIP {}", i + 1), st.font_val, st.text_muted);
         let hr = d.chip_hashrates_ghs[i];
         draw_text_right(fb, right, y + 4, &format!("{:.2} TH/S", hr / 1000.0), st.font_val, st.primary);
@@ -674,7 +687,8 @@ pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
         draw_aa_text(fb, x, y + 20, &temp_text(t), st.font_hero, temp_color(&st, t));
         let err = d.chip_error_pct[i];
         let err_col = if err > 2.0 { st.warn } else { st.ok };
-        draw_text_right(fb, right, y + 28, &format!("{err:.1}%"), st.font_val, err_col);
+        draw_text_right(fb, right, y + 19, "ERR", st.font_val, st.text_muted);
+        draw_text_right(fb, right, y + 33, &format!("{err:.1}%"), st.font_val, err_col);
         draw_bar(fb, &st, bars[i], hr / top, st.secondary, frame.wrapping_add(i as u32 * 7));
     }
     draw_page_dots(fb, Screen::ChipDieGrid, theme);
@@ -833,9 +847,10 @@ pub fn draw_clock(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     draw_card(fb, &st, right);
     draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 5, "BTC / USD", st.font_val, st.text_muted);
     let price = fmt_usd(d.btc_price_usd);
-    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 20, &fit_text(&price, st.font_hero, inner_w), st.font_hero, st.ok);
-    let psub = if d.btc_price_usd.is_some() { "COINGECKO" } else { "NO NETWORK" };
-    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 46, psub, st.font_val, st.text_muted);
+    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 26, &fit_text(&price, st.font_hero, inner_w), st.font_hero, st.ok);
+    if d.btc_price_usd.is_none() {
+        draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 46, "NO NETWORK", st.font_val, st.text_muted);
+    }
     draw_page_dots(fb, Screen::ClockBtc, theme);
 }
 
