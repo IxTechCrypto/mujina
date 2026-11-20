@@ -374,13 +374,24 @@ pub fn draw_boot_splash(fb: &mut [u16], frame: u32, total_frames: u32, theme: Ui
     }
 }
 
-/// Energy pulses that run from the hashrate dial along each circuit trace to its metric card.
+/// Blend `color` over one framebuffer pixel with `alpha` (0..=255), ignoring off-screen points.
+fn blend_at(fb: &mut [u16], x: i32, y: i32, color: u16, alpha: u32) {
+    if x < 0 || y < 0 || x >= LCD_WIDTH as i32 || y >= LCD_HEIGHT as i32 || alpha == 0 {
+        return;
+    }
+    let idx = (y as usize) * (LCD_WIDTH as usize) + x as usize;
+    fb[idx] = blend_pixel(fb[idx], color, alpha.min(255) as u8);
+}
+
+/// Bolts of energy that run from the hashrate dial along each circuit trace to its metric card:
+/// a bright core with a soft glow and a long fading comet tail in the card's accent colour.
 /// The geometry mirrors `TRACE_STARTS` / `HUD_CARDS` in `tools/generate_lilygo_ui_assets.py`.
 fn draw_trace_pulses(fb: &mut [u16], st: &ThemeStyle, cx: i32, cy: i32, frame: u32) {
     const DYS: [i32; 4] = [-65, -40, -12, 16];
     const DXS: [i32; 4] = [76, 92, 99, 99];
     const CARD_X: i32 = 186;
     const CARD_YS: [i32; 4] = [40, 73, 106, 139];
+    const TAIL: i32 = 44;
     for i in 0..4 {
         let (sx, sy) = (cx + DXS[i], cy + DYS[i]);
         let ey = CARD_YS[i];
@@ -388,25 +399,50 @@ fn draw_trace_pulses(fb: &mut [u16], st: &ThemeStyle, cx: i32, cy: i32, frame: u
         let (dx, dy) = (kx - sx, ey - sy);
         let l1 = dx.abs().max(dy.abs()).max(1);
         let total = l1 + (CARD_X - kx);
-        let period = total + 40;
-        let head = ((frame as i32 * 5) + i as i32 * 31) % period;
-        // Head plus a short fading tail, each point placed along the polyline.
-        for (k, back) in [0i32, 4, 8, 12].iter().enumerate() {
-            let s = head - back;
-            if s < 0 || s > total {
-                continue;
-            }
-            let (px, py) = if s < l1 {
+        let period = total + TAIL + 6;
+        let head = ((frame as i32 * 6) + i as i32 * (period / 4 + 7)) % period;
+        let accent = st.accents[i];
+        let point = |s: i32| -> (i32, i32) {
+            if s < l1 {
                 (sx + dx * s / l1, sy + dy * s / l1)
             } else {
                 (kx + (s - l1), ey)
-            };
-            let (size, col) = match k {
-                0 => (3, st.text_primary),
-                1 => (3, st.accents[i]),
-                _ => (2, st.accents[i]),
-            };
-            fill_rect(fb, px - size / 2, py - size / 2, size, size, col);
+            }
+        };
+        for t in (0..=TAIL).rev() {
+            let s = head - t;
+            if s < 0 || s > total {
+                continue;
+            }
+            let (px, py) = point(s);
+            // Intensity falls off quadratically from the head to the end of the tail.
+            let k = (TAIL - t) as u32 * 255 / TAIL as u32;
+            let a = (k * (k + 255) / 2 / 255).min(255);
+            // Soft glow around the streak.
+            for gy in -1..=1 {
+                for gx in -1..=1 {
+                    if gx != 0 || gy != 0 {
+                        blend_at(fb, px + gx, py + gy, accent, a / 2);
+                    }
+                }
+            }
+            // Bright core: accent that whitens toward the head.
+            for (ox, oy) in [(0, 0), (1, 0), (0, 1)] {
+                blend_at(fb, px + ox, py + oy, accent, a);
+                if t < 16 {
+                    blend_at(fb, px + ox, py + oy, st.text_primary, a * (16 - t as u32) / 16);
+                }
+            }
+        }
+        // Head flare.
+        if head <= total {
+            let (px, py) = point(head);
+            for gy in -2..=2 {
+                for gx in -2..=2 {
+                    blend_at(fb, px + gx, py + gy, accent, 120);
+                }
+            }
+            fill_rect(fb, px - 1, py - 1, 3, 3, st.text_primary);
         }
     }
 }

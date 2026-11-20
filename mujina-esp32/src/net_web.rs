@@ -33,12 +33,13 @@ use esp_idf_svc::wifi::{
 
 #[cfg(feature = "esp32s3")]
 static DASHBOARD_HTML_GZ: &[u8] = include_bytes!("../assets/dashboard.html.gz");
+/// Raccoon head mark shown next to the MUJINA wordmark in the dashboard header.
+static HEAD_MARK_SVG_GZ: &[u8] = include_bytes!("../assets/mujina-head-mark.svg.gz");
 
 #[cfg(feature = "esp32s3")]
 static AUTH_JS: &[u8] = b"/* embedded */\n";
 
 #[cfg(feature = "esp32s3")]
-static LOGO_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><polygon points="32,6 56,22 50,52 32,58 14,52 8,22" fill="#0a0f1c" stroke="#00f0ff" stroke-width="3"/><polygon points="14,20 24,10 28,24" fill="#ff2e97"/><polygon points="50,20 40,10 36,24" fill="#ff2e97"/><circle cx="24" cy="34" r="3.5" fill="#00f0ff"/><circle cx="40" cy="34" r="3.5" fill="#00f0ff"/><polygon points="32,42 27,37 37,37" fill="#c8ff00"/></svg>"##;
 
 #[cfg(feature = "esp32s3")]
 static LED_HTML: &str = r##"<!doctype html>
@@ -986,6 +987,18 @@ fn handle_http_client(
                 );
             }
         }
+        ("GET", "/mujina-head-mark.svg") => {
+            write_http_response(
+                &mut stream,
+                "200 OK",
+                "image/svg+xml",
+                &[
+                    ("Content-Encoding", "gzip"),
+                    ("Cache-Control", "public, max-age=86400"),
+                ],
+                HEAD_MARK_SVG_GZ,
+            );
+        }
         ("GET", "/pool") => {
             write_http_response(
                 &mut stream,
@@ -1011,15 +1024,6 @@ fn handle_http_client(
                 "application/javascript",
                 &[("Cache-Control", "no-store")],
                 AUTH_JS,
-            );
-        }
-        ("GET", "/mujina-head-mark.svg") => {
-            write_http_response(
-                &mut stream,
-                "200 OK",
-                "image/svg+xml",
-                &[("Cache-Control", "public, max-age=86400")],
-                LOGO_SVG,
             );
         }
         ("GET", "/info") => {
