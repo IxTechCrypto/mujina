@@ -734,13 +734,8 @@ fn temp_text(t: Option<f32>) -> String {
 fn begin_page(fb: &mut [u16], st: &ThemeStyle, title: &str, frame: u32) {
     fb[..FRAME_LEN].copy_from_slice(st.hud_bg);
     fill_rect(fb, 0, PAGE_Y as i32, LCD_WIDTH as i32, PAGE_HEIGHT as i32, st.page_bg);
-    let w = measure_aa_text(title, st.font_val);
-    let tx = (LCD_WIDTH as i32 - w - 8).max(86);
-    draw_aa_text(fb, tx, 4, title, st.font_val, st.primary);
-    // Header activity ring: two counter-rotating arcs.
-    let (cx, cy) = (tx - 12, 11);
-    draw_arc_segment(fb, cx, cy, 5, 8, ((frame * 7) % 360) as f32, 100.0, st.primary, 0);
-    draw_arc_segment(fb, cx, cy, 2, 4, (360 - (frame * 9 / 2) % 360) as f32, 130.0, st.secondary, 0);
+    // The screen title and the header activity ring are intentionally not drawn.
+    let _ = (title, frame);
 }
 
 /// `ChipDieGrid`: 2x2 cards, one per BM1370, with a large die temperature and a load bar.
