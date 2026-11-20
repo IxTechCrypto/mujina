@@ -295,12 +295,12 @@ impl Default for EmbeddedTunerState {
     fn default() -> Self {
         Self {
             enabled: true,
-            profile: String::from("max_hash"),
+            profile: String::from("efficient"),
             target_axis: None,
             target_value: None,
             continuous: true,
             phase: String::from("warmup"),
-            fan_target_c: 63.0,
+            fan_target_c: 60.0,
             best_freq_mhz: None,
             best_vcore_mv: None,
             best_j_th: None,
@@ -2913,7 +2913,7 @@ mod tests {
         assert!(data.contains("\"spd_dh\":1.50"));
 
         let auto = format_autotune_json(&t);
-        assert!(auto.contains("\"profile\":\"max_hash\""));
+        assert!(auto.contains("\"profile\":\"efficient\""));
         assert!(auto.contains("\"t_secs_ago\":15"));
         assert!(auto.contains("\"message\":\"test step\""));
 
