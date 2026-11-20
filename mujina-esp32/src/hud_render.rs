@@ -5,11 +5,11 @@
 use crate::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
 use crate::lcd_driver::{fill_rect, rgb565};
 use crate::hud_data::{
-    fmt_diff, fmt_hms, fmt_usd, fmt_utc_clock, network_difficulty, pool_host, worker_name, HudData,
+    fmt_diff, fmt_hms, fmt_usd, fmt_utc_clock, pool_host, worker_name, HudData,
 };
 use crate::market::{blocks_to_halving, fmt_thousands};
 use crate::lcd_hud::{
-    CutoffDial, Rect, Screen, ScreenLayout, UiTheme, BOOT_SPLASH_LAYOUT, BUTTON_HINT, FOOTER_HEIGHT,
+    CutoffDial, Rect, Screen, ScreenLayout, UiTheme, BOOT_SPLASH_LAYOUT, FOOTER_HEIGHT,
     PAGE_HEIGHT, PAGE_Y,
 };
 use crate::qr_code::QrMatrix;
@@ -48,6 +48,7 @@ struct ThemeStyle {
     qr_bg: &'static [u16; FRAME_LEN],
     font_hero: &'static UiFont,
     font_val: &'static UiFont,
+    #[allow(dead_code)]
     font_sm: &'static UiFont,
     text_primary: u16,
     text_muted: u16,
@@ -207,6 +208,73 @@ pub fn draw_aa_text(fb: &mut [u16], x: i32, y: i32, text: &str, font: &UiFont, c
     }
 }
 
+/// Like `draw_aa_text` but every font pixel becomes a `scale` x `scale` block (big hero numbers).
+pub fn draw_aa_text_scaled(
+    fb: &mut [u16],
+    x: i32,
+    y: i32,
+    text: &str,
+    font: &UiFont,
+    color_be: u16,
+    scale: i32,
+) {
+    let mut pen_x = x;
+    for ch in text.chars() {
+        let Some(g) = find_glyph(font, ch as u16) else {
+            continue;
+        };
+        let gw = g.width as i32;
+        let gh = g.height as i32;
+        let base_off = g.data_offset as usize;
+        for row in 0..gh {
+            for col in 0..gw {
+                let a = font.bitmap[base_off + (row as usize) * (gw as usize) + col as usize];
+                if a <= 4 {
+                    continue;
+                }
+                let px0 = pen_x + (g.x_off as i32 + col) * scale;
+                let py0 = y + (g.y_off as i32 + row) * scale;
+                for sy in 0..scale {
+                    let py = py0 + sy;
+                    if py < 0 || py >= LCD_HEIGHT as i32 {
+                        continue;
+                    }
+                    for sx in 0..scale {
+                        let px = px0 + sx;
+                        if px < 0 || px >= LCD_WIDTH as i32 {
+                            continue;
+                        }
+                        let idx = (py as usize) * (LCD_WIDTH as usize) + px as usize;
+                        fb[idx] = blend_pixel(fb[idx], color_be, a);
+                    }
+                }
+            }
+        }
+        pen_x += g.advance as i32 * scale;
+    }
+}
+
+/// Draw `text` so its right edge sits at `right`.
+fn draw_text_right(fb: &mut [u16], right: i32, y: i32, text: &str, font: &UiFont, color: u16) {
+    let w = measure_aa_text(text, font);
+    draw_aa_text(fb, right - w, y, text, font, color);
+}
+
+/// Big number in the hero font followed by a small unit label on the same baseline.
+fn draw_value_unit(
+    fb: &mut [u16],
+    st: &ThemeStyle,
+    x: i32,
+    y: i32,
+    num: &str,
+    unit: &str,
+    color: u16,
+) {
+    draw_aa_text(fb, x, y, num, st.font_hero, color);
+    let w = measure_aa_text(num, st.font_hero);
+    draw_aa_text(fb, x + w + 4, y + 11, unit, st.font_val, st.text_muted);
+}
+
 fn draw_rect_outline(fb: &mut [u16], r: Rect, color: u16) {
     let x = r.x as i32;
     let y = r.y as i32;
@@ -299,13 +367,10 @@ pub fn draw_main_hud(
     let st = theme_style(theme);
     fb[..FRAME_LEN].copy_from_slice(st.hud_bg);
 
-    // Header right: show broadcast AP / connected SSID + IP + [QR] hint
-    let hdr_info = if is_ap_mode {
-        format!("AP: {wifi_ssid} • {ip} [QR]")
-    } else {
-        format!("{wifi_ssid} • {ip}")
-    };
-    let iw = measure_aa_text(&hdr_info, st.font_sm);
+    // Header right: IP only (the SSID is on the QR screen), in the readable font.
+    let hdr_info = if is_ap_mode { format!("AP {ip}") } else { ip.to_string() };
+    let _ = wifi_ssid;
+    let iw = measure_aa_text(&hdr_info, st.font_val);
     let ix = (LCD_WIDTH as i32 - iw - 8).max(74);
     let hdr_col = if is_ap_mode {
         if theme == UiTheme::Parasite {
@@ -314,22 +379,22 @@ pub fn draw_main_hud(
             st.primary
         }
     } else {
-        st.text_muted
+        st.text_primary
     };
-    draw_aa_text(fb, ix, 6, &hdr_info, st.font_sm, hdr_col);
+    draw_aa_text(fb, ix, 4, &hdr_info, st.font_val, hdr_col);
 
-    // Preset pill next to brand if room remains
-    let pw = (measure_aa_text(preset, st.font_sm) + 10).min(56);
+    // Preset pill next to the brand if room remains
+    let pw = (measure_aa_text(preset, st.font_val) + 10).min(56);
     if 74 + pw + 4 < ix {
         let px = 72;
-        fill_rect(fb, px, 4, pw, 14, st.pill_bg);
-        draw_rect_outline(fb, Rect::new(px as u16, 4, pw as u16, 14), st.secondary);
+        fill_rect(fb, px, 3, pw, 16, st.pill_bg);
+        draw_rect_outline(fb, Rect::new(px as u16, 3, pw as u16, 16), st.secondary);
         let p_fg = if theme == UiTheme::Parasite {
             rgb565(0, 0, 0)
         } else {
             st.text_primary
         };
-        draw_aa_text(fb, px + 5, 6, preset, st.font_sm, p_fg);
+        draw_aa_text(fb, px + 5, 4, preset, st.font_val, p_fg);
     }
 
     // Animated sweeping arcs inside bottom-left CutoffDial::MAIN_HUD
@@ -347,12 +412,12 @@ pub fn draw_main_hud(
     } else {
         (format!("{:.0}", hashrate_ghs.max(0.0)), "GH/S")
     };
-    let vw = measure_aa_text(&hr_val, st.font_hero);
+    let vw = measure_aa_text(&hr_val, st.font_hero) * 2;
     let vx = (cx - vw / 2).max(6);
-    let vy = cy - 18;
-    draw_aa_text(fb, vx, vy, &hr_val, st.font_hero, st.text_primary);
-    let uw = measure_aa_text(hr_unit, st.font_sm);
-    draw_aa_text(fb, (cx - uw / 2).max(6), cy + 12, hr_unit, st.font_sm, st.primary);
+    let vy = cy - 34;
+    draw_aa_text_scaled(fb, vx, vy, &hr_val, st.font_hero, st.text_primary, 2);
+    let uw = measure_aa_text(hr_unit, st.font_val);
+    draw_aa_text(fb, (cx - uw / 2).max(6), cy + 20, hr_unit, st.font_val, st.primary);
 
     // 4 Telemetry callout card values (cards + labels already drawn in BG_HUD_*)
     let cards = match Screen::MainHud.layout() {
@@ -378,25 +443,29 @@ pub fn draw_main_hud(
     };
 
     let eff_str = eff_jth
-        .map(|e| format!("{e:.1} J/TH"))
+        .map(|e| format!("{e:.1}"))
         .unwrap_or_else(|| "---".to_string());
 
     let fan_str = fan_rpm
-        .map(|r| format!("{r} RPM"))
+        .map(|r| format!("{r}"))
         .unwrap_or_else(|| "---".to_string());
 
+    let chip_str = chip_str.replace("°C", "°");
+    let vr_str = vr_str.replace("°C", "°");
     let entries = [
-        (cards[0], chip_str, chip_col),
-        (cards[1], vr_str, vr_col),
-        (cards[2], eff_str, st.text_primary),
-        (cards[3], fan_str, st.text_primary),
+        (cards[0], "CHIP", chip_str, chip_col),
+        (cards[1], "VR", vr_str, vr_col),
+        (cards[2], "J/TH", eff_str, st.text_primary),
+        (cards[3], "RPM", fan_str, st.text_primary),
     ];
 
-    for (card, val, col) in entries {
-        let w = measure_aa_text(&val, st.font_val);
-        let x = card.right() as i32 - w - 8;
-        let y = card.y as i32 + (card.h as i32 - 14) / 2;
-        draw_aa_text(fb, x, y, &val, st.font_val, col);
+    for (card, label, val, col) in entries {
+        // Paint over the small label baked into the template with the card's own fill colour.
+        let sample = st.hud_bg[(card.y as usize + card.h as usize / 2) * (LCD_WIDTH as usize) + card.x as usize + 70];
+        fill_rect(fb, card.x as i32 + 4, card.y as i32 + 2, card.w as i32 - 6, card.h as i32 - 4, sample);
+        draw_aa_text(fb, card.x as i32 + 9, card.y as i32 + (card.h as i32 - 13) / 2, label, st.font_val, st.text_muted);
+        let w = measure_aa_text(&val, st.font_hero);
+        draw_aa_text(fb, card.right() as i32 - w - 8, card.y as i32 + (card.h as i32 - 26) / 2, &val, st.font_hero, col);
     }
 }
 
@@ -422,14 +491,14 @@ pub fn draw_ap_qr_screen(
     } else {
         format!("WLAN ONLINE • {ip}")
     };
-    let hw = measure_aa_text(&hdr_status, st.font_sm);
+    let hw = measure_aa_text(&hdr_status, st.font_val);
     let hx = (LCD_WIDTH as i32 - hw - 8).max(88);
     draw_aa_text(
         fb,
         hx,
-        6,
+        4,
         &hdr_status,
-        st.font_sm,
+        st.font_val,
         if is_ap_mode { st.ok } else { st.text_muted },
     );
 
@@ -454,42 +523,39 @@ pub fn draw_ap_qr_screen(
         }
     }
 
-    // Right Info Panel (x=148..312, y=27..161)
+    // Right Info Panel (x=148..312, y=27..161), readable fonts
     let ix = 156i32;
-    let net_label = if is_ap_mode {
-        "WIFI NETWORK (AP)"
-    } else {
-        "CONNECTED WIFI"
-    };
-    draw_aa_text(fb, ix, 34, net_label, st.font_sm, st.text_muted);
-    draw_aa_text(fb, ix, 46, wifi_ssid, st.font_val, st.primary);
+    let iw = 150i32;
+    let net_label = if is_ap_mode { "WIFI (AP)" } else { "WIFI" };
+    draw_aa_text(fb, ix, 32, net_label, st.font_val, st.text_muted);
+    draw_aa_text(fb, ix, 46, &fit_text(wifi_ssid, st.font_val, iw), st.font_val, st.primary);
 
-    draw_aa_text(fb, ix, 68, "SETUP / DASHBOARD URL", st.font_sm, st.text_muted);
+    draw_aa_text(fb, ix, 68, "DASHBOARD", st.font_val, st.text_muted);
     let url = format!("http://{ip}");
-    draw_aa_text(fb, ix, 80, &url, st.font_sm, st.text_primary);
+    draw_aa_text(fb, ix, 82, &fit_text(&url, st.font_val, iw), st.font_val, st.text_primary);
 
     // Mode pill: SCAN TO JOIN WIFI vs SCAN FOR DASHBOARD
     let mode_txt = match qr_mode {
-        QrMode::WifiJoin => "SCAN: JOIN WIFI AP",
-        QrMode::DashboardUrl => "SCAN: OPEN SETUP UI",
+        QrMode::WifiJoin => "SCAN: JOIN WIFI",
+        QrMode::DashboardUrl => "SCAN: DASHBOARD",
     };
-    fill_rect(fb, ix, 100, 148, 17, st.pill_bg);
-    draw_rect_outline(fb, Rect::new(ix as u16, 100, 148, 17), st.secondary);
+    fill_rect(fb, ix, 102, 148, 20, st.pill_bg);
+    draw_rect_outline(fb, Rect::new(ix as u16, 102, 148, 20), st.secondary);
     let m_fg = if theme == UiTheme::Parasite {
         rgb565(0, 0, 0)
     } else {
         st.secondary
     };
-    draw_aa_text(fb, ix + 8, 104, mode_txt, st.font_sm, m_fg);
+    draw_aa_text(fb, ix + 8, 105, mode_txt, st.font_val, m_fg);
 
-    // Live safety temps + front button guide
+    // Live safety temps
     let t_str = match (chip_temp_c, vr_temp_c) {
-        (Some(c), Some(v)) => format!("ASIC {c:.0}°C • VR {v:.0}°C"),
-        (Some(c), None) => format!("ASIC {c:.0}°C"),
+        (Some(c), Some(v)) => format!("ASIC {c:.0}° VR {v:.0}°"),
+        (Some(c), None) => format!("ASIC {c:.0}°"),
         _ => String::from("SENSORS READY"),
     };
-    draw_aa_text(fb, ix, 126, &t_str, st.font_sm, st.ok);
-    draw_aa_text(fb, ix, 143, BUTTON_HINT, st.font_sm, st.text_muted);
+    draw_aa_text(fb, ix, 130, &t_str, st.font_val, st.ok);
+    draw_aa_text(fb, ix, 146, "BTN1 NEXT  BTN2 PREV", st.font_val, st.text_muted);
 }
 
 fn fit_text(text: &str, font: &UiFont, max_w: i32) -> String {
@@ -537,16 +603,16 @@ fn temp_text(t: Option<f32>) -> String {
 fn begin_page(fb: &mut [u16], st: &ThemeStyle, title: &str, frame: u32) {
     fb[..FRAME_LEN].copy_from_slice(st.hud_bg);
     fill_rect(fb, 0, PAGE_Y as i32, LCD_WIDTH as i32, PAGE_HEIGHT as i32, st.page_bg);
-    let w = measure_aa_text(title, st.font_sm);
+    let w = measure_aa_text(title, st.font_val);
     let tx = (LCD_WIDTH as i32 - w - 8).max(86);
-    draw_aa_text(fb, tx, 6, title, st.font_sm, st.primary);
+    draw_aa_text(fb, tx, 4, title, st.font_val, st.primary);
     // Header activity ring: two counter-rotating arcs.
     let (cx, cy) = (tx - 12, 11);
     draw_arc_segment(fb, cx, cy, 5, 8, ((frame * 14) % 360) as f32, 100.0, st.primary, 0);
     draw_arc_segment(fb, cx, cy, 2, 4, (360 - (frame * 9) % 360) as f32, 130.0, st.secondary, 0);
 }
 
-/// `ChipDieGrid`: one card per BM1370 with die temp, hashrate, clock offset, error rate and load bar.
+/// `ChipDieGrid`: 2x2 cards, one per BM1370, with a large die temperature and a load bar.
 pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let st = theme_style(theme);
     begin_page(fb, &st, "CHIP DIES", frame);
@@ -558,24 +624,23 @@ pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     for i in 0..4 {
         let c = cards[i];
         draw_card(fb, &st, c);
-        let x = c.x as i32 + 7;
+        let x = c.x as i32 + 8;
         let y = c.y as i32;
-        draw_aa_text(fb, x, y + 6, &format!("CHIP {}", i + 1), st.font_sm, st.text_muted);
-        let t = d.chip_temps_c[i];
-        draw_aa_text(fb, x, y + 22, &temp_text(t), st.font_val, temp_color(&st, t));
+        let right = c.right() as i32 - 8;
+        draw_aa_text(fb, x, y + 4, &format!("CHIP {}", i + 1), st.font_val, st.text_muted);
         let hr = d.chip_hashrates_ghs[i];
-        draw_aa_text(fb, x, y + 48, &format!("{:.2}", hr / 1000.0), st.font_val, st.primary);
-        draw_aa_text(fb, x, y + 64, "TH/S", st.font_sm, st.text_muted);
-        draw_aa_text(fb, x, y + 80, &format!("{:+.0} MHz", d.chip_offsets_mhz[i]), st.font_sm, st.text_primary);
+        draw_text_right(fb, right, y + 4, &format!("{:.2} TH/S", hr / 1000.0), st.font_val, st.primary);
+        let t = d.chip_temps_c[i];
+        draw_aa_text(fb, x, y + 20, &temp_text(t), st.font_hero, temp_color(&st, t));
         let err = d.chip_error_pct[i];
         let err_col = if err > 2.0 { st.warn } else { st.ok };
-        draw_aa_text(fb, x, y + 96, &format!("ERR {err:.1}%"), st.font_sm, err_col);
+        draw_text_right(fb, right, y + 28, &format!("{err:.1}%"), st.font_val, err_col);
         draw_bar(fb, &st, bars[i], hr / top, st.secondary, frame.wrapping_add(i as u32 * 7));
     }
     draw_page_dots(fb, Screen::ChipDieGrid, theme);
 }
 
-/// `TunerPsu`: left PSU/power card with budget bar, right auto-tuner card.
+/// `TunerPsu`: left card is wall power against the PSU budget, right card is the auto-tuner.
 pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let st = theme_style(theme);
     begin_page(fb, &st, "POWER / TUNER", frame);
@@ -586,32 +651,47 @@ pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     draw_card(fb, &st, psu);
     let x = psu.x as i32 + 8;
     let y = psu.y as i32;
-    draw_aa_text(fb, x, y + 6, &format!("PSU TIER {}", d.psu_tier), st.font_sm, st.text_muted);
-    draw_aa_text(fb, x, y + 24, &format!("{:.0} W", d.pin_w), st.font_hero, st.text_primary);
-    draw_aa_text(fb, x, y + 58, &format!("of {:.0} W budget", d.budget_w), st.font_sm, st.text_muted);
+    draw_aa_text(fb, x, y + 5, "POWER", st.font_val, st.text_muted);
+    draw_text_right(fb, psu.right() as i32 - 8, y + 5, &format!("TIER {}", d.psu_tier), st.font_val, st.primary);
+    let watts = format!("{:.0}", d.pin_w);
+    let scale = if measure_aa_text(&watts, st.font_hero) * 2 + 34 <= psu.w as i32 - 16 { 2 } else { 1 };
+    draw_aa_text_scaled(fb, x, y + 22, &watts, st.font_hero, st.text_primary, scale);
+    let ww = measure_aa_text(&watts, st.font_hero) * scale;
+    draw_aa_text(fb, x + ww + 6, y + 22 + 26 * scale - 18, "W", st.font_val, st.text_muted);
+    draw_aa_text(fb, x, y + 78, &format!("of {:.0} W budget", d.budget_w), st.font_val, st.text_muted);
     let frac = if d.budget_w > 0.0 { d.pin_w / d.budget_w } else { 0.0 };
     let bar_col = if frac >= 0.95 { st.warn } else { st.ok };
     draw_bar(fb, &st, bar, frac, bar_col, frame);
-    draw_aa_text(fb, x, y + 100, &format!("{:.2} V  {:.1} A", d.vin_v, d.iin_a), st.font_val, st.primary);
-    draw_aa_text(fb, x, y + 118, &format!("CORE {} mV", d.vcore_mv), st.font_sm, st.text_muted);
+    draw_aa_text(fb, x, y + 116, &format!("{:.1} V   {:.1} A", d.vin_v, d.iin_a), st.font_val, st.text_primary);
 
     draw_card(fb, &st, tuner);
     let tx = tuner.x as i32 + 8;
     let ty = tuner.y as i32;
     let max_w = tuner.w as i32 - 16;
-    draw_aa_text(fb, tx, ty + 6, "AUTO TUNER", st.font_sm, st.text_muted);
+    draw_aa_text(fb, tx, ty + 5, "TUNER", st.font_val, st.text_muted);
+    draw_text_right(fb, tuner.right() as i32 - 8, ty + 5, &d.phase.to_uppercase(), st.font_val, st.ok);
     let profile = d.profile.replace('_', " ").to_uppercase();
-    draw_aa_text(fb, tx, ty + 22, &fit_text(&profile, st.font_val, max_w), st.font_val, st.primary);
-    draw_aa_text(fb, tx, ty + 42, &fit_text(&d.phase.to_uppercase(), st.font_sm, max_w), st.font_sm, st.ok);
-    draw_aa_text(fb, tx, ty + 60, &format!("{:.0} MHz", d.freq_mhz), st.font_val, st.text_primary);
-    let eff = d.eff_jth.map_or_else(|| String::from("--- J/TH"), |e| format!("{e:.1} J/TH"));
-    draw_aa_text(fb, tx, ty + 82, &eff, st.font_sm, st.text_primary);
-    draw_aa_text(fb, tx, ty + 98, &format!("ASIC FAN {}%", d.fan_asic_pct), st.font_sm, st.text_muted);
-    draw_aa_text(fb, tx, ty + 114, &format!("VR FAN {}%  VR {}", d.fan_vr_pct, temp_text(d.vr_temp_c)), st.font_sm, st.text_muted);
+    let (pfont, py) = if measure_aa_text(&profile, st.font_hero) <= max_w {
+        (st.font_hero, ty + 22)
+    } else {
+        (st.font_val, ty + 28)
+    };
+    draw_aa_text(fb, tx, py, &fit_text(&profile, pfont, max_w), pfont, st.primary);
+    draw_value_unit(fb, &st, tx, ty + 54, &format!("{:.0}", d.freq_mhz), "MHz", st.text_primary);
+    let eff = d.eff_jth.map_or_else(|| String::from("---"), |e| format!("{e:.1}"));
+    draw_value_unit(fb, &st, tx, ty + 86, &eff, "J/TH", st.text_primary);
+    draw_aa_text(
+        fb,
+        tx,
+        ty + 118,
+        &format!("VR {}  FAN {}%", temp_text(d.vr_temp_c), d.fan_asic_pct),
+        st.font_val,
+        st.text_muted,
+    );
     draw_page_dots(fb, Screen::TunerPsu, theme);
 }
 
-/// `PoolShares`: accepted/rejected/best summary and pool, worker and difficulty rows.
+/// `PoolShares`: accepted / rejected / best in large numbers, then pool and worker.
 pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let st = theme_style(theme);
     begin_page(fb, &st, "POOL / SHARES", frame);
@@ -620,32 +700,40 @@ pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme)
         _ => unreachable!(),
     };
     draw_card(fb, &st, summary);
-    let sy = summary.y as i32 + (summary.h as i32 - 12) / 2;
     let rej_col = if d.shares_rejected > 0 { st.warn } else { st.text_primary };
-    draw_aa_text(fb, summary.x as i32 + 8, sy, &format!("ACC {}", d.shares_accepted), st.font_val, st.ok);
-    draw_aa_text(fb, summary.x as i32 + 104, sy, &format!("REJ {}", d.shares_rejected), st.font_val, rej_col);
-    draw_aa_text(fb, summary.x as i32 + 190, sy, &format!("BEST {}", fmt_diff(d.best_diff)), st.font_val, st.primary);
+    let cols = [
+        ("ACCEPTED", format!("{}", d.shares_accepted), st.ok),
+        ("REJECTED", format!("{}", d.shares_rejected), rej_col),
+        ("BEST", fmt_diff(d.best_diff), st.primary),
+    ];
+    let col_w = summary.w as i32 / 3;
+    for (i, (label, value, color)) in cols.iter().enumerate() {
+        let cx = summary.x as i32 + i as i32 * col_w + 10;
+        draw_aa_text(fb, cx, summary.y as i32 + 6, label, st.font_val, st.text_muted);
+        draw_aa_text(fb, cx, summary.y as i32 + 24, &fit_text(value, st.font_hero, col_w - 14), st.font_hero, *color);
+    }
 
-    let status = if d.pool_connected { ("ONLINE", st.ok) } else { ("OFFLINE", st.warn) };
+    let status_col = if d.pool_connected { st.ok } else { st.warn };
     let items = [
-        ("POOL", pool_host(&d.pool_url).to_string()),
+        ("POOL", pool_host(&d.pool_url).split(':').next().unwrap_or("").to_string()),
         ("WORKER", worker_name(&d.pool_user).to_string()),
-        ("DIFFICULTY", format!("POOL {}  NET {}  ERR {}", fmt_diff(d.pool_diff), fmt_diff(network_difficulty(d.net_nbits)), d.hw_errors)),
     ];
     for (i, (label, value)) in items.iter().enumerate() {
         let r = rows[i];
         draw_card(fb, &st, r);
-        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + 4, label, st.font_sm, st.text_muted);
-        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + 15, &fit_text(value, st.font_val, r.w as i32 - 90), st.font_val, st.text_primary);
+        draw_aa_text(fb, r.x as i32 + 8, r.y as i32 + (r.h as i32 - 13) / 2, label, st.font_val, st.text_muted);
+        let vx = r.x as i32 + 80;
+        let max_w = r.w as i32 - 80 - if i == 0 { 28 } else { 10 };
+        draw_aa_text(fb, vx, r.y as i32 + (r.h as i32 - 26) / 2, &fit_text(value, st.font_hero, max_w), st.font_hero, st.text_primary);
         if i == 0 {
-            let w = measure_aa_text(status.0, st.font_sm);
-            draw_aa_text(fb, r.right() as i32 - w - 8, r.y as i32 + 4, status.0, st.font_sm, status.1);
+            // Pool link status dot.
+            fill_rect(fb, r.right() as i32 - 20, r.y as i32 + (r.h as i32 - 10) / 2, 10, 10, status_col);
         }
     }
     draw_page_dots(fb, Screen::PoolShares, theme);
 }
 
-/// `ClockBtc`: animated radar dial with the UTC clock (uptime until SNTP sets the time),
+/// `ClockBtc`: radar dial with a large UTC clock (uptime until SNTP sets the time),
 /// Bitcoin block height with halving countdown, and BTC/USD price.
 pub fn draw_clock(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let st = theme_style(theme);
@@ -662,14 +750,14 @@ pub fn draw_clock(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
     let (cx, cy) = (clock.x as i32 + 38, clock.y as i32 + clock.h as i32 / 2);
     let clip = clock.y as i32 + 1;
     let secs = d.utc_s.map_or(d.uptime_s % 60, |u| u % 60);
-    draw_arc_segment(fb, cx, cy, 31, 34, 0.0, 360.0, st.card_line, clip);
-    draw_arc_segment(fb, cx, cy, 31, 34, 270.0, (secs as f32 + 1.0) * 6.0, st.ok, clip);
-    draw_arc_segment(fb, cx, cy, 24, 28, ((frame * 5) % 360) as f32, 80.0, st.primary, clip);
-    draw_arc_segment(fb, cx, cy, 17, 20, (360 - (frame * 8) % 360) as f32, 60.0, st.secondary, clip);
-    let bw = measure_aa_text("BTC", st.font_sm);
-    draw_aa_text(fb, cx - bw / 2, cy - 5, "BTC", st.font_sm, st.primary);
+    draw_arc_segment(fb, cx, cy, 26, 29, 0.0, 360.0, st.card_line, clip);
+    draw_arc_segment(fb, cx, cy, 26, 29, 270.0, (secs as f32 + 1.0) * 6.0, st.ok, clip);
+    draw_arc_segment(fb, cx, cy, 20, 23, ((frame * 5) % 360) as f32, 80.0, st.primary, clip);
+    draw_arc_segment(fb, cx, cy, 14, 17, (360 - (frame * 8) % 360) as f32, 60.0, st.secondary, clip);
+    let bw = measure_aa_text("BTC", st.font_val);
+    draw_aa_text(fb, cx - bw / 2 + 1, cy - 6, "BTC", st.font_val, st.primary);
 
-    let text_x = clock.x as i32 + 84;
+    let text_x = clock.x as i32 + 80;
     let (hm, ss, label) = match d.utc_s {
         Some(u) => {
             let (hm, ss) = fmt_utc_clock(u);
@@ -680,39 +768,34 @@ pub fn draw_clock(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
             (t[..5].to_string(), t[6..].to_string(), "UPTIME")
         }
     };
-    draw_aa_text(fb, text_x, clock.y as i32 + 14, &hm, st.font_hero, st.text_primary);
-    let hw = measure_aa_text(&hm, st.font_hero);
-    draw_aa_text(fb, text_x + hw + 6, clock.y as i32 + 26, &format!(":{ss}"), st.font_val, st.primary);
-    draw_aa_text(fb, text_x, clock.y as i32 + 48, label, st.font_sm, st.text_muted);
-    let blink = (frame / 5) % 2 == 0;
-    let hr_txt = format!("{:.2} TH/S", d.hashrate_ghs / 1000.0);
-    let hrw = measure_aa_text(&hr_txt, st.font_sm);
-    let hr_col = if blink { st.ok } else { st.text_muted };
-    draw_aa_text(fb, clock.right() as i32 - hrw - 10, clock.y as i32 + 48, &hr_txt, st.font_sm, hr_col);
+    draw_aa_text_scaled(fb, text_x, clock.y as i32 + 5, &hm, st.font_hero, st.text_primary, 2);
+    let hw = measure_aa_text(&hm, st.font_hero) * 2;
+    draw_aa_text(fb, text_x + hw + 4, clock.y as i32 + 36, &format!(":{ss}"), st.font_val, st.primary);
+    draw_text_right(fb, clock.right() as i32 - 8, clock.y as i32 + 5, label, st.font_val, st.text_muted);
 
     draw_bar(fb, &st, sec, secs as f32 / 59.0, st.primary, frame);
 
     // Block height + halving countdown.
     draw_card(fb, &st, left);
-    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 2, "BLOCK HEIGHT", st.font_sm, st.text_muted);
+    let inner_w = left.w as i32 - 16;
+    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 5, "BLOCK HEIGHT", st.font_val, st.text_muted);
     let (height, sub) = match d.btc_height {
         Some(h) => (
             fmt_thousands(h as u64),
-            format!("HALVING IN {}", fmt_thousands(blocks_to_halving(h) as u64)),
+            format!("HALVING {}", fmt_thousands(blocks_to_halving(h) as u64)),
         ),
-        None => (String::from("---"), String::from("WAITING FOR NETWORK")),
+        None => (String::from("---"), String::from("NO NETWORK")),
     };
-    let inner_w = left.w as i32 - 16;
-    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 13, &fit_text(&height, st.font_hero, inner_w), st.font_hero, st.primary);
-    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 35, &fit_text(&sub, st.font_sm, inner_w), st.font_sm, st.text_muted);
+    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 20, &fit_text(&height, st.font_hero, inner_w), st.font_hero, st.primary);
+    draw_aa_text(fb, left.x as i32 + 8, left.y as i32 + 46, &fit_text(&sub, st.font_val, inner_w), st.font_val, st.text_muted);
 
     // BTC / USD price.
     draw_card(fb, &st, right);
-    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 2, "BTC / USD", st.font_sm, st.text_muted);
+    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 5, "BTC / USD", st.font_val, st.text_muted);
     let price = fmt_usd(d.btc_price_usd);
-    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 13, &fit_text(&price, st.font_hero, inner_w), st.font_hero, st.ok);
-    let psub = if d.btc_price_usd.is_some() { "COINGECKO" } else { "WAITING FOR NETWORK" };
-    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 35, psub, st.font_sm, st.text_muted);
+    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 20, &fit_text(&price, st.font_hero, inner_w), st.font_hero, st.ok);
+    let psub = if d.btc_price_usd.is_some() { "COINGECKO" } else { "NO NETWORK" };
+    draw_aa_text(fb, right.x as i32 + 8, right.y as i32 + 46, psub, st.font_val, st.text_muted);
     draw_page_dots(fb, Screen::ClockBtc, theme);
 }
 

@@ -362,10 +362,10 @@ mod tests {
                 }
                 ScreenLayout::PoolShares { summary_bar, rows } => {
                     assert!(summary_bar.fits_in(PAGE_BOUNDS));
-                    for i in 0..3 {
+                    for i in 0..2 {
                         assert!(rows[i].fits_in(PAGE_BOUNDS));
                         assert!(!summary_bar.overlaps(rows[i]));
-                        for j in (i + 1)..3 {
+                        for j in (i + 1)..2 {
                             assert!(!rows[i].overlaps(rows[j]));
                         }
                     }

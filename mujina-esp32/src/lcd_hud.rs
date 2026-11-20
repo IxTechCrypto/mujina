@@ -180,7 +180,7 @@ pub enum ScreenLayout {
     },
     PoolShares {
         summary_bar: Rect,
-        rows: [Rect; 3],
+        rows: [Rect; 2],
     },
     ClockBtc {
         clock_box: Rect,
@@ -210,38 +210,34 @@ impl Screen {
                 ],
             },
             Screen::ChipDieGrid => ScreenLayout::ChipDieGrid {
-                // 4 equal rectangular cards across 320 px (4 + 4*75 + 3*4 + 4 = 320).
+                // 2x2 cards so each die gets a large temperature readout.
                 cards: [
-                    Rect::new(4, PAGE_Y + 4, 75, 132),
-                    Rect::new(83, PAGE_Y + 4, 75, 132),
-                    Rect::new(162, PAGE_Y + 4, 75, 132),
-                    Rect::new(241, PAGE_Y + 4, 75, 132),
+                    Rect::new(4, PAGE_Y + 4, 154, 65),
+                    Rect::new(162, PAGE_Y + 4, 154, 65),
+                    Rect::new(4, PAGE_Y + 74, 154, 65),
+                    Rect::new(162, PAGE_Y + 74, 154, 65),
                 ],
                 load_bars: [
-                    Rect::new(11, PAGE_Y + 124, 61, 4),
-                    Rect::new(90, PAGE_Y + 124, 61, 4),
-                    Rect::new(169, PAGE_Y + 124, 61, 4),
-                    Rect::new(248, PAGE_Y + 124, 61, 4),
+                    Rect::new(12, PAGE_Y + 60, 138, 5),
+                    Rect::new(170, PAGE_Y + 60, 138, 5),
+                    Rect::new(12, PAGE_Y + 130, 138, 5),
+                    Rect::new(170, PAGE_Y + 130, 138, 5),
                 ],
             },
             Screen::TunerPsu => ScreenLayout::TunerPsu {
-                psu_card: Rect::new(4, PAGE_Y + 4, 154, 132),
-                power_bar: Rect::new(12, PAGE_Y + 86, 138, 6),
-                tuner_card: Rect::new(162, PAGE_Y + 4, 154, 132),
+                psu_card: Rect::new(4, PAGE_Y + 4, 154, 134),
+                power_bar: Rect::new(12, PAGE_Y + 104, 138, 8),
+                tuner_card: Rect::new(162, PAGE_Y + 4, 154, 134),
             },
             Screen::PoolShares => ScreenLayout::PoolShares {
-                summary_bar: Rect::new(4, PAGE_Y + 4, 312, 26),
-                rows: [
-                    Rect::new(4, PAGE_Y + 34, 312, 31),
-                    Rect::new(4, PAGE_Y + 69, 312, 31),
-                    Rect::new(4, PAGE_Y + 104, 312, 31),
-                ],
+                summary_bar: Rect::new(4, PAGE_Y + 4, 312, 56),
+                rows: [Rect::new(4, PAGE_Y + 64, 312, 36), Rect::new(4, PAGE_Y + 103, 312, 36)],
             },
             Screen::ClockBtc => ScreenLayout::ClockBtc {
-                clock_box: Rect::new(4, PAGE_Y + 4, 312, 72),
-                sec_bar: Rect::new(4, PAGE_Y + 80, 312, 4),
-                left_card: Rect::new(4, PAGE_Y + 88, 154, 48),
-                right_card: Rect::new(162, PAGE_Y + 88, 154, 48),
+                clock_box: Rect::new(4, PAGE_Y + 4, 312, 62),
+                sec_bar: Rect::new(4, PAGE_Y + 68, 312, 3),
+                left_card: Rect::new(4, PAGE_Y + 75, 154, 64),
+                right_card: Rect::new(162, PAGE_Y + 75, 154, 64),
             },
             Screen::SystemQr => ScreenLayout::SystemQr {
                 // Square QR code (124x124) fits cleanly inside 140 px vertical page height.
