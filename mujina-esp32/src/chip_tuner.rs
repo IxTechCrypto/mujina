@@ -102,6 +102,17 @@ pub const NERDQX_PROFILES: [(&str, &str, &str); 5] = [
     ("target", "Target (power / hashrate)", "Holds a power (W) or hashrate (TH/s) setpoint"),
 ];
 
+/// Operating point the board starts mining at, by tuner profile: max-hash starts at the factory
+/// 777 MHz / 1250 mV, every other profile at the efficient point (450 MHz / 1120 mV).
+pub fn boot_point_for_profile(profile: &str) -> (u16, u16) {
+    if profile == "max_hash" {
+        (START_FREQ_MHZ, START_MV)
+    } else {
+        let (f, mv, _) = nerdqx_profile_goal("efficient", 0.0);
+        (f as u16, mv)
+    }
+}
+
 /// Goal `(base MHz, core mV, power cap W)` for a NerdQX tuner profile.
 pub fn nerdqx_profile_goal(profile: &str, eff_ceiling_w: f32) -> (f32, u16, f32) {
     match profile {

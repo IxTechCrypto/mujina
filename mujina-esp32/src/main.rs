@@ -11,8 +11,8 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
 use mujina_esp32::bm1370::{Bm1370Chain, ChainHashrateWindow};
 use mujina_esp32::chip_tuner::{
-    nerdqx_profile_goal, tmux_safe_clamp, vcore_for_freq_mv, vr_fan_duty_pct, ChipTuneEngine, ASIC_FAN_MIN_PCT, MAX_BASE_FREQ_MHZ,
-    MAX_VCORE_MV, MIN_BASE_FREQ_MHZ, MIN_VCORE_MV, START_FREQ_MHZ, START_MV, TuneInput, TEMP_HOT_C, TEMP_TARGET_C, VR_TEMP_LIMIT_C,
+    boot_point_for_profile, nerdqx_profile_goal, tmux_safe_clamp, vcore_for_freq_mv, vr_fan_duty_pct, ChipTuneEngine, ASIC_FAN_MIN_PCT, MAX_BASE_FREQ_MHZ,
+    MAX_VCORE_MV, MIN_BASE_FREQ_MHZ, MIN_VCORE_MV, TuneInput, TEMP_HOT_C, TEMP_TARGET_C, VR_TEMP_LIMIT_C,
 };
 use mujina_esp32::hud_render::{
     draw_ap_qr_screen, draw_boot_splash, draw_chip_grid, draw_clock, draw_main_hud, draw_page_dots,
@@ -40,9 +40,7 @@ const BOOT_SPLASH_FRAME_MS: u64 = 40;
 const LOOP_TICK_MS: u64 = 50;
 const SENSOR_POLL_TICKS: u32 = 5; // 250 ms (~4 Hz)
 const RENDER_TICKS: u32 = 1; // every 50 ms tick: 20 FPS target for smooth dial sweeps
-const DEFAULT_VCORE_MV: u16 = START_MV;
 const DEFAULT_FAN_DUTY_PCT: u8 = 50;
-const DEFAULT_ASIC_FREQ_MHZ: u16 = START_FREQ_MHZ;
 const STRATUM_CONNECT_TIMEOUT_MS: u64 = 3000;
 const STRATUM_POLL_TIMEOUT_MS: u64 = 20;
 const STRATUM_WRITE_TIMEOUT_MS: u64 = 500;
@@ -422,8 +420,10 @@ fn app_main() {
     let mut fault_reason: Option<String> = None;
     let mut rail_ready = false;
 
-    let mut boot_freq_mhz: u16 = DEFAULT_ASIC_FREQ_MHZ;
-    let mut boot_mv: u16 = DEFAULT_VCORE_MV;
+    // Max-hash boots at 777 MHz / 1250 mV; every other profile at the efficient 450 MHz / 1120 mV.
+    let (start_freq_mhz, start_mv) = boot_point_for_profile(&cfg.tuner_profile);
+    let mut boot_freq_mhz: u16 = start_freq_mhz;
+    let mut boot_mv: u16 = start_mv;
 
     let mut i2c = match NerdqxI2c::new(
         peripherals.i2c0,
@@ -443,8 +443,8 @@ fn app_main() {
             // Without a working TMP451 die-temp path, fall back to the conservative point.
             let (bf, bmv) = tmux_safe_clamp(
                 bus.is_using_tmp451(),
-                DEFAULT_ASIC_FREQ_MHZ as f32,
-                DEFAULT_VCORE_MV as u32,
+                start_freq_mhz as f32,
+                start_mv as u32,
             );
             boot_freq_mhz = bf as u16;
             boot_mv = bmv as u16;
@@ -543,6 +543,8 @@ fn app_main() {
         guard.wifi_ssid = active_ssid.clone();
         guard.is_ap_mode = is_ap_mode;
         guard.ui_theme = initial_theme;
+        guard.tuner.profile = cfg.tuner_profile.clone();
+        guard.tuner.fan_target_c = if cfg.tuner_profile == "max_hash" { 63.0 } else { 60.0 };
         guard.pool_url = format!("stratum+tcp://{}:{}", cfg.pool_host, cfg.pool_port);
         guard.pool_user = cfg.pool_user.clone();
         guard.pool_dirty = want_initial_pool;

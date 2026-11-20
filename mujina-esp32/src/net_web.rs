@@ -177,6 +177,8 @@ pub struct DeviceConfig {
     pub pool_user: String,
     pub pool_pass: String,
     pub ui_theme: String,
+    /// Last selected tuner profile (`quiet`, `efficient`, `balanced`, `max_hash`); picks the boot point.
+    pub tuner_profile: String,
 }
 
 impl Default for DeviceConfig {
@@ -189,6 +191,7 @@ impl Default for DeviceConfig {
             pool_user: String::new(),
             pool_pass: String::from(DEFAULT_POOL_PASS),
             ui_theme: String::from(DEFAULT_UI_THEME),
+            tuner_profile: String::from("efficient"),
         }
     }
 }
@@ -227,6 +230,9 @@ pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
     let ui_theme = nvs_get_string(&store, "ui_theme")
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| String::from(DEFAULT_UI_THEME));
+    let tuner_profile = nvs_get_string(&store, "tuner_profile")
+        .filter(|s| matches!(s.as_str(), "quiet" | "efficient" | "balanced" | "max_hash"))
+        .unwrap_or_else(|| String::from("efficient"));
 
     DeviceConfig {
         wifi_ssid,
@@ -236,6 +242,7 @@ pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
         pool_user,
         pool_pass,
         ui_theme,
+        tuner_profile,
     }
 }
 
@@ -255,6 +262,7 @@ pub fn save_config_nvs(nvs: &EspDefaultNvsPartition, cfg: &DeviceConfig) -> Resu
         cfg.ui_theme.as_str()
     };
     store.set_str("ui_theme", theme)?;
+    store.set_str("tuner_profile", &cfg.tuner_profile)?;
     Ok(())
 }
 
@@ -1228,12 +1236,21 @@ fn handle_http_client(
                     return;
                 }
             };
+            // Remember the selected profile so the next boot starts at the matching operating point.
+            let new_profile = next_tuner.profile.clone();
+            let profile_changed = new_profile != snap.tuner.profile
+                && matches!(new_profile.as_str(), "quiet" | "efficient" | "balanced" | "max_hash");
             let updated_snap = if let Ok(mut guard) = telemetry.lock() {
                 guard.tuner = next_tuner;
                 guard.clone()
             } else {
                 snap
             };
+            if profile_changed {
+                let mut cfg = load_config_nvs(nvs);
+                cfg.tuner_profile = new_profile;
+                let _ = save_config_nvs(nvs, &cfg);
+            }
             let json = format_autotune_json(&updated_snap);
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }

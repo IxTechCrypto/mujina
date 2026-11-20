@@ -159,6 +159,10 @@ mod tests {
         assert_eq!(vcore_for_freq_mv(400.0), 1150);
         assert_eq!(vcore_for_freq_mv(500.0), 1150);
         assert_eq!(vcore_for_freq_mv(START_FREQ_MHZ as f32), START_MV);
+        assert_eq!(boot_point_for_profile("max_hash"), (777, 1250));
+        for p in ["efficient", "balanced", "quiet", "anything"] {
+            assert_eq!(boot_point_for_profile(p), (450, 1120));
+        }
         assert_eq!(vcore_for_freq_mv(MAX_BASE_FREQ_MHZ), 1265);
         assert_eq!(vcore_for_freq_mv(2000.0), MAX_VCORE_MV);
         assert_eq!(vcore_for_freq_mv(f32::NAN), 1150);
