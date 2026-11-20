@@ -349,7 +349,8 @@ HUD_CARDS = [
     (186, 92, 128, 29, "EFF"),
     (186, 125, 128, 29, "FAN"),
 ]
-TRACE_STARTS = [(64 + 56, 126 - 65), (64 + 76, 126 - 40), (64 + 85, 126 - 12), (64 + 84, 126 + 16)]
+DIAL_CX, DIAL_CY = 50, 134
+TRACE_STARTS = [(DIAL_CX + 56, DIAL_CY - 65), (DIAL_CX + 76, DIAL_CY - 40), (DIAL_CX + 85, DIAL_CY - 12), (DIAL_CX + 84, DIAL_CY + 16)]
 
 
 def render_hud_cyber() -> Image.Image:
@@ -365,7 +366,7 @@ def render_hud_cyber() -> Image.Image:
     d.text((20 * SCALE, 6 * SCALE), "MUJINA", font=f_b, fill=(255, 255, 255, 255))
 
     # CutoffDial tracks
-    dcx, dcy = 64 * SCALE, 126 * SCALE
+    dcx, dcy = DIAL_CX * SCALE, DIAL_CY * SCALE
     draw_smooth_arc(d, dcx, dcy, 79 * SCALE, 0, 360, 8 * SCALE, (18, 28, 44, 235), round_caps=False)
     draw_smooth_arc(d, dcx, dcy, 68 * SCALE, 0, 360, 4 * SCALE, (0, 240, 255, 36), round_caps=False)
     draw_smooth_arc(d, dcx, dcy, 58 * SCALE, 0, 360, 2 * SCALE, (255, 176, 0, 32), round_caps=False)
@@ -394,7 +395,7 @@ def render_hud_minimal() -> Image.Image:
     shadow = (115, 135, 170, 48)
     draw_glass_card(scr, 4 * SCALE, 2 * SCALE, 312 * SCALE, 18 * SCALE, 9 * SCALE, (255, 255, 255, 208), glass_rim, shadow, rim_w=1.1)
 
-    dcx, dcy = 64 * SCALE, 126 * SCALE
+    dcx, dcy = DIAL_CX * SCALE, DIAL_CY * SCALE
     rim_l = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
     draw_smooth_arc(ImageDraw.Draw(rim_l), dcx, dcy, 79 * SCALE, 0, 360, 9.5 * SCALE, (255, 255, 255, 205))
     draw_smooth_arc(ImageDraw.Draw(rim_l), dcx, dcy, 68 * SCALE, 0, 360, 5.5 * SCALE, (255, 255, 255, 185))
@@ -431,7 +432,7 @@ def render_hud_parasite() -> Image.Image:
     d.line([(0, 22 * SCALE), (CW, 22 * SCALE)], fill=(255, 255, 255, 255), width=SCALE)
     d.text((6 * SCALE, 6 * SCALE), "MUJINA // QX", font=get_font(COURIER_BOLD, 8.2 * SCALE), fill=(255, 255, 255, 255))
 
-    dcx, dcy = 64 * SCALE, 126 * SCALE
+    dcx, dcy = DIAL_CX * SCALE, DIAL_CY * SCALE
     for i in range(36):
         ang = math.radians(i * 10.0)
         major = (i % 3 == 0)

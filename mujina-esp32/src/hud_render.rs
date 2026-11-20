@@ -413,7 +413,7 @@ pub fn draw_main_hud(
         (format!("{:.0}", hashrate_ghs.max(0.0)), "GH/S")
     };
     let vw = measure_aa_text(&hr_val, st.font_hero) * 2;
-    let vx = (cx - vw / 2).max(6);
+    let vx = (cx - vw / 2).max(4);
     let vy = cy - 34;
     draw_aa_text_scaled(fb, vx, vy, &hr_val, st.font_hero, st.text_primary, 2);
     let uw = measure_aa_text(hr_unit, st.font_val);
