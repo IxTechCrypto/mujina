@@ -307,7 +307,7 @@
     }
     .modal.show { display: flex; }
     .sheet {
-      width: min(450px, 92vw); max-height: 88vh; overflow: auto; background: linear-gradient(160deg, var(--panel), #070b14);
+      width: min(450px, 92vw); max-height: 88vh; overflow: auto; overscroll-behavior: contain; background: linear-gradient(160deg, var(--panel), #070b14);
       border: 1px solid rgba(0,240,255,.4); border-radius: 6px; padding: 22px 22px 20px;
       box-shadow: 0 0 0 1px rgba(0,240,255,.1), 0 0 40px rgba(0,240,255,.12);
     }
@@ -1105,7 +1105,7 @@
     </div>
     <small style="color:var(--dim);display:block;margin-top:10px">
       Pause idles the chain live (no reboot, ~5-10s to take effect, safe while mining).
-      Reboot restarts the whole device; Restart miner restarts only the mining process.
+      Reboot restarts the whole device.
     </small>
     <div class="msg" id="powerMsg"></div>
   </div>
@@ -1201,7 +1201,7 @@
   <div class="card" style="max-width:560px">
     <div class="row" id="tunePresetRow">
       <label for="tunePreset">Mode</label>
-      <select id="tunePreset" style="background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit">
+      <select id="tunePreset" style="background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;white-space:nowrap;min-width:190px">
         <option value="custom">Custom</option>
         <option value="210,230,250,270">LOW — 210-270MHz</option>
         <option value="338,358,378,398" selected>MED — 338-398MHz</option>
