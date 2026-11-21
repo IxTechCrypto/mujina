@@ -306,6 +306,8 @@
       background: rgba(3,5,12,.78); backdrop-filter: blur(3px);
     }
     .modal.show { display: flex; }
+    .modal { overscroll-behavior: contain; }
+    body:has(.modal.show) { overflow: hidden; }
     .sheet {
       width: min(450px, 92vw); max-height: 88vh; overflow: auto; overscroll-behavior: contain; background: linear-gradient(160deg, var(--panel), #070b14);
       border: 1px solid rgba(0,240,255,.4); border-radius: 6px; padding: 22px 22px 20px;
