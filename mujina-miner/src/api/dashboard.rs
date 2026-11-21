@@ -112,7 +112,7 @@ async fn serve_auth_js() -> impl IntoResponse {
     )
 }
 
-async fn serve_page() -> impl IntoResponse {
+pub(crate) async fn serve_page() -> impl IntoResponse {
     (
         [(axum::http::header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")],
         Html(DASHBOARD_HTML),

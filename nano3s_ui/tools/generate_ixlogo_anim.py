@@ -29,11 +29,11 @@ def generate():
         raise ValueError(f"Expected 150 frames, found {num_frames}")
     print(f"Loaded {num_frames} raw frames")
 
-    # Scale and center so all text, logo, and animation stay 100% inside R <= 108.2 px
+    # Scale and center so all text, logo, and animation stay 100% inside R <= 112.0 px
     # Composition center in 1280x720 is (637.0, 361.0).
-    # S = 0.255 maps the composition width (609px) to ~155px, and height (603px) to ~154px.
-    # Max radius to furthest text corners is exactly 108.19 px (well inside R=114 bezel).
-    S = 0.255
+    # S = 0.264 maps the composition width (609px) to ~161px, and height (603px) to ~159px.
+    # Max radius to furthest text corners is ~112.0 px (safely inside R=114 bezel).
+    S = 0.264
     scaled_w = int(round(1280 * S))
     scaled_h = int(round(720 * S))
     paste_x = int(round(120.0 - 637.0 * S))

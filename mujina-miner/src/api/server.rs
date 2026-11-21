@@ -186,7 +186,7 @@ pub(crate) fn build_router(
         .split_for_parts();
 
     router
-        .route("/", routing::get(Redirect::to("/dashboard")))
+        .route("/", routing::get(super::dashboard::serve_page))
         .route("/api", routing::get(Redirect::permanent("/swagger-ui")))
         .merge(dashboard_router)
         .merge(SwaggerUi::new("/swagger-ui").url("/api/v0/openapi.json", api))
