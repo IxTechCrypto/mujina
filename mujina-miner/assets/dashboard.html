@@ -1434,6 +1434,8 @@
     body.theme-dune::after { display: none !important; }
     body.theme-dune h1,
     body.theme-dune .sec,
+    body.theme-dune .card > .label,
+    body.theme-dune .chartcard > .label,
     body.theme-dune .menubar .menubtn,
     body.theme-dune .unified-telemetry-grid .dcell.hero-cell .val {
       font-family: 'Dune Rise', 'Orbitron', sans-serif !important;
@@ -4014,7 +4016,7 @@ setInterval(loadDisplayTheme, 8000);
         p.y = (p.y + p.vy + 1) % 1;
         ctx.beginPath();
         ctx.arc(p.x * W, p.y * H, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255, 198, 102, ' + p.a + ')';
+        ctx.fillStyle = 'rgba(255, 78, 22, ' + p.a + ')';
         ctx.fill();
       }
     }
