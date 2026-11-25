@@ -3,6 +3,7 @@
 #include "btc_mask.h"
 #include "ui_assets.h"
 #include "ui_fonts.h"
+#include "dune_font.h"
 #include "fremen_icon.h"
 #include "ixlogo_anim.h"
 #include "tinf.h"
@@ -740,15 +741,15 @@ static void draw_dune_bg(void) {
     memcpy(ui_fb, bg_dune_cache, sizeof(ui_fb));
 }
 
-static void draw_fremen_icon(int cx, int y0) {
-    int x0 = cx - FREMEN_ICON_W / 2;
-    for (int y = 0; y < FREMEN_ICON_H; y++) {
+static void draw_fremen_icon(const uint16_t *icon, int w, int h, int cx, int y0) {
+    int x0 = cx - w / 2;
+    for (int y = 0; y < h; y++) {
         int dy = y0 + y;
         if (dy < 0 || dy >= VER_RES) continue;
-        for (int x = 0; x < FREMEN_ICON_W; x++) {
+        for (int x = 0; x < w; x++) {
             int dx = x0 + x;
             if (dx < 0 || dx >= HOR_RES) continue;
-            uint16_t px = fremen_icon_36[y * FREMEN_ICON_W + x];
+            uint16_t px = icon[y * w + x];
             if (px != 0x0000) ui_fb[dy * HOR_RES + dx] = px;
         }
     }
@@ -785,9 +786,9 @@ static void refresh_splash_themed(ui_theme_t theme, uint32_t ms) {
         float orb = rot2 * 0.0174532925f;
         ui_fill_circle(119.5f + 92.0f * cosf(orb), 119.5f + 92.0f * sinf(orb), 3.0f, COL_DUNE_IBAD, 255);
         ui_fill_circle(119.5f - 92.0f * cosf(orb), 119.5f - 92.0f * sinf(orb), 2.4f, COL_DUNE_SOLAR, 220);
-        draw_fremen_icon(120, 66);
-        draw_text_centered(&font_orbitron_12, 120, 110, "MUJINA", COL_DUNE_SOLAR);
-        draw_text_centered(&font_space_8, 120, 130, "ARRAKIS", COL_DUNE_DIM);
+        draw_fremen_icon(fremen_icon_104, FREMEN_ICON_104_W, FREMEN_ICON_104_H, 120, 42);
+        draw_text_centered(&font_dune_12, 120, 152, "MUJINA", COL_DUNE_SOLAR);
+        draw_text_centered(&font_space_8, 120, 172, "ARRAKIS", COL_DUNE_DIM);
     } else if (theme == THEME_PARASITE) {
         memcpy(ui_fb, bg_splash_parasite, sizeof(ui_fb));
         float rot_ticks = fmodf(t * 20.0f, 360.0f);
@@ -890,18 +891,19 @@ static void refresh_live_themed(ui_theme_t theme) {
         ui_draw_wedge_arc(95.0f, 425.0f - 90.0f * (float)p_frac, 90.0f * (float)p_frac, 4.5f, (p_frac > 0.90) ? COL_DUNE_HOT : COL_DUNE_IBAD, 255);
 
         uint16_t st_col = (!ipc_ok) ? COL_DUNE_HOT : (paused ? COL_DUNE_SPICE : COL_DUNE_IBAD);
-        draw_fremen_icon(120, 16);
-        ui_draw_chamfer_pill(59, 54, 122, 16, COL_DUNE_CARD, COL_DUNE_SPICE);
-        ui_fill_circle(67.0f, 62.0f, 2.6f, st_col, 255);
+        draw_fremen_icon(fremen_icon_56, FREMEN_ICON_56_W, FREMEN_ICON_56_H, 120, 6);
+        ui_draw_chamfer_pill(59, 60, 122, 16, COL_DUNE_CARD, COL_DUNE_SPICE);
+        ui_fill_circle(67.0f, 68.0f, 2.6f, st_col, 255);
         if (!ipc_ok) snprintf(pill_buf, sizeof(pill_buf), "IPC // OFFLINE");
         else if (paused) snprintf(pill_buf, sizeof(pill_buf), "PAUSED // IDLE");
         else snprintf(pill_buf, sizeof(pill_buf), "SPICE // %s", mode_up);
         const ui_font_t *pf = fit_font_or_fallback(&font_space_8, &font_space_8, 98, pill_buf);
-        draw_text_xy(pf, 74, 57, pill_buf, st_col);
+        draw_text_xy(pf, 74, 63, pill_buf, st_col);
 
-        draw_text_centered(&font_orbitron_29, 120, 80, hr_buf, COL_WHITE);
-        draw_text_centered(&font_orbitron_12, 85, 148, temp_buf, t_col);
-        draw_text_centered(&font_orbitron_12, 155, 148, pwr_buf, COL_DUNE_SOLAR);
+        const ui_font_t *hf = fit_font_or_fallback(&font_dune_26, &font_dune_12, 168, hr_buf);
+        draw_text_centered(hf, 120, (hf == &font_dune_26) ? 88 : 96, hr_buf, COL_WHITE);
+        draw_text_centered(&font_dune_12, 84, 148, temp_buf, t_col);
+        draw_text_centered(&font_dune_12, 156, 148, pwr_buf, COL_DUNE_SOLAR);
 
         if (eff > 0.0) snprintf(foot1, sizeof(foot1), "%s SHARES \xe2\x80\xa2 %.1f J/TH", shares_str ? shares_str : "0", eff);
         else snprintf(foot1, sizeof(foot1), "%s SHARES", shares_str ? shares_str : "0");
@@ -1076,8 +1078,8 @@ static void refresh_tuner_themed(ui_theme_t theme) {
             uint16_t col = (i < n_chips) ? dune_temp_color(t) : COL_DUNE_TRACK;
             ui_draw_wedge_arc(111.0f - thick * 0.5f, a1, 22.0f, thick, col, 255);
         }
-        const ui_font_t *mf = fit_font_or_fallback(&font_orbitron_19, &font_orbitron_12, 124, mode_disp);
-        draw_text_centered(mf, 120, (mf == &font_orbitron_19) ? 78 : 82, mode_disp, COL_DUNE_SOLAR);
+        const ui_font_t *mf = fit_font_or_fallback(&font_dune_12, &font_space_8, 136, mode_disp);
+        draw_text_centered(mf, 120, 82, mode_disp, COL_DUNE_SOLAR);
 
         uint16_t cc = cont ? COL_DUNE_IBAD : COL_DUNE_DIM;
         ui_draw_chamfer_pill(55, 115, 130, 17, COL_DUNE_CARD, COL_DUNE_SPICE);
@@ -1211,8 +1213,8 @@ static void refresh_ip_themed(ui_theme_t theme) {
         draw_text_xy(&font_space_8, 75, 60, online ? "WLAN0 // ONLINE" : "NO WIFI LINK", st_col);
 
         const char *ip_txt = online ? ip : "DISCONNECTED";
-        const ui_font_t *ipf = fit_font_or_fallback(&font_orbitron_19, &font_orbitron_12, 146, ip_txt);
-        draw_text_centered(ipf, 120, 98, ip_txt, online ? COL_WHITE : COL_DUNE_HOT);
+        const ui_font_t *ipf = fit_font_or_fallback(&font_dune_12, &font_space_8, 152, ip_txt);
+        draw_text_centered(ipf, 120, 102, ip_txt, online ? COL_WHITE : COL_DUNE_HOT);
 
         draw_text_centered(&font_orbitron_12, 84, 155, rssi_buf, online ? COL_DUNE_IBAD : COL_DUNE_DIM);
         draw_text_centered(&font_orbitron_12, 156, 155, "HTTP :80", COL_DUNE_SOLAR);
