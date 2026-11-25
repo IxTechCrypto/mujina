@@ -37,6 +37,8 @@ pub const AVAILABLE_TUNES: &[&str] = &[
     "street_fighter",
     "star_trek",
     "marines_hymn",
+    "nokia",
+    "imperial_march",
 ];
 
 enum BuzzerCmd {
@@ -593,6 +595,46 @@ pub fn get_tune_notes(name: &str) -> Option<Vec<SoundNote>> {
             SoundNote { freq_hz: 831, duration_ms: 440 }, // Ab5 (Ma-)
             SoundNote { freq_hz: 698, duration_ms: 440 }, // F5 (-rine.)
             SoundNote { freq_hz: 622, duration_ms: 1400 }, // Eb5 (final triumph)
+        ]),
+
+        "nokia" | "nokia_ringtone" => Some(vec![
+            // Classic Nokia Ringtone (Gran Vals by Francisco Tarrega)
+            SoundNote { freq_hz: 1319, duration_ms: 140 }, // E6
+            SoundNote { freq_hz: 1175, duration_ms: 140 }, // D6
+            SoundNote { freq_hz: 740,  duration_ms: 280 }, // F#5
+            SoundNote { freq_hz: 831,  duration_ms: 280 }, // G#5
+            SoundNote { freq_hz: 1109, duration_ms: 140 }, // C#6
+            SoundNote { freq_hz: 988,  duration_ms: 140 }, // B5
+            SoundNote { freq_hz: 587,  duration_ms: 280 }, // D5
+            SoundNote { freq_hz: 659,  duration_ms: 280 }, // E5
+            SoundNote { freq_hz: 988,  duration_ms: 140 }, // B5
+            SoundNote { freq_hz: 880,  duration_ms: 140 }, // A5
+            SoundNote { freq_hz: 554,  duration_ms: 280 }, // C#5
+            SoundNote { freq_hz: 659,  duration_ms: 280 }, // E5
+            SoundNote { freq_hz: 880,  duration_ms: 560 }, // A5
+        ]),
+
+        "imperial_march" | "star_wars" => Some(vec![
+            // Star Wars: The Imperial March (Darth Vader's Theme)
+            SoundNote { freq_hz: 392, duration_ms: 500 }, // G4
+            SoundNote { freq_hz: 392, duration_ms: 500 }, // G4
+            SoundNote { freq_hz: 392, duration_ms: 500 }, // G4
+            SoundNote { freq_hz: 311, duration_ms: 350 }, // Eb4
+            SoundNote { freq_hz: 466, duration_ms: 150 }, // Bb4
+            SoundNote { freq_hz: 392, duration_ms: 500 }, // G4
+            SoundNote { freq_hz: 311, duration_ms: 350 }, // Eb4
+            SoundNote { freq_hz: 466, duration_ms: 150 }, // Bb4
+            SoundNote { freq_hz: 392, duration_ms: 650 }, // G4
+            SoundNote { freq_hz: 0,   duration_ms: 150 }, // rest
+            SoundNote { freq_hz: 587, duration_ms: 500 }, // D5
+            SoundNote { freq_hz: 587, duration_ms: 500 }, // D5
+            SoundNote { freq_hz: 587, duration_ms: 500 }, // D5
+            SoundNote { freq_hz: 622, duration_ms: 350 }, // Eb5
+            SoundNote { freq_hz: 466, duration_ms: 150 }, // Bb4
+            SoundNote { freq_hz: 370, duration_ms: 500 }, // Gb4
+            SoundNote { freq_hz: 311, duration_ms: 350 }, // Eb4
+            SoundNote { freq_hz: 466, duration_ms: 150 }, // Bb4
+            SoundNote { freq_hz: 392, duration_ms: 650 }, // G4
         ]),
 
         _ => None,

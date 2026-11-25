@@ -730,13 +730,34 @@ async fn patch_board_auto_tune(
     }
     #[cfg(feature = "nano3s")]
     {
-        crate::board::nano3s::write_auto_tune_command(
-            req.profile_change(),
-            req.chip_temp_target_c,
-            req.per_chip,
-            req.continuous,
-        )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let has_auto_tune = req.profile_change().is_some()
+            || req.chip_temp_target_c.is_some()
+            || req.per_chip.is_some()
+            || req.continuous.is_some();
+        if req.chip_offsets.is_some() && has_auto_tune {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        if let Some(ref offsets) = req.chip_offsets {
+            use crate::board::nano3s::{CHIP_COUNT, CHIP_OFFSET_RANGE_MHZ};
+            let arr: [i16; CHIP_COUNT] = offsets
+                .as_slice()
+                .try_into()
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            if !arr.iter().all(|o| CHIP_OFFSET_RANGE_MHZ.contains(o)) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            crate::board::nano3s::write_chip_offset_command(arr)
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+        if has_auto_tune {
+            crate::board::nano3s::write_auto_tune_command(
+                req.profile_change(),
+                req.chip_temp_target_c,
+                req.per_chip,
+                req.continuous,
+            )
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
         Ok(StatusCode::OK)
     }
     #[cfg(not(feature = "nano3s"))]

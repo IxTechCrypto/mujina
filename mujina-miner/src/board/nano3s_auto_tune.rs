@@ -249,6 +249,9 @@ pub struct AutoTuneRequest {
     /// `profile`. The PSU ceiling and the 97 C backstop still apply.
     #[serde(default)]
     pub target: Option<TuneTarget>,
+    /// Manual per-chip MHz offsets (`-150..=50` MHz per chip).
+    #[serde(default)]
+    pub chip_offsets: Option<Vec<i16>>,
 }
 
 fn present_or_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<TuneProfile>>, D::Error> {
@@ -265,6 +268,11 @@ impl AutoTuneRequest {
         if self.target.is_some_and(|t| !valid_target(t)) {
             return Err(());
         }
+        if let Some(ref offsets) = self.chip_offsets {
+            if offsets.len() != 12 || !offsets.iter().all(|o| (-150..=50).contains(o)) {
+                return Err(());
+            }
+        }
         match self.chip_temp_target_c {
             Some(c) if !FAN_TARGET_RANGE_C.contains(&c) => Err(()),
             _ => Ok(()),
@@ -279,7 +287,10 @@ impl AutoTuneRequest {
         }
         match (
             self.profile,
-            self.chip_temp_target_c.is_some() || self.per_chip.is_some() || self.continuous.is_some(),
+            self.chip_temp_target_c.is_some()
+                || self.per_chip.is_some()
+                || self.continuous.is_some()
+                || self.chip_offsets.is_some(),
         ) {
             (None, true) => None,
             (None, false) => Some(None),
@@ -978,6 +989,11 @@ impl AutoTune {
     /// Power cap (W) of the running profile, PSU ceiling included.
     pub(crate) fn power_cap_w(&self) -> f32 {
         self.tuner.power_cap_w()
+    }
+
+    /// Temperature cap (C) of the running profile.
+    pub(crate) fn temp_cap_c(&self) -> f32 {
+        self.tuner.temp_cap_c()
     }
 
     /// Set continuous dynamic tuning mode.

@@ -30,6 +30,8 @@ pub enum ChipGoal {
 pub struct ChipMetrics {
     pub chip_ghs: [f32; CHIPS],
     pub chip_fail_pct: [f32; CHIPS],
+    pub die_temp_c: [f32; CHIPS],
+    pub voltage_mv: [f32; CHIPS],
     pub board_ths: f32,
     pub board_w: f32,
     pub temp_max_c: f32,
@@ -65,6 +67,9 @@ pub struct ChipTunerConfig {
     /// `up_power_fraction` of it.
     pub power_cap_w: f32,
     pub up_power_fraction: f32,
+    /// Per-chip die temperature ceiling (C) above which step-ups are blocked/reverted
+    /// and independent step-downs are prioritized (above the 62 C ITD floor).
+    pub chip_temp_cap_c: f32,
     /// Hottest-chip shift that restarts the search after convergence.
     pub retune_temp_delta_c: f32,
     /// Settled windows after convergence before step-ups are retried;
@@ -89,6 +94,7 @@ impl Default for ChipTunerConfig {
             max_board_fail_pct: 10.0,
             power_cap_w: f32::INFINITY,
             up_power_fraction: 0.97,
+            chip_temp_cap_c: 90.0,
             retune_temp_delta_c: 5.0,
             reprobe_windows: 6,
             max_reprobe_windows: 48,
@@ -114,6 +120,7 @@ struct Accum {
     n: u32,
     chip_ghs: [f32; CHIPS],
     chip_fail: [f32; CHIPS],
+    die_temp_c: [f32; CHIPS],
     ths: f32,
     w: f32,
     temp: f32,
@@ -125,6 +132,7 @@ impl Accum {
         for i in 0..CHIPS {
             self.chip_ghs[i] += m.chip_ghs[i];
             self.chip_fail[i] += m.chip_fail_pct[i];
+            self.die_temp_c[i] += m.die_temp_c[i];
         }
         self.ths += m.board_ths;
         self.w += m.board_w;
@@ -136,6 +144,7 @@ impl Accum {
         Window {
             chip_ghs: self.chip_ghs.map(|v| v / n),
             chip_fail: self.chip_fail.map(|v| v / n),
+            die_temp_c: self.die_temp_c.map(|v| v / n),
             ths: self.ths / n,
             w: self.w / n,
             temp: self.temp / n,
@@ -148,6 +157,7 @@ impl Accum {
 struct Window {
     chip_ghs: [f32; CHIPS],
     chip_fail: [f32; CHIPS],
+    die_temp_c: [f32; CHIPS],
     ths: f32,
     w: f32,
     temp: f32,
@@ -220,6 +230,10 @@ impl ChipTuner {
         self.cfg.power_cap_w = w;
     }
 
+    pub fn set_chip_temp_cap_c(&mut self, c: f32) {
+        self.cfg.chip_temp_cap_c = c;
+    }
+
     /// The base point changed or ticking stopped: put a trial chip back,
     /// drop the measurement, and search again from the committed offsets.
     pub fn interrupt(&mut self) {
@@ -238,15 +252,17 @@ impl ChipTuner {
         // by pre-existing high board fail rate or power.
         if let ChipPhase::Trial { chip, from } = self.phase
             && self.offsets[chip] > from
-            && (board_fail > self.cfg.max_board_fail_pct || m.board_w > self.cfg.power_cap_w)
+            && (board_fail > self.cfg.max_board_fail_pct
+                || m.board_w > self.cfg.power_cap_w
+                || m.die_temp_c[chip] > self.cfg.chip_temp_cap_c)
         {
             self.offsets[chip] = from;
             self.mark_done(chip, true);
             self.restart_keeping_marks();
             self.discard = self.cfg.discard_ticks;
             self.last_event = format!(
-                "chip {chip}: reverted at once (fail {board_fail:.1}%, {:.1} W)",
-                m.board_w
+                "chip {chip}: reverted at once (fail {board_fail:.1}%, {:.1} W, temp {:.1} C)",
+                m.board_w, m.die_temp_c[chip]
             );
             return true;
         }
@@ -318,7 +334,9 @@ impl ChipTuner {
         let chip_improved = if up {
             chip_gain >= self.cfg.chip_margin
         } else {
-            chip_gain >= self.cfg.chip_margin || fail_drop >= 2.0
+            chip_gain >= self.cfg.chip_margin
+                || fail_drop >= 2.0
+                || base.die_temp_c[chip] > self.cfg.chip_temp_cap_c
         };
         let keep = chip_improved
             && step >= 1.0 - self.cfg.board_guard
@@ -385,6 +403,16 @@ impl ChipTuner {
         fails.sort_by(f32::total_cmp);
         let median = fails[fails.len() / 2];
 
+        let hot = alive
+            .iter()
+            .copied()
+            .filter(|&i| !self.done_down[i] && self.offsets[i] - step >= self.cfg.min_offset_mhz)
+            .filter(|&i| win.die_temp_c[i] > self.cfg.chip_temp_cap_c && win.temp > 62.0)
+            .max_by(|&a, &b| win.die_temp_c[a].total_cmp(&win.die_temp_c[b]));
+        if let Some(i) = hot {
+            return Some((i, -step));
+        }
+
         let weak = alive
             .iter()
             .copied()
@@ -405,6 +433,7 @@ impl ChipTuner {
             .iter()
             .copied()
             .filter(|&i| !self.done_up[i] && self.offsets[i] + step <= self.cfg.max_offset_mhz)
+            .filter(|&i| win.die_temp_c[i] <= self.cfg.chip_temp_cap_c)
             .filter(|&i| win.chip_fail[i] < self.cfg.strong_fail_pct)
             .min_by(|&a, &b| {
                 win.chip_fail[a]
@@ -461,6 +490,8 @@ mod tests {
         ChipMetrics {
             chip_ghs: r.chip_ghs,
             chip_fail_pct: r.chip_fail_pct,
+            die_temp_c: [77.0; CHIPS],
+            voltage_mv: [300.0; CHIPS],
             board_ths: r.board_ths,
             board_w: r.board_w,
             temp_max_c: 77.0,
@@ -471,6 +502,8 @@ mod tests {
         ChipMetrics {
             chip_ghs: [140.0; CHIPS],
             chip_fail_pct: [fail; CHIPS],
+            die_temp_c: [77.0; CHIPS],
+            voltage_mv: [300.0; CHIPS],
             board_ths: 1.68,
             board_w: 100.0,
             temp_max_c: 77.0,
@@ -694,5 +727,35 @@ mod tests {
         run(&mut t, &sim, 4000, 50_000);
         let later = sim.measure(&t.committed_offsets()).board_ths;
         assert!(later >= first * 0.99, "{later} after {first}");
+    }
+
+    #[test]
+    fn hot_chip_above_temp_cap_backs_off_and_cool_chips_are_not_throttled() {
+        let mut cfg = ChipTunerConfig::default();
+        cfg.chip_temp_cap_c = 88.0;
+        let mut t = tuner(cfg);
+        let mut m = flat(2.0);
+        m.temp_max_c = 91.0;
+        m.die_temp_c[6] = 91.0;
+        m.die_temp_c[0] = 87.5;
+        m.chip_fail_pct[0] = 0.5;
+        assert!(settle(&mut t, &m));
+        assert_eq!(t.offsets()[6], -10, "hot chip above cap must step down first");
+        assert_eq!(t.offsets()[0], 0, "cool chip below cap must not be throttled down");
+        assert_eq!(t.phase(), ChipPhase::Trial { chip: 6, from: 0 });
+
+        // Once chip 6 cools below cap and chip 0 is the only chip > cap? No: test that
+        // a chip > chip_temp_cap_c is blocked from stepping up even if its fail rate is lowest.
+        let mut t2 = tuner(cfg);
+        let mut m2 = flat(2.0);
+        m2.temp_max_c = 89.0;
+        m2.die_temp_c[3] = 89.0;
+        m2.chip_fail_pct[3] = 0.1;
+        m2.chip_fail_pct[8] = 0.5;
+        // Mark chip 3 done_down so pick() proceeds to step-up candidate selection.
+        t2.done_down[3] = true;
+        assert!(settle(&mut t2, &m2));
+        assert_eq!(t2.offsets()[3], 0, "hot chip above cap must not step up");
+        assert_eq!(t2.offsets()[8], 10, "chip at/below cap should be allowed to step up");
     }
 }
