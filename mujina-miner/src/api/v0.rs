@@ -1951,7 +1951,7 @@ async fn get_pool() -> Json<PoolConfigResponse> {
     responses(
         (status = OK, description = "Pool 1 saved and applied", body = PoolConfigResponse),
         (status = BAD_REQUEST, description = "No fields set, or url isn't a stratum+tcp://\
-            or stratum+ssl:// URL"),
+            URL (stratum+ssl:// is not supported)"),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to write the config file"),
     ),
 )]
@@ -2068,9 +2068,10 @@ async fn get_pools(State(state): State<SharedState>) -> Json<PoolsResponse> {
 /// Replace the pool set and apply it immediately, in this process.
 ///
 /// At most 4 pools. Weights are percents and must sum to 100. A weight of
-/// 0 keeps the pool as a failover backup. URLs must be `stratum+tcp://` or
-/// `stratum+ssl://`. Omitting `password` keeps the stored password when
-/// the url and user are unchanged.
+/// 0 keeps the pool as a failover backup. URLs must be `stratum+tcp://`;
+/// `stratum+ssl://` is refused (there is no TLS client). Omitting
+/// `password` keeps the stored password when the url and user are
+/// unchanged.
 #[utoipa::path(
     put,
     path = "/pools",
@@ -2079,7 +2080,7 @@ async fn get_pools(State(state): State<SharedState>) -> Json<PoolsResponse> {
     responses(
         (status = OK, description = "Pools saved and applied", body = PoolsResponse),
         (status = BAD_REQUEST, description = "More than 4 pools, weights do not sum to 100, \
-            or a URL is not stratum+tcp:// or stratum+ssl://"),
+            or a URL is not stratum+tcp:// (stratum+ssl:// is not supported)"),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to write the config file"),
     ),
 )]
@@ -2842,7 +2843,7 @@ mod tests {
         let ok = serde_json::json!({
             "pools": [
                 {"url": "stratum+tcp://a.example:3333", "user": "a.worker", "password": "secret", "weight": 60},
-                {"url": "stratum+ssl://b.example:3333", "user": "b.worker", "password": "other", "weight": 40}
+                {"url": "stratum+tcp://b.example:3333", "user": "b.worker", "password": "other", "weight": 40}
             ]
         });
         let resp = tower::ServiceExt::oneshot(

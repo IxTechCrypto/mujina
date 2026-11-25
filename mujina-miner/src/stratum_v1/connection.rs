@@ -66,9 +66,15 @@ impl Connection {
     /// Parses the URL, establishes TCP connection, and wraps it in a buffered
     /// connection. Supports both `stratum+tcp://` and plain `tcp://` schemes.
     pub async fn connect(url: &str) -> StratumResult<Self> {
+        // There is no TLS client. Stripping `stratum+ssl://` and connecting
+        // in plaintext would send the login to a TLS port and never work.
+        if url.starts_with("stratum+ssl://") {
+            return Err(StratumError::ConnectionFailed(
+                "stratum+ssl:// (TLS) is not supported; use stratum+tcp://".into(),
+            ));
+        }
         let hostport = url
             .strip_prefix("stratum+tcp://")
-            .or_else(|| url.strip_prefix("stratum+ssl://"))
             .or_else(|| url.strip_prefix("tcp://"))
             .unwrap_or(url);
         let (host, port) = split_host_port(hostport)
@@ -334,6 +340,15 @@ mod tests {
         assert_eq!(ordered.len(), 3);
         assert!(split_host_port("solo.atlaspool.io:3333").unwrap().0 == "solo.atlaspool.io");
         assert_eq!(split_host_port("solo.atlaspool.io:3333").unwrap().1, 3333);
+    }
+
+    #[tokio::test]
+    async fn stratum_ssl_fails_instead_of_sending_plaintext() {
+        let err = match Connection::connect("stratum+ssl://127.0.0.1:1").await {
+            Ok(_) => panic!("stratum+ssl:// must not connect"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains("not supported"), "{err}");
     }
 
     #[tokio::test]

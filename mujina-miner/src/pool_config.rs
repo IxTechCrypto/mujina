@@ -128,7 +128,8 @@ pub struct PoolEntry {
 }
 
 /// Rejects a set that is not 1..=4 pools, whose weights do not sum to 100,
-/// or whose URL is not `stratum+tcp://` or `stratum+ssl://`.
+/// or whose URL is not `stratum+tcp://`. `stratum+ssl://` is refused:
+/// the stratum client has no TLS, so it would send plaintext to a TLS port.
 pub fn validate(pools: &[PoolEntry]) -> Result<(), &'static str> {
     if pools.is_empty() || pools.len() > MAX_POOLS {
         return Err("need 1 to 4 pools");
@@ -139,17 +140,14 @@ pub fn validate(pools: &[PoolEntry]) -> Result<(), &'static str> {
     }
     for pool in pools {
         if !stratum_url(&pool.url) {
-            return Err("url must be stratum+tcp:// or stratum+ssl://");
+            return Err("url must be stratum+tcp:// (stratum+ssl:// is not supported)");
         }
     }
     Ok(())
 }
 
 pub fn stratum_url(url: &str) -> bool {
-    let rest = url
-        .strip_prefix("stratum+tcp://")
-        .or_else(|| url.strip_prefix("stratum+ssl://"));
-    matches!(rest, Some(host) if !host.is_empty())
+    matches!(url.strip_prefix("stratum+tcp://"), Some(host) if !host.is_empty())
 }
 
 /// Loads `pools.conf`, or migrates a legacy `pool.conf` into one pool at
@@ -349,6 +347,19 @@ mod tests {
     }
 
     #[test]
+    fn stratum_ssl_is_refused_because_there_is_no_tls_client() {
+        let pool = |url: &str| PoolEntry {
+            url: url.into(),
+            user: "a".into(),
+            pass: "x".into(),
+            weight: 100,
+        };
+        assert!(validate(&[pool("stratum+ssl://b.example:3333")]).is_err());
+        assert!(validate(&[pool("stratum+tcp://b.example:3333")]).is_ok());
+        assert!(!stratum_url("stratum+ssl://b.example:3333"));
+    }
+
+    #[test]
     fn legacy_pool_conf_becomes_pool_one_at_100_percent() {
         let dir = temp_path("migrate");
         std::fs::create_dir_all(&dir).unwrap();
@@ -382,7 +393,7 @@ mod tests {
                 weight: 60,
             },
             PoolEntry {
-                url: "stratum+ssl://b.example:3333".into(),
+                url: "stratum+tcp://b.example:3333".into(),
                 user: "b.worker".into(),
                 pass: "y".into(),
                 weight: 40,

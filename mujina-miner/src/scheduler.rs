@@ -318,7 +318,19 @@ impl Scheduler {
     }
 
     /// One rotation step. Returns the source that owns the next slot.
+    ///
+    /// Only a pool that is up *and* has a cached job can own a slot. A
+    /// pool still connecting is counted as up (so it is told a hashrate
+    /// and connects), but giving it the chain before its first job would
+    /// leave the chain idle until the next slot.
     fn pick_slot(&mut self) -> Option<SourceId> {
+        self.pick_slot_with(None)
+    }
+
+    /// `pick_slot`, counting `incoming` as having a job. Used when a job
+    /// arrives while nothing owns the chain: the job is not cached until
+    /// `assign_job_to_threads` runs, but its pool must be eligible.
+    fn pick_slot_with(&mut self, incoming: Option<SourceId>) -> Option<SourceId> {
         let ids: Vec<SourceId> = self.sources.keys().collect();
         let views: Vec<crate::pool_alloc::PoolView> = ids
             .iter()
@@ -326,7 +338,7 @@ impl Scheduler {
                 let source = &self.sources[*id];
                 crate::pool_alloc::PoolView {
                     weight: source.weight,
-                    up: source.up,
+                    up: source.up && (source.last_job.is_some() || incoming == Some(*id)),
                 }
             })
             .collect();
@@ -1029,6 +1041,18 @@ impl Scheduler {
         .await;
     }
 
+    /// The pool that owns the chain just went down: hand the chain to the
+    /// next live pool now instead of idling for the rest of the slot. If no
+    /// pool has a job yet, `mining` stays `None` and the next job to arrive
+    /// claims the chain.
+    async fn fail_over_from(&mut self, source_id: SourceId, share_channels: &mut ShareStream) {
+        if self.mining != Some(source_id) {
+            return;
+        }
+        self.mining = None;
+        self.rotate_slot(share_channels).await;
+    }
+
     fn record_hashrate_samples(&mut self) {
         let measured = u64::from(self.measured_hashrate());
         let mining = self.mining;
@@ -1110,7 +1134,7 @@ impl Scheduler {
                             );
                             let became_up = self.set_up(source_id, true);
                             if self.mining.is_none() {
-                                self.mining = self.pick_slot();
+                                self.mining = self.pick_slot_with(Some(source_id));
                             }
                             let push = self.mining == Some(source_id);
                             self.assign_job_to_threads(
@@ -1133,7 +1157,7 @@ impl Scheduler {
                             );
                             let became_up = self.set_up(source_id, true);
                             if self.mining.is_none() {
-                                self.mining = self.pick_slot();
+                                self.mining = self.pick_slot_with(Some(source_id));
                             }
                             let push = self.mining == Some(source_id);
                             self.assign_job_to_threads(
@@ -1151,6 +1175,7 @@ impl Scheduler {
                         SourceEvent::ClearJobs => {
                             let became_down = self.set_up(source_id, false);
                             self.handle_clear_jobs(source_id, &mut share_channels);
+                            self.fail_over_from(source_id, &mut share_channels).await;
                             if became_down && !self.startup_gate.is_holding() {
                                 self.broadcast_hashrate_change().await;
                             }
@@ -1177,11 +1202,16 @@ impl Scheduler {
                         }
 
                         SourceEvent::LinkError(error) => {
+                            let mut went_down = false;
                             if let Some(source) = self.sources.get_mut(source_id) {
                                 source.last_error = error;
                                 if source.last_error.is_some() {
+                                    went_down = source.up;
                                     source.up = false;
                                 }
+                            }
+                            if went_down {
+                                self.fail_over_from(source_id, &mut share_channels).await;
                             }
                         }
 
@@ -1514,6 +1544,106 @@ impl MiningStats {
 mod tests {
     use super::*;
     use crate::types::Difficulty;
+
+    fn test_job() -> Arc<JobTemplate> {
+        use crate::job_source::{GeneralPurposeBits, MerkleRootKind, VersionTemplate};
+        use bitcoin::BlockHash;
+        use bitcoin::block::Version;
+        use bitcoin::hashes::Hash;
+        use bitcoin::pow::{CompactTarget, Target};
+        Arc::new(JobTemplate {
+            id: "j".to_string(),
+            prev_blockhash: BlockHash::all_zeros(),
+            version: VersionTemplate::new(
+                Version::from_consensus(0x20000000),
+                GeneralPurposeBits::none(),
+            )
+            .unwrap(),
+            bits: CompactTarget::from_consensus(0x1d00ffff),
+            share_target: Target::MAX,
+            time: 0,
+            merkle_root: MerkleRootKind::Fixed(bitcoin::TxMerkleNode::all_zeros()),
+        })
+    }
+
+    fn add_pool(s: &mut Scheduler, name: &str, weight: u16, has_job: bool) -> SourceId {
+        let (command_tx, _rx) = mpsc::channel(1);
+        s.sources.insert(SourceEntry {
+            name: name.into(),
+            url: None,
+            command_tx,
+            last_job: has_job.then(test_job),
+            difficulty_alarm: DebouncedAlarm::new(HIGH_DIFFICULTY_DEBOUNCE),
+            weight,
+            up: true,
+            credit: 0,
+            accepted: 0,
+            rejected: 0,
+            reject_reasons: Vec::new(),
+            samples: VecDeque::new(),
+            pool_difficulty: None,
+            low_diff: 0,
+            last_error: None,
+        })
+    }
+
+    #[test]
+    fn first_job_claims_the_chain_over_a_pool_still_connecting() {
+        // A is listed first and would win the credit tie, but has no job.
+        let mut s = Scheduler::new();
+        let _a = add_pool(&mut s, "pool-0", 50, false);
+        let b = add_pool(&mut s, "pool-1", 50, false);
+        assert_eq!(s.pick_slot_with(Some(b)), Some(b));
+    }
+
+    #[test]
+    fn a_pool_without_a_job_never_owns_a_slot() {
+        let mut s = Scheduler::new();
+        let _a = add_pool(&mut s, "pool-0", 90, false);
+        let b = add_pool(&mut s, "pool-1", 10, true);
+        for _ in 0..5 {
+            assert_eq!(s.pick_slot(), Some(b));
+        }
+    }
+
+    #[tokio::test]
+    async fn losing_the_mining_pool_hands_the_chain_over_at_once() {
+        let mut s = Scheduler::new();
+        let a = add_pool(&mut s, "pool-0", 70, true);
+        let b = add_pool(&mut s, "pool-1", 30, true);
+        s.mining = Some(a);
+        let mut shares = ShareStream::new();
+        // ClearJobs: down, cached job dropped.
+        s.set_up(a, false);
+        s.sources[a].last_job = None;
+        s.fail_over_from(a, &mut shares).await;
+        assert_eq!(s.mining, Some(b));
+    }
+
+    #[tokio::test]
+    async fn losing_a_pool_that_does_not_own_the_chain_changes_nothing() {
+        let mut s = Scheduler::new();
+        let a = add_pool(&mut s, "pool-0", 70, true);
+        let b = add_pool(&mut s, "pool-1", 30, true);
+        s.mining = Some(a);
+        let mut shares = ShareStream::new();
+        s.set_up(b, false);
+        s.fail_over_from(b, &mut shares).await;
+        assert_eq!(s.mining, Some(a));
+    }
+
+    #[tokio::test]
+    async fn failover_with_no_other_job_leaves_the_chain_unclaimed() {
+        let mut s = Scheduler::new();
+        let a = add_pool(&mut s, "pool-0", 100, true);
+        let _backup = add_pool(&mut s, "pool-1", 0, false);
+        s.mining = Some(a);
+        let mut shares = ShareStream::new();
+        s.set_up(a, false);
+        s.sources[a].last_job = None;
+        s.fail_over_from(a, &mut shares).await;
+        assert_eq!(s.mining, None);
+    }
 
     #[test]
     fn set_difficulty_94_does_not_submit_a_diff_10_share() {

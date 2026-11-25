@@ -95,6 +95,10 @@ pub async fn run(
 ) {
     let mut live: Vec<LivePool> = Vec::new();
     let mut dummy: Option<CancellationToken> = None;
+    // Session names are never reused. Naming by list position let a kept
+    // session and a new one share `pool-0`, and the scheduler matches
+    // `SetWeight` by name.
+    let mut next_id: u64 = 0;
 
     apply(
         &shutdown,
@@ -102,6 +106,7 @@ pub async fn run(
         &scheduler_cmd_tx,
         &mut live,
         &mut dummy,
+        &mut next_id,
         &initial,
     )
     .await;
@@ -116,6 +121,7 @@ pub async fn run(
                     &scheduler_cmd_tx,
                     &mut live,
                     &mut dummy,
+                    &mut next_id,
                     &next,
                 )
                 .await;
@@ -139,6 +145,7 @@ async fn apply(
     scheduler_cmd_tx: &mpsc::Sender<SchedulerCommand>,
     live: &mut Vec<LivePool>,
     dummy: &mut Option<CancellationToken>,
+    next_id: &mut u64,
     next: &[PoolEntry],
 ) {
     if next.is_empty() {
@@ -175,7 +182,8 @@ async fn apply(
             }
             Step::Start { index } => {
                 let entry = &next[index];
-                let name = format!("pool-{index}");
+                let name = format!("pool-{next_id}");
+                *next_id += 1;
                 info!(pool = %name, url = %entry.url, weight = entry.weight, "Starting pool");
                 let cancel = spawn_stratum(shutdown, source_reg_tx, entry, &name, index).await;
                 live.push(LivePool {
@@ -373,6 +381,55 @@ mod tests {
                 Step::Start { index: 0 }
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_pool_never_reuses_a_live_session_name() {
+        // pool-0 = A is running. Putting B in front of A used to start B as
+        // "pool-0" too, so SetWeight and Stop could hit the wrong session.
+        let shutdown = CancellationToken::new();
+        let (reload_tx, reload_rx) = mpsc::channel(4);
+        let (reg_tx, mut reg_rx) = mpsc::channel(8);
+        let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
+        let initial = vec![entry("stratum+tcp://a.example:3333", 100)];
+        let director = shutdown.clone();
+        let task = tokio::spawn(async move {
+            run(director, reload_rx, reg_tx, cmd_tx, initial).await;
+        });
+
+        let first = reg_rx.recv().await.expect("A registered");
+        assert_eq!(first.name, "pool-0");
+        reload_tx
+            .send(vec![
+                entry("stratum+tcp://b.example:3333", 60),
+                entry("stratum+tcp://a.example:3333", 40),
+            ])
+            .await
+            .unwrap();
+        let second = reg_rx.recv().await.expect("B registered");
+        assert_ne!(second.name, first.name);
+        match cmd_rx.recv().await.expect("A reweighted") {
+            SchedulerCommand::SetWeight { name, weight } => {
+                assert_eq!(name, "pool-0");
+                assert_eq!(weight, 40);
+            }
+            other => panic!("expected SetWeight, got {other:?}"),
+        }
+
+        // Replace A with C: C must not take A's old name either.
+        reload_tx
+            .send(vec![
+                entry("stratum+tcp://b.example:3333", 60),
+                entry("stratum+tcp://c.example:3333", 40),
+            ])
+            .await
+            .unwrap();
+        let third = reg_rx.recv().await.expect("C registered");
+        assert_ne!(third.name, first.name);
+        assert_ne!(third.name, second.name);
+
+        shutdown.cancel();
+        task.await.unwrap();
     }
 
     #[tokio::test]
