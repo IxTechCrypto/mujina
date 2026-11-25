@@ -66,6 +66,16 @@
 #define COL_PARA_DARK    RGB565(64, 64, 64)
 #define COL_PARA_RED     RGB565(255, 51, 51)
 
+/* Dune (Arrakis) RGB565 Palette */
+#define COL_DUNE_BG      RGB565(10, 4, 2)
+#define COL_DUNE_CARD    RGB565(30, 14, 6)
+#define COL_DUNE_TRACK   RGB565(58, 26, 12)
+#define COL_DUNE_SPICE   RGB565(255, 108, 24)
+#define COL_DUNE_SOLAR   RGB565(255, 208, 112)
+#define COL_DUNE_IBAD    RGB565(52, 194, 255)
+#define COL_DUNE_HOT     RGB565(255, 49, 26)
+#define COL_DUNE_DIM     RGB565(166, 133, 102)
+
 /* Legacy LVGL colors for scr_waiting and scr_wifi_setup */
 #define C_BG     lv_color_make(0x0e, 0x0f, 0x12)
 #define C_TEXT_1 lv_color_make(0xe7, 0xe8, 0xec)
@@ -78,7 +88,8 @@
 typedef enum {
     THEME_CYBERPUNK = 0,
     THEME_MINIMAL = 1,
-    THEME_PARASITE = 2
+    THEME_PARASITE = 2,
+    THEME_DUNE = 3
 } ui_theme_t;
 
 /* ── Display flush ────────────────────────────────────────────────────── */
@@ -225,6 +236,7 @@ static ui_theme_t parse_theme_str(const char *s) {
     while (*s && isspace((unsigned char)*s)) s++;
     if (strncmp(s, "minimal", 7) == 0 || strncmp(s, "apple", 5) == 0) return THEME_MINIMAL;
     if (strncmp(s, "parasite", 8) == 0) return THEME_PARASITE;
+    if (strncmp(s, "dune", 4) == 0) return THEME_DUNE;
     return THEME_CYBERPUNK;
 }
 
@@ -692,6 +704,41 @@ static uint16_t parasite_temp_color(double t) {
     return COL_WHITE;
 }
 
+static uint16_t dune_temp_color(double t) {
+    if (t < 65.0) return COL_DUNE_IBAD;
+    if (t < 78.0) return COL_DUNE_SOLAR;
+    if (t < 85.0) return COL_DUNE_SPICE;
+    return COL_DUNE_HOT;
+}
+
+static uint16_t bg_dune_cache[HOR_RES * VER_RES];
+static int bg_dune_ready = 0;
+
+static void draw_dune_bg(void) {
+    if (!bg_dune_ready) {
+        for (int y = 0; y < VER_RES; y++) {
+            float dy_top = (float)(y + 18) / 145.0f;
+            float dy_bot = (float)(VER_RES - y + 20) / 110.0f;
+            for (int x = 0; x < HOR_RES; x++) {
+                float dx = ((float)x - 119.5f) / 135.0f;
+                float d_top = sqrtf(dx * dx + dy_top * dy_top);
+                float d_bot = sqrtf(dx * dx + dy_bot * dy_bot);
+                float g_top = (d_top < 1.0f) ? (1.0f - d_top) * (1.0f - d_top) : 0.0f;
+                float g_bot = (d_bot < 1.0f) ? (1.0f - d_bot) * (1.0f - d_bot) : 0.0f;
+                int r = (int)(12.0f + g_top * 115.0f + g_bot * 68.0f);
+                int g = (int)(5.0f  + g_top * 44.0f  + g_bot * 24.0f);
+                int b = (int)(2.0f  + g_top * 10.0f  + g_bot * 6.0f);
+                if (r > 255) r = 255;
+                if (g > 255) g = 255;
+                if (b > 255) b = 255;
+                bg_dune_cache[y * HOR_RES + x] = RGB565(r, g, b);
+            }
+        }
+        bg_dune_ready = 1;
+    }
+    memcpy(ui_fb, bg_dune_cache, sizeof(ui_fb));
+}
+
 static void uppercase_str(char *dst, size_t dst_sz, const char *src) {
     size_t i = 0;
     while (src[i] && i + 1 < dst_sz) {
@@ -714,6 +761,17 @@ static void refresh_splash_themed(ui_theme_t theme, uint32_t ms) {
         float orb = fmodf(-t * 28.0f, 360.0f) * 0.0174532925f;
         ui_fill_circle(119.5f + 95.0f * cosf(orb), 119.5f + 95.0f * sinf(orb), 2.8f, COL_WHITE, 210);
         ui_fill_circle(119.5f - 95.0f * cosf(orb), 119.5f - 95.0f * sinf(orb), 2.8f, COL_MIN_SKY_BRT, 190);
+    } else if (theme == THEME_DUNE) {
+        draw_dune_bg();
+        float rot1 = fmodf(t * 32.0f, 360.0f);
+        float rot2 = fmodf(-t * 22.0f, 360.0f);
+        ui_draw_smooth_arc(107.0f, rot1, 135.0f, 5.5f, COL_DUNE_SPICE, COL_DUNE_SOLAR, 255);
+        ui_draw_smooth_arc(107.0f, rot1 + 180.0f, 120.0f, 5.5f, COL_DUNE_HOT, COL_DUNE_SPICE, 255);
+        float orb = rot2 * 0.0174532925f;
+        ui_fill_circle(119.5f + 92.0f * cosf(orb), 119.5f + 92.0f * sinf(orb), 3.0f, COL_DUNE_IBAD, 255);
+        ui_fill_circle(119.5f - 92.0f * cosf(orb), 119.5f - 92.0f * sinf(orb), 2.4f, COL_DUNE_SOLAR, 220);
+        draw_text_centered(&font_orbitron_12, 120, 108, "MUJINA", COL_DUNE_SOLAR);
+        draw_text_centered(&font_space_8, 120, 128, "ARRAKIS", COL_DUNE_DIM);
     } else if (theme == THEME_PARASITE) {
         memcpy(ui_fb, bg_splash_parasite, sizeof(ui_fb));
         float rot_ticks = fmodf(t * 20.0f, 360.0f);
@@ -799,6 +857,40 @@ static void refresh_live_themed(ui_theme_t theme) {
         draw_text_centered(&font_segoe_8, 120, 173, foot1, COL_MIN_SUB);
         snprintf(foot2, sizeof(foot2), "%u/12 ASICs OK", asics);
         draw_text_centered(&font_segoe_8, 120, 186, foot2, COL_MIN_SUB);
+    } else if (theme == THEME_DUNE) {
+        draw_dune_bg();
+        int n_segs = 24;
+        float start_a = 150.0f, seg_a = (240.0f - 23.0f * 2.2f) / 24.0f;
+        int filled = (int)round(hr_frac * n_segs);
+        for (int i = 0; i < n_segs; i++) {
+            float a1 = start_a + (float)i * (seg_a + 2.2f);
+            uint16_t sc = (i < filled) ? ((i >= 20) ? COL_DUNE_HOT : (i >= 12 ? COL_DUNE_SOLAR : COL_DUNE_SPICE)) : COL_DUNE_TRACK;
+            ui_draw_wedge_arc(107.0f, a1, seg_a, 6.5f, sc, 255);
+        }
+        uint16_t t_col = dune_temp_color(temp_max > 0.0 ? temp_max : temp_show);
+        ui_draw_wedge_arc(95.0f, 115.0f, 90.0f, 4.5f, COL_DUNE_TRACK, 255);
+        ui_draw_wedge_arc(95.0f, 115.0f, 90.0f * (float)t_frac, 4.5f, t_col, 255);
+        ui_draw_wedge_arc(95.0f, 335.0f, 90.0f, 4.5f, COL_DUNE_TRACK, 255);
+        ui_draw_wedge_arc(95.0f, 425.0f - 90.0f * (float)p_frac, 90.0f * (float)p_frac, 4.5f, (p_frac > 0.90) ? COL_DUNE_HOT : COL_DUNE_IBAD, 255);
+
+        uint16_t st_col = (!ipc_ok) ? COL_DUNE_HOT : (paused ? COL_DUNE_SPICE : COL_DUNE_IBAD);
+        ui_draw_chamfer_pill(59, 54, 122, 16, COL_DUNE_CARD, COL_DUNE_SPICE);
+        ui_fill_circle(67.0f, 62.0f, 2.6f, st_col, 255);
+        if (!ipc_ok) snprintf(pill_buf, sizeof(pill_buf), "IPC // OFFLINE");
+        else if (paused) snprintf(pill_buf, sizeof(pill_buf), "PAUSED // IDLE");
+        else snprintf(pill_buf, sizeof(pill_buf), "SPICE // %s", mode_up);
+        const ui_font_t *pf = fit_font_or_fallback(&font_space_8, &font_space_8, 98, pill_buf);
+        draw_text_xy(pf, 74, 57, pill_buf, st_col);
+
+        draw_text_centered(&font_orbitron_29, 120, 80, hr_buf, COL_WHITE);
+        draw_text_centered(&font_orbitron_12, 85, 148, temp_buf, t_col);
+        draw_text_centered(&font_orbitron_12, 155, 148, pwr_buf, COL_DUNE_SOLAR);
+
+        if (eff > 0.0) snprintf(foot1, sizeof(foot1), "%s SHARES \xe2\x80\xa2 %.1f J/TH", shares_str ? shares_str : "0", eff);
+        else snprintf(foot1, sizeof(foot1), "%s SHARES", shares_str ? shares_str : "0");
+        draw_text_centered(&font_space_8, 120, 174, foot1, COL_DUNE_SOLAR);
+        snprintf(foot2, sizeof(foot2), "%u/12 ASICS OK", asics);
+        draw_text_centered(&font_space_8, 120, 186, foot2, COL_DUNE_DIM);
     } else if (theme == THEME_PARASITE) {
         memcpy(ui_fb, bg_live_parasite, sizeof(ui_fb));
         int alert = (!paused && (temp_avg >= 85.0 || temp_max >= 90.0));
