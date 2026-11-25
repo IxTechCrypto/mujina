@@ -1312,23 +1312,27 @@
     }
     .unified-telemetry-grid {
       display: grid;
-      grid-template-columns: 1.65fr repeat(5, minmax(0, 1fr));
+      grid-template-columns: 2fr repeat(5, minmax(0, 1fr));
       gap: 12px 16px;
       margin-top: 8px;
       align-items: end;
     }
     .unified-telemetry-grid .dcell {
       padding: 4px 0;
+      min-width: 0;
     }
     .unified-telemetry-grid .dcell .val {
       font-size: 22px;
     }
     .unified-telemetry-grid .dcell.hero-cell .val {
-      font-size: 46px !important;
+      font-size: clamp(28px, 3.2vw, 42px) !important;
       line-height: 1.0 !important;
+      white-space: nowrap;
     }
     .unified-telemetry-grid .dcell.hero-cell .val small {
-      font-size: 20px !important;
+      font-family: 'Jura', 'Share Tech Mono', sans-serif !important;
+      font-size: 16px !important;
+      letter-spacing: 0.04em !important;
     }
     @media (max-width: 1024px) {
       .unified-telemetry-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
