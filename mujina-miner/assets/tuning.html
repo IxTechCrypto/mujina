@@ -447,11 +447,63 @@
     color: #aaaaaa !important;
     background: #000000 !important;
   }
-</style>
+
+    /* ---- Dune (Arrakis) Theme ---- */
+    body.theme-dune {
+      --bg: #080402;
+      --panel: rgba(18, 9, 4, 0.82);
+      --panel2: rgba(28, 14, 7, 0.88);
+      --line: rgba(255, 168, 60, 0.24);
+      --ink: #f4e4cc;
+      --dim: #a68566;
+      --cyan: #34c2ff;
+      --amber: #ff8c24;
+      --mag: #ff311a;
+      --green: #ffd070;
+      --lime: #34c2ff;
+      font-family: 'Jura', 'Share Tech Mono', sans-serif !important;
+      background:
+        radial-gradient(circle at 50% -10%, rgba(255, 138, 28, 0.42) 0%, rgba(196, 62, 8, 0.22) 32%, rgba(8, 4, 2, 0) 64%),
+        radial-gradient(ellipse at 50% 108%, rgba(232, 92, 16, 0.28) 0%, rgba(8, 4, 2, 0) 52%),
+        linear-gradient(180deg, #160903 0%, #090402 48%, #130702 100%) !important;
+      background-attachment: fixed !important;
+      color: #f4e4cc !important;
+    }
+    body.theme-dune::after { display: none !important; }
+    body.theme-dune h1, body.theme-dune h2, body.theme-dune .sec,
+    body.theme-dune .card > .label, body.theme-dune .panel-card > .label,
+    body.theme-dune .menubar .menubtn {
+      font-family: 'Dune Rise', 'Orbitron', sans-serif !important;
+      letter-spacing: 0.14em !important;
+      color: #fff6e6 !important;
+      text-shadow: 0 0 22px rgba(255, 140, 36, 0.5) !important;
+    }
+    body.theme-dune .card, body.theme-dune .panel-card, body.theme-dune .strip-container,
+    body.theme-dune .table-wrap, body.theme-dune .stat {
+      background: rgba(18, 9, 4, 0.82) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+      box-shadow: inset 0 1px 0 rgba(255, 208, 112, 0.16), 0 14px 32px rgba(0, 0, 0, 0.55) !important;
+    }
+    body.theme-dune .menubar .menubtn, body.theme-dune .eff-btn, body.theme-dune .btn,
+    body.theme-dune select, body.theme-dune input {
+      background: rgba(24, 12, 6, 0.82) !important;
+      border-color: rgba(255, 168, 60, 0.26) !important;
+      color: #f4e4cc !important;
+    }
+    body.theme-dune .menubar .menubtn.on, body.theme-dune .menubar .menubtn:hover,
+    body.theme-dune .eff-btn.active, body.theme-dune .eff-btn:hover,
+    body.theme-dune .btn.pri, body.theme-dune .btn:hover {
+      background: linear-gradient(135deg, rgba(255, 140, 36, 0.28), rgba(200, 66, 8, 0.18)) !important;
+      border-color: #ffd070 !important;
+      color: #fff6e6 !important;
+    }
+  </style>
 <script src="/auth.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Jura:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.cdnfonts.com/css/dune-rise" rel="stylesheet">
 </head>
 <body>
-<script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script>
+<script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite','dune'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script>
 <div class="wrap">
   <div class="top">
     <h1><span class="chev">//</span>MUJINA <span style="color:var(--dim);font-weight:400">/ TUNING</span></h1>
@@ -462,7 +514,6 @@
     <a class="menubtn" href="/dashboard#power">Power</a>
     <a class="menubtn on" href="/dashboard#tuning">Tuning</a>
     <a class="menubtn" href="/dashboard#fan">Fan</a>
-    <a class="menubtn" href="/dashboard#curve">Fan Curve</a>
     <a class="menubtn" href="/dashboard#pool">Pool</a>
     <a class="menubtn" href="/led">LED</a>
     <a class="menubtn" href="/firmware">Firmware</a>
