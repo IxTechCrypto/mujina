@@ -1339,7 +1339,17 @@
     }
     @media (max-width: 640px) {
       .unified-telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .unified-telemetry-grid .dcell.hero-cell {
+        grid-column: 1 / -1 !important;
+        padding-bottom: 10px;
+        border-bottom: 1px solid rgba(128, 128, 128, 0.18);
+      }
       .unified-telemetry-grid .dcell.hero-cell .val { font-size: 36px !important; }
+      body.theme-dune .menubar .menubtn {
+        font-size: 9px !important;
+        letter-spacing: 0.06em !important;
+        padding: 7px 4px !important;
+      }
     }
 
     .card.chip-temp-diag {
