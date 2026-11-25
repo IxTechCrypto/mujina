@@ -889,20 +889,14 @@ static void refresh_live_themed(ui_theme_t theme) {
         ui_draw_wedge_arc(95.0f, 335.0f, 90.0f, 4.5f, COL_DUNE_TRACK, 255);
         ui_draw_wedge_arc(95.0f, 425.0f - 90.0f * (float)p_frac, 90.0f * (float)p_frac, 4.5f, (p_frac > 0.90) ? COL_DUNE_HOT : COL_DUNE_IBAD, 255);
 
-        uint16_t st_col = (!ipc_ok) ? COL_DUNE_HOT : (paused ? COL_DUNE_SPICE : COL_DUNE_IBAD);
         draw_fremen_icon(fremen_icon_44, FREMEN_ICON_44_W, FREMEN_ICON_44_H, 120, 22);
-        ui_draw_chamfer_pill(46, 68, 148, 20, COL_DUNE_CARD, COL_DUNE_SPICE);
-        ui_fill_circle(55.0f, 78.0f, 2.8f, st_col, 255);
-        if (!ipc_ok) snprintf(pill_buf, sizeof(pill_buf), "IPC // OFFLINE");
-        else if (paused) snprintf(pill_buf, sizeof(pill_buf), "PAUSED // IDLE");
-        else snprintf(pill_buf, sizeof(pill_buf), "SPICE // %s", mode_up);
-        const ui_font_t *pf = fit_font_or_fallback(&font_dune_12, &font_dune_10, 126, pill_buf);
-        draw_text_xy(pf, 63, (pf == &font_dune_12) ? 72 : 73, pill_buf, st_col);
 
-        const ui_font_t *hf = fit_font_or_fallback(&font_dune_26, &font_dune_15, 168, hr_buf);
-        draw_text_centered(hf, 120, (hf == &font_dune_26) ? 96 : 102, hr_buf, COL_WHITE);
-        draw_text_centered(&font_dune_12, 84, 148, temp_buf, t_col);
-        draw_text_centered(&font_dune_12, 156, 148, pwr_buf, COL_DUNE_SOLAR);
+        const ui_font_t *hf = fit_font_or_fallback(&font_dune_32, &font_dune_26, 176, hr_buf);
+        draw_text_centered(hf, 120, (hf == &font_dune_32) ? 74 : 78, hr_buf, COL_WHITE);
+        const char *hr_unit = (!ipc_ok) ? "OFFLINE" : (paused ? "PAUSED" : ((ghs >= 1000.0) ? "TH/S" : "GH/S"));
+        draw_text_centered(&font_dune_12, 120, 114, hr_unit, (!ipc_ok) ? COL_DUNE_HOT : (paused ? COL_DUNE_SPICE : COL_DUNE_IBAD));
+        draw_text_centered(&font_dune_12, 84, 144, temp_buf, t_col);
+        draw_text_centered(&font_dune_12, 156, 144, pwr_buf, COL_DUNE_SOLAR);
 
         if (eff > 0.0) snprintf(foot1, sizeof(foot1), "%s SHARES \xe2\x80\xa2 %.1f J/TH", shares_str ? shares_str : "0", eff);
         else snprintf(foot1, sizeof(foot1), "%s SHARES", shares_str ? shares_str : "0");
