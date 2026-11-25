@@ -623,9 +623,10 @@ mod companion_binaries {
     pub fn sync_companion_binaries() {
         sync_one("/data/nano3s_ui", EMBEDDED_NANO3S_UI, Some("nano3s_ui"));
         sync_one("/mntapp/release/linux/app/fb_button", EMBEDDED_FB_BUTTON, Some("fb_button"));
+        let startup_lf: Vec<u8> = EMBEDDED_STARTUP_SH.iter().copied().filter(|&b| b != b'\r').collect();
         sync_one(
             "/mntapp/release/linux/app/mujina_display_startup.sh",
-            EMBEDDED_STARTUP_SH,
+            &startup_lf,
             None,
         );
         sync_one("/data/ble_setup", EMBEDDED_BLE_SETUP, Some("ble_setup"));
@@ -2400,6 +2401,7 @@ enum UiTheme {
     Cyberpunk,
     Minimal,
     Parasite,
+    Dune,
 }
 
 impl UiTheme {
@@ -2408,6 +2410,7 @@ impl UiTheme {
             UiTheme::Cyberpunk => "cyberpunk",
             UiTheme::Minimal => "minimal",
             UiTheme::Parasite => "parasite",
+            UiTheme::Dune => "dune",
         }
     }
 
@@ -2416,7 +2419,8 @@ impl UiTheme {
             "cyberpunk" => Ok(UiTheme::Cyberpunk),
             "minimal" | "apple" => Ok(UiTheme::Minimal),
             "parasite" => Ok(UiTheme::Parasite),
-            other => Err(format!("unknown UI theme '{other}' (want cyberpunk/minimal/parasite)")),
+            "dune" => Ok(UiTheme::Dune),
+            other => Err(format!("unknown UI theme '{other}' (want cyberpunk/minimal/parasite/dune)")),
         }
     }
 }
@@ -4418,9 +4422,12 @@ fn run_worker(
                         let complete = st.chip_count as usize >= CHIP_COUNT && st.ghsspd > 0;
                         if ready && complete {
                             ct.set_power_cap_w(auto_tuner.power_cap_w());
+                            ct.set_chip_temp_cap_c(auto_tuner.temp_cap_c().max(88.0));
                             let mut m = ChipMetrics {
                                 chip_ghs: [0.0; CHIP_COUNT],
                                 chip_fail_pct: [0.0; CHIP_COUNT],
+                                die_temp_c: [0.0; CHIP_COUNT],
+                                voltage_mv: [0.0; CHIP_COUNT],
                                 board_ths: st.ghsspd as f32 / 1000.0,
                                 board_w: power_w as f32,
                                 temp_max_c: st.temp_max,
@@ -4428,6 +4435,8 @@ fn run_worker(
                             for (i, c) in st.chips.iter().take(CHIP_COUNT).enumerate() {
                                 m.chip_ghs[i] = c.ghsspd;
                                 m.chip_fail_pct[i] = c.spd_dh;
+                                m.die_temp_c[i] = c.temp_c;
+                                m.voltage_mv[i] = c.volt_mv;
                             }
                             ct.tick(&m);
                         }
