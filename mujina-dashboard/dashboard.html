@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>MUJINA // FLEET MONITOR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Jura:wght@400;600;700&family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
   <link href="https://fonts.cdnfonts.com/css/dune-rise" rel="stylesheet">
   <style>
     :root {
@@ -1398,6 +1398,18 @@
       background: transparent !important;
       filter: drop-shadow(0 0 8px rgba(255, 140, 36, 0.55));
     }
+    #duneSpiceCanvas {
+      display: none;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.78;
+    }
+    body.theme-dune #duneSpiceCanvas { display: block; }
+    body.theme-dune .wrap { position: relative; z-index: 1; }
     body.theme-dune {
       --bg: #080402;
       --panel: rgba(18, 9, 4, 0.80);
@@ -1411,7 +1423,7 @@
       --green: #ffd070;
       --lime: #34c2ff;
       --hud-hot: #ff311a;
-      font-family: 'Dune Rise', 'Orbitron', sans-serif !important;
+      font-family: 'Jura', 'Share Tech Mono', sans-serif !important;
       background:
         radial-gradient(circle at 50% -10%, rgba(255, 138, 28, 0.42) 0%, rgba(196, 62, 8, 0.22) 32%, rgba(8, 4, 2, 0) 64%),
         radial-gradient(ellipse at 50% 108%, rgba(232, 92, 16, 0.28) 0%, rgba(8, 4, 2, 0) 52%),
@@ -1420,15 +1432,20 @@
       color: #f4e4cc !important;
     }
     body.theme-dune::after { display: none !important; }
-    body.theme-dune *:not(.at-feed):not(.at-feed *) {
-      font-family: 'Dune Rise', 'Orbitron', sans-serif !important;
-    }
     body.theme-dune h1,
     body.theme-dune .sec,
+    body.theme-dune .menubar .menubtn,
     body.theme-dune .unified-telemetry-grid .dcell.hero-cell .val {
+      font-family: 'Dune Rise', 'Orbitron', sans-serif !important;
       letter-spacing: 0.14em !important;
       color: #fff6e6 !important;
       text-shadow: 0 0 24px rgba(255, 140, 36, 0.55) !important;
+    }
+    body.theme-dune .at-console,
+    body.theme-dune .at-feed,
+    body.theme-dune .at-console * {
+      font-family: 'Share Tech Mono', 'Jura', monospace !important;
+      letter-spacing: 0.02em !important;
     }
     body.theme-dune h1 .chev { color: #ff8c24 !important; }
     body.theme-dune .card,
@@ -1469,6 +1486,7 @@
 <script src="/auth.js"></script>
 </head>
 <body>
+<canvas id="duneSpiceCanvas" aria-hidden="true"></canvas>
 <script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite','dune'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script>
 <div class="wrap">
   <div class="top">
@@ -3970,6 +3988,40 @@ async function loadDisplayTheme() {
 }
 loadDisplayTheme();
 setInterval(loadDisplayTheme, 8000);
+
+// ---- Dune (Arrakis) Floating Spice-Dust Canvas (runs only when theme-dune is active) ----
+(function() {
+  const cv = document.getElementById('duneSpiceCanvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  let W = 0, H = 0;
+  const parts = Array.from({ length: 65 }, () => ({
+    x: Math.random(), y: Math.random(),
+    r: 0.7 + Math.random() * 1.9,
+    vx: 0.00015 + Math.random() * 0.00035,
+    vy: -0.00008 + Math.random() * 0.00016,
+    a: 0.16 + Math.random() * 0.54
+  }));
+  function resize() { W = cv.width = window.innerWidth; H = cv.height = window.innerHeight; }
+  resize();
+  window.addEventListener('resize', resize);
+  function frame() {
+    if (document.body.classList.contains('theme-dune')) {
+      ctx.clearRect(0, 0, W, H);
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        p.x = (p.x + p.vx + 1) % 1;
+        p.y = (p.y + p.vy + 1) % 1;
+        ctx.beginPath();
+        ctx.arc(p.x * W, p.y * H, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 198, 102, ' + p.a + ')';
+        ctx.fill();
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
 
 // ---- Sound & Chimes ----
 let soundPollTimer = null;
