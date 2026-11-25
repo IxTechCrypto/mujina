@@ -1389,11 +1389,77 @@
     .mlog-ok { color: var(--green); font-weight: 700; margin-right: 6px; }
     .mlog-best { color: var(--lime); font-weight: 700; margin-right: 6px; }
     .mlog-info { color: var(--cyan); font-weight: 700; margin-right: 6px; }
+    /* ---- Dune (Arrakis) Theme ---- */
+    @import url('https://fonts.cdnfonts.com/css/dune-rise');
+    body.theme-dune {
+      --bg: #080402;
+      --panel: rgba(18, 9, 4, 0.80);
+      --panel2: rgba(28, 14, 7, 0.88);
+      --line: rgba(255, 168, 60, 0.24);
+      --ink: #f4e4cc;
+      --dim: #a68566;
+      --cyan: #34c2ff;
+      --amber: #ff8c24;
+      --mag: #ff311a;
+      --green: #ffd070;
+      --lime: #34c2ff;
+      --hud-hot: #ff311a;
+      background:
+        radial-gradient(circle at 50% -10%, rgba(255, 138, 28, 0.42) 0%, rgba(196, 62, 8, 0.22) 32%, rgba(8, 4, 2, 0) 64%),
+        radial-gradient(ellipse at 50% 108%, rgba(232, 92, 16, 0.28) 0%, rgba(8, 4, 2, 0) 52%),
+        linear-gradient(180deg, #160903 0%, #090402 48%, #130702 100%) !important;
+      background-attachment: fixed !important;
+      color: #f4e4cc !important;
+    }
+    body.theme-dune::after { display: none !important; }
+    body.theme-dune h1,
+    body.theme-dune .sec,
+    body.theme-dune .unified-telemetry-grid .dcell.hero-cell .val {
+      font-family: 'Dune Rise', 'Orbitron', sans-serif !important;
+      letter-spacing: 0.14em !important;
+      color: #fff6e6 !important;
+      text-shadow: 0 0 24px rgba(255, 140, 36, 0.55) !important;
+    }
+    body.theme-dune h1 .chev { color: #ff8c24 !important; }
+    body.theme-dune .card,
+    body.theme-dune .chartcard,
+    body.theme-dune .bs-card {
+      background: rgba(18, 9, 4, 0.82) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+      box-shadow: inset 0 1px 0 rgba(255, 208, 112, 0.16), 0 16px 36px rgba(0, 0, 0, 0.55) !important;
+    }
+    body.theme-dune .menubar .menubtn {
+      background: rgba(24, 12, 6, 0.78) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+      color: #a68566 !important;
+    }
+    body.theme-dune .menubar .menubtn.active,
+    body.theme-dune .menubar .menubtn:hover {
+      background: linear-gradient(135deg, rgba(255, 140, 36, 0.28), rgba(200, 66, 8, 0.18)) !important;
+      border-color: #ffd070 !important;
+      color: #fff6e6 !important;
+    }
+    body.theme-dune .label,
+    body.theme-dune .dcell .label { color: #d8a26a !important; letter-spacing: 0.14em !important; }
+    body.theme-dune .at-console {
+      background: rgba(8, 4, 2, 0.88) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+    }
+    body.theme-dune .chip-cell {
+      background: rgba(28, 14, 7, 0.86) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+    }
+    body.theme-dune .chip-cell.t-hot {
+      border-color: rgba(255, 49, 26, 0.6) !important;
+      background: rgba(60, 12, 6, 0.72) !important;
+    }
+    body.theme-dune #boardSparkLine { stroke: #ffd070 !important; }
+    body.theme-dune #boardSparkGrad stop { stop-color: #ff8c24 !important; }
   </style>
 <script src="/auth.js"></script>
 </head>
 <body>
-<script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script>
+<script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite','dune'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script>
 <div class="wrap">
   <div class="top">
     <div>
@@ -1669,6 +1735,7 @@
             <option value="cyberpunk">Cyberpunk Neon</option>
             <option value="minimal">Minimal</option>
             <option value="parasite">Parasite Retro B&amp;W</option>
+            <option value="dune">Dune (Arrakis)</option>
           </select>
         </div>
       </div>
@@ -2005,16 +2072,17 @@ let MOUSE_POS = { fleetChart: null, chart: null };
 let TICKS = 0;
 
 // ---- themes (class on <body>, saved per browser; first applied before first paint) ----
-const THEMES = ['cyberpunk', 'minimal', 'parasite'];
+const THEMES = ['cyberpunk', 'minimal', 'parasite', 'dune'];
 function themeNow() {
   const c = document.body.className;
-  return c.indexOf('theme-minimal') >= 0 ? 'minimal' : c.indexOf('theme-parasite') >= 0 ? 'parasite' : 'cyberpunk';
+  return c.indexOf('theme-minimal') >= 0 ? 'minimal' : c.indexOf('theme-parasite') >= 0 ? 'parasite' : c.indexOf('theme-dune') >= 0 ? 'dune' : 'cyberpunk';
 }
 function isTheme(n) { return themeNow() === n; }
 
 // Hardware model colour mapping (pink NerdQAxe++, amber Bitaxe/single chip, cyan default)
 function getBoardColor(b) {
   if (isTheme('parasite')) return '#ffffff';
+  if (isTheme('dune')) return '#ffd070';
   const minimal = isTheme('minimal');
   if (!b) return minimal ? '#0066cc' : '#00f0ff';
   const name = ((b.board_name || '') + ' ' + (b.model || '')).toLowerCase();
@@ -2023,8 +2091,8 @@ function getBoardColor(b) {
   if (name.includes('bitaxe') || name.includes('nerdaxe') || chipCount === 1) return '#ffb000';
   return minimal ? '#0066cc' : '#00f0ff';
 }
-function gridStroke() { return isTheme('minimal') ? 'rgba(0,0,0,.08)' : isTheme('parasite') ? 'rgba(255,255,255,.25)' : 'rgba(0,240,255,.08)'; }
-function dimInk() { return isTheme('minimal') ? '#555555' : isTheme('parasite') ? '#aaaaaa' : '#4a6a86'; }
+function gridStroke() { return isTheme('minimal') ? 'rgba(0,0,0,.08)' : isTheme('parasite') ? 'rgba(255,255,255,.25)' : isTheme('dune') ? 'rgba(255,168,60,.16)' : 'rgba(0,240,255,.08)'; }
+function dimInk() { return isTheme('minimal') ? '#555555' : isTheme('parasite') ? '#aaaaaa' : isTheme('dune') ? '#a68566' : '#4a6a86'; }
 
 function movingAvg(arr, w) {
   const out = [];
@@ -2558,12 +2626,14 @@ function renderChips(chips, perChip) {
 function hudThemeMode() {
   if (document.body.classList.contains('theme-minimal')) return 'minimal';
   if (document.body.classList.contains('theme-parasite')) return 'parasite';
+  if (document.body.classList.contains('theme-dune')) return 'dune';
   return 'cyberpunk';
 }
 
 function hudSegColor(idx, total, isHot) {
   const th = hudThemeMode();
   if (th === 'parasite') return (isHot || idx >= total - 2) ? '#ff4444' : '#ffffff';
+  if (th === 'dune') return (isHot || idx >= total - 2) ? '#ff311a' : (idx >= total - 4 ? '#ff8c24' : '#34c2ff');
   if (th === 'minimal') {
     if (isHot || idx >= total - 1) return '#ff2d55';
     if (idx >= total - 2) return '#ff9500';

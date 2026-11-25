@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>MUJINA // FLEET MONITOR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -16,6 +16,7 @@
       --purple: #b967ff;
       --bg: #05060c;
       --panel: #0a0f1c;
+      --panel2: #0d1424;
       --line: #14243a;
       --dim: #4a6a86;
       --ink: #d6f7ff;
@@ -133,7 +134,7 @@
     .cfilterbtn {
       background: #080d18; border: 1px solid var(--line); color: var(--dim); font-size: 9px;
       letter-spacing: .1em; padding: 3px 8px; border-radius: 3px; cursor: pointer; text-transform: uppercase;
-      font-family: 'Share Tech Mono', monospace; transition: .15s;
+      font-family: 'Share Tech Mono', monospace; transition: .15s; touch-action: manipulation;
     }
     .cfilterbtn.active { color: var(--cyan); border-color: var(--cyan); background: rgba(0,240,255,.1); }
 
@@ -305,8 +306,10 @@
       background: rgba(3,5,12,.78); backdrop-filter: blur(3px);
     }
     .modal.show { display: flex; }
+    .modal { overscroll-behavior: contain; }
+    body:has(.modal.show) { overflow: hidden; }
     .sheet {
-      width: min(450px, 92vw); max-height: 88vh; overflow: auto; background: linear-gradient(160deg, var(--panel), #070b14);
+      width: min(450px, 92vw); max-height: 88vh; overflow: auto; overscroll-behavior: contain; background: linear-gradient(160deg, var(--panel), #070b14);
       border: 1px solid rgba(0,240,255,.4); border-radius: 6px; padding: 22px 22px 20px;
       box-shadow: 0 0 0 1px rgba(0,240,255,.1), 0 0 40px rgba(0,240,255,.12);
     }
@@ -356,14 +359,53 @@
     .sw input:checked+span { background: rgba(0,240,255,.15); border-color: var(--cyan); box-shadow: 0 0 10px rgba(0,240,255,.3); }
     .sw input:checked+span::before { transform: translateX(22px); background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
     
+    /* Toggle switch row */
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px;
+      background: var(--panel2); cursor: pointer; user-select: none;
+    }
+    .toggle-row .toggle-label-wrap { flex: 1 1 auto; min-width: 0; }
+    .toggle-row .toggle-label {
+      font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink);
+      font-weight: 700; cursor: pointer; display: block;
+    }
+    .toggle-row small { color: var(--dim); display: block; margin-top: 3px; font-size: 11px; line-height: 1.4; }
+    .toggle-row .toggle-ctrl { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    #ownContinuousState {
+      font-family: 'Orbitron', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: .1em;
+      color: var(--dim); min-width: 28px; text-align: right; transition: color .2s;
+    }
+    #ownContinuousState.on { color: var(--cyan); text-shadow: 0 0 6px var(--cyan); }
+    .switch {
+      position: relative; display: inline-block; width: 48px; height: 26px; flex-shrink: 0;
+      cursor: pointer; touch-action: manipulation;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; position: absolute; margin: 0; pointer-events: none; }
+    .switch .slider {
+      position: absolute; inset: 0; background: var(--panel); border: 1px solid var(--line);
+      border-radius: 26px; transition: .2s ease;
+    }
+    .switch .slider::before {
+      content: ""; position: absolute; height: 18px; width: 18px; left: 3px; top: 3px;
+      background: var(--dim); border-radius: 50%; transition: .2s ease;
+    }
+    .switch input:checked + .slider {
+      background: rgba(0, 240, 255, .15); border-color: var(--cyan); box-shadow: 0 0 10px rgba(0, 240, 255, .3);
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(22px); background: var(--cyan); box-shadow: 0 0 8px var(--cyan);
+    }
+    .switch input:focus-visible + .slider { outline: 2px solid var(--cyan); outline-offset: 2px; }
+    .switch input:disabled + .slider { opacity: .4; cursor: not-allowed; }
+
     .acts { display: flex; gap: 10px; margin-top: 22px; }
     .btn {
       flex: 1; cursor: pointer; font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 12px; letter-spacing: .14em;
       text-transform: uppercase; padding: 11px; border-radius: 4px; border: 1px solid var(--line); background: #0a1120; color: var(--dim); transition: .15s;
+      touch-action: manipulation;
     }
-    .btn:hover { color: var(--ink); border-color: var(--dim); }
     .btn.pri { border-color: var(--cyan); color: var(--cyan); }
-    .btn.pri:hover { background: rgba(0,240,255,.12); box-shadow: 0 0 14px rgba(0,240,255,.35); text-shadow: 0 0 8px var(--cyan); }
     .msg { margin-top: 14px; font-size: 12px; letter-spacing: .08em; min-height: 14px; color: var(--amber); }
     .msg.ok { color: var(--lime); }
 
@@ -469,9 +511,9 @@
       font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 11px; letter-spacing: .14em;
       text-transform: uppercase; padding: 9px 14px; border-radius: 4px;
       display: inline-flex; align-items: center; justify-content: center; text-align: center;
-      text-decoration: none; box-sizing: border-box;
+      text-decoration: none; box-sizing: border-box; touch-action: manipulation;
     }
-    .menubar .menubtn:hover, .menubar .menubtn.on { border-color: var(--cyan); box-shadow: 0 0 10px rgba(0,240,255,.3); }
+    .menubar .menubtn.on { border-color: var(--cyan); box-shadow: 0 0 10px rgba(0,240,255,.3); }
     .menusheet .sheet { width: min(640px, 96vw); position: relative; }
     .menusheet .sheetclose { position: sticky; top: 0; float: right; z-index: 2; margin: 0 0 8px 8px; }
     .menusheet .sheet .sec:first-of-type { margin-top: 4px; }
@@ -479,6 +521,34 @@
     @media(max-width: 480px) {
       .menubar .menubtn { flex: 1 1 30%; padding: 9px 6px; text-align: center; justify-content: center; }
       .menusheet .sheet { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; }
+    }
+
+    /* Mobile touch target size & iOS Safari auto-zoom prevention */
+    @media (pointer: coarse), (max-width: 600px) {
+      select,
+      input[type="text"],
+      input[type="number"],
+      input[type="password"] {
+        min-height: 44px;
+        font-size: 16px;
+      }
+    }
+
+    /* Hover gating to prevent sticky hover states on mobile taps */
+    @media (hover: hover) and (pointer: fine) {
+      .menubar .menubtn:hover { border-color: var(--cyan); box-shadow: 0 0 10px rgba(0,240,255,.3); }
+      .btn:hover { color: var(--ink); border-color: var(--dim); }
+      .btn.pri:hover { background: rgba(0,240,255,.12); box-shadow: 0 0 14px rgba(0,240,255,.35); text-shadow: 0 0 8px var(--cyan); }
+      body.theme-minimal .btn:hover,
+      body.theme-minimal .btab-tune-btn:hover,
+      body.theme-minimal .cfilterbtn:hover {
+        background: rgba(255, 255, 255, 0.6) !important;
+        border-color: rgba(255, 255, 255, 0.8) !important;
+        box-shadow: 0 6px 18px rgba(165, 175, 200, 0.18), inset 0 1px 3px rgba(255, 255, 255, 0.8) !important;
+      }
+      body.theme-minimal .menubar .menubtn:hover { background: rgba(255,255,255,.7) !important; }
+      body.theme-parasite .btn:hover { background: #ffffff !important; color: #000000 !important; }
+      body.theme-parasite .menubar .menubtn:hover { background: #fff !important; color: #000 !important; }
     }
     body.theme-minimal {
       color-scheme: light !important;
@@ -492,6 +562,7 @@
       --purple: #af52de;
       --bg: #eef2fa;
       --panel: rgba(255, 255, 255, 0.35);
+      --panel2: rgba(255, 255, 255, 0.45);
       --line: rgba(255, 255, 255, 0.5);
       --dim: #6b7a90;
       --ink: #2d3e50;
@@ -523,47 +594,108 @@
       text-shadow: none !important;
       color: #2d3e50 !important;
     }
+    body.theme-minimal::before {
+      content: "" !important;
+      position: fixed !important;
+      inset: 0 !important;
+      pointer-events: none !important;
+      z-index: 0 !important;
+      background:
+        radial-gradient(circle at 14% 18%, rgba(86, 178, 255, 0.32) 0%, transparent 42%),
+        radial-gradient(circle at 86% 24%, rgba(186, 134, 255, 0.28) 0%, transparent 44%),
+        radial-gradient(circle at 52% 86%, rgba(72, 230, 210, 0.24) 0%, transparent 48%),
+        radial-gradient(circle at 82% 82%, rgba(255, 168, 210, 0.22) 0%, transparent 40%) !important;
+    }
+    body.theme-minimal > * { position: relative; z-index: 1; }
     body.theme-minimal .card,
     body.theme-minimal .btab,
     body.theme-minimal .chartcard,
     body.theme-minimal .bs-card {
       clip-path: none !important;
-      border-radius: 20px !important;
-      background: rgba(255, 255, 255, 0.35) !important;
-      border: 1.5px solid rgba(255, 255, 255, 0.55) !important;
-      backdrop-filter: blur(25px) saturate(150%) !important;
-      -webkit-backdrop-filter: blur(25px) saturate(150%) !important;
-      box-shadow: 
-        0 10px 30px rgba(165, 175, 200, 0.2), 
-        inset 0 3px 6px rgba(255, 255, 255, 0.7), 
-        inset 0 -3px 6px rgba(255, 255, 255, 0.25) !important;
+      border-radius: 24px !important;
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.24) 48%, rgba(255, 255, 255, 0.42) 100%) !important;
+      border: 1px solid rgba(255, 255, 255, 0.76) !important;
+      backdrop-filter: blur(28px) saturate(210%) brightness(1.04) !important;
+      -webkit-backdrop-filter: blur(28px) saturate(210%) brightness(1.04) !important;
+      box-shadow:
+        0 14px 36px rgba(31, 62, 114, 0.12),
+        0 2px 6px rgba(31, 62, 114, 0.06),
+        inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
+        inset 0 -2px 10px rgba(130, 175, 255, 0.20) !important;
+      transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease !important;
+    }
+    body.theme-minimal .card:hover,
+    body.theme-minimal .chartcard:hover {
+      border-color: rgba(255, 255, 255, 0.95) !important;
+      box-shadow:
+        0 18px 42px rgba(31, 62, 114, 0.16),
+        0 3px 8px rgba(31, 62, 114, 0.08),
+        inset 0 2px 2px rgba(255, 255, 255, 0.98),
+        inset 0 -2px 12px rgba(120, 175, 255, 0.28) !important;
+    }
+    body.theme-minimal .menubar .menubtn {
+      clip-path: none !important;
+      border-radius: 999px !important;
+      background: linear-gradient(135deg, rgba(255,255,255,0.65), rgba(255,255,255,0.28)) !important;
+      border: 1px solid rgba(255,255,255,0.78) !important;
+      backdrop-filter: blur(20px) saturate(190%) !important;
+      -webkit-backdrop-filter: blur(20px) saturate(190%) !important;
+      box-shadow: 0 6px 18px rgba(31,62,114,0.08), inset 0 1px 1px rgba(255,255,255,0.92) !important;
+    }
+    body.theme-minimal .menubar .menubtn.active {
+      background: linear-gradient(135deg, rgba(0, 102, 204, 0.88), rgba(45, 145, 255, 0.78)) !important;
+      color: #ffffff !important;
+      border-color: rgba(255,255,255,0.85) !important;
+      box-shadow: 0 8px 22px rgba(0, 102, 204, 0.28), inset 0 1.5px 1px rgba(255,255,255,0.65) !important;
+    }
+    body.theme-minimal .at-console {
+      border-radius: 16px !important;
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.52), rgba(235, 244, 255, 0.34)) !important;
+      border: 1px solid rgba(255, 255, 255, 0.75) !important;
+      backdrop-filter: blur(18px) saturate(180%) !important;
+      -webkit-backdrop-filter: blur(18px) saturate(180%) !important;
+      box-shadow: inset 0 1.5px 2px rgba(255,255,255,0.85), 0 4px 14px rgba(31,62,114,0.06) !important;
+      color: #1e2d3d !important;
     }
     body.theme-minimal .card::before { display: none; }
     body.theme-minimal .btn,
     body.theme-minimal select,
     body.theme-minimal input,
     body.theme-minimal .cfilterbtn {
-      border-radius: 20px !important;
-      background: rgba(255, 255, 255, 0.4) !important;
-      border: 1.5px solid rgba(255, 255, 255, 0.6) !important;
+      border-radius: 999px !important;
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.32)) !important;
+      border: 1px solid rgba(255, 255, 255, 0.8) !important;
       color: #2d3e50 !important;
-      backdrop-filter: blur(8px) !important;
-      box-shadow: 
-        0 4px 12px rgba(165, 175, 200, 0.1), 
-        inset 0 1px 3px rgba(255, 255, 255, 0.6) !important;
+      backdrop-filter: blur(16px) saturate(180%) !important;
+      -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
+      box-shadow:
+        0 6px 16px rgba(31, 62, 114, 0.08),
+        inset 0 1.5px 1px rgba(255, 255, 255, 0.9) !important;
     }
     body.theme-minimal select option {
       background: #ffffff !important;
       color: #2d3e50 !important;
     }
-    body.theme-minimal .btn:hover,
-    body.theme-minimal .btab-tune-btn:hover,
-    body.theme-minimal .cfilterbtn:hover {
-      background: rgba(255, 255, 255, 0.6) !important;
-      border-color: rgba(255, 255, 255, 0.8) !important;
-      box-shadow: 
-        0 6px 18px rgba(165, 175, 200, 0.18), 
-        inset 0 1px 3px rgba(255, 255, 255, 0.8) !important;
+    body.theme-minimal .toggle-row {
+      background: rgba(255, 255, 255, 0.4) !important;
+      border: 1.5px solid rgba(255, 255, 255, 0.6) !important;
+      border-radius: 14px !important;
+    }
+    body.theme-minimal .toggle-row .toggle-label { color: #2d3e50 !important; }
+    body.theme-minimal #ownContinuousState.on { color: #0066cc !important; text-shadow: none !important; }
+    body.theme-minimal .switch .slider {
+      border-radius: 26px !important;
+      background: rgba(0, 0, 0, 0.06) !important;
+      border-color: rgba(0, 0, 0, 0.1) !important;
+    }
+    body.theme-minimal .switch input:checked + .slider {
+      background: rgba(0, 102, 204, 0.2) !important;
+      border-color: #0066cc !important;
+      box-shadow: none !important;
+    }
+    body.theme-minimal .switch input:checked + .slider::before {
+      background: #0066cc !important;
+      box-shadow: none !important;
     }
     body.theme-minimal .btn.pri,
     body.theme-minimal .cfilterbtn.active {
@@ -798,6 +930,7 @@
       --purple: #ffffff;
       --bg: #000000;
       --panel: #000000;
+      --panel2: #000000;
       --line: #ffffff;
       --dim: #aaaaaa;
       --ink: #ffffff;
@@ -814,7 +947,7 @@
     body.theme-parasite .chartcard,
     body.theme-parasite .bs-card {
       clip-path: none !important;
-      border: 4px double #ffffff !important;
+      border: 1px solid #d4d4d4 !important;
       border-radius: 0 !important;
       background: #000000 !important;
     }
@@ -824,25 +957,49 @@
     body.theme-parasite input[type=text],
     body.theme-parasite input[type=password],
     body.theme-parasite input[type=number] {
-      border: 3px double #ffffff !important;
+      border: 1px solid #d4d4d4 !important;
       border-radius: 0 !important;
       background: #000000 !important;
       color: #ffffff !important;
       box-shadow: none !important;
       outline: none !important;
     }
-    body.theme-parasite .btn:hover {
+    body.theme-parasite .toggle-row {
+      border: 1px solid #d4d4d4 !important;
+      border-radius: 0 !important;
+      background: #000000 !important;
+    }
+    body.theme-parasite .toggle-row .toggle-label { color: #ffffff !important; }
+    body.theme-parasite #ownContinuousState.on { color: #ffffff !important; text-shadow: none !important; }
+    body.theme-parasite .switch .slider {
+      border: 1px solid #d4d4d4 !important;
+      border-radius: 0 !important;
+      background: #000000 !important;
+      box-shadow: none !important;
+    }
+    body.theme-parasite .switch .slider::before {
+      border-radius: 0 !important;
       background: #ffffff !important;
-      color: #000000 !important;
+      box-shadow: none !important;
+    }
+    body.theme-parasite .switch input:checked + .slider {
+      background: #ffffff !important;
+    }
+    body.theme-parasite .switch input:checked + .slider::before {
+      background: #000000 !important;
+      transform: translateX(22px) !important;
+      box-shadow: none !important;
     }
     body.theme-parasite .btab {
       clip-path: none !important;
       border-radius: 0 !important;
-      border: 1px solid #ffffff !important;
+      border: 1px solid #888888 !important;
       background: #000000 !important;
     }
     body.theme-parasite .btab.active {
-      border: 4px double #ffffff !important;
+      border: 1px solid #ffffff !important;
+      background: #ffffff !important;
+      color: #000000 !important;
       font-weight: bold;
     }
     body.theme-parasite .btab-tune-btn {
@@ -904,7 +1061,7 @@
     body.theme-parasite .at-best-badge { color: #ffffff !important; }
     body.theme-parasite .chiptile {
       background: #000000 !important;
-      border: 2px solid #ffffff !important;
+      border: 1px solid #b8b8b8 !important;
       border-radius: 0 !important;
     }
     body.theme-parasite .chiptile .ctname {
@@ -932,7 +1089,7 @@
       border-radius: 0 !important;
     }
     body.theme-parasite .chiptile.weak {
-      border: 2px solid var(--mag) !important;
+      border: 1px solid var(--mag) !important;
       background: #000000 !important;
     }
 
@@ -942,18 +1099,367 @@
     .sysnotice { border: 1px solid var(--amber); color: var(--amber); padding: 8px 12px; margin: 0 0 14px; font-size: 12px; line-height: 1.4; }
     body.theme-minimal .menubar .menubtn { background: rgba(255,255,255,.45) !important; color: #2d3e50 !important;
       border: 1px solid rgba(255,255,255,.6) !important; border-radius: 10px !important; box-shadow: none !important; }
-    body.theme-minimal .menubar .menubtn:hover, body.theme-minimal .menubar .menubtn.on { background: rgba(255,255,255,.7) !important; }
+    body.theme-minimal .menubar .menubtn.on { background: rgba(255,255,255,.7) !important; }
     body.theme-minimal .modebadge { color: #2d3e50; border-color: rgba(255,255,255,.6); background: rgba(255,255,255,.45); border-radius: 10px; }
-    body.theme-parasite .menubar .menubtn { background: #000 !important; color: #fff !important; border: 3px double #fff !important;
+    body.theme-parasite .menubar .menubtn { background: #000 !important; color: #fff !important; border: 1px solid #d4d4d4 !important;
       border-radius: 0 !important; box-shadow: none !important; }
-    body.theme-parasite .menubar .menubtn:hover, body.theme-parasite .menubar .menubtn.on { background: #fff !important; color: #000 !important; }
-    body.theme-parasite .modebadge { color: #fff; border: 3px double #fff; border-radius: 0; }
-    body.theme-parasite .sysnotice { color: #fff; border: 3px double #fff; }
+    body.theme-parasite .menubar .menubtn.on { background: #fff !important; color: #000 !important; }
+    body.theme-parasite .modebadge { color: #fff; border: 1px solid #d4d4d4; border-radius: 0; }
+    body.theme-parasite .sysnotice { color: #fff; border: 1px solid #d4d4d4; }
+
+    /* === NEXUS OCTAGONAL CHAMFERS & SKEWED HUD PROGRESS BARS (v5.3.0) === */
+    :root {
+      --chamfer-stroke: rgba(0, 240, 255, 0.55);
+      --chamfer-stroke-soft: rgba(0, 240, 255, 0.34);
+      --hud-unlit: rgba(0, 240, 255, 0.13);
+      --hud-hot: #ff003c;
+      --hud-hot-id: #ffe600;
+      --hud-hot-bg: rgba(255, 0, 60, 0.17);
+    }
+
+    /* Octagonal chamfered cards (CL=16 TL/BR, CS=8 TR/BL) with 45-deg bevel border lines */
+    body:not(.theme-minimal):not(.theme-parasite) .card,
+    body:not(.theme-minimal):not(.theme-parasite) .chartcard {
+      border: 1px solid var(--chamfer-stroke-soft);
+      border-radius: 0;
+      clip-path: polygon(
+        16px 0, calc(100% - 8px) 0,
+        100% 8px, 100% calc(100% - 16px),
+        calc(100% - 16px) 100%, 8px 100%,
+        0 calc(100% - 8px), 0 16px
+      );
+      background:
+        linear-gradient(135deg, var(--chamfer-stroke) 0, var(--chamfer-stroke) 12.2px, transparent 12.6px) top left / 22px 22px no-repeat,
+        linear-gradient(-135deg, var(--chamfer-stroke) 0, var(--chamfer-stroke) 6.6px, transparent 7px) top right / 14px 14px no-repeat,
+        linear-gradient(-45deg, var(--chamfer-stroke) 0, var(--chamfer-stroke) 12.2px, transparent 12.6px) bottom right / 22px 22px no-repeat,
+        linear-gradient(45deg, var(--chamfer-stroke) 0, var(--chamfer-stroke) 6.6px, transparent 7px) bottom left / 14px 14px no-repeat,
+        linear-gradient(160deg, var(--panel), #070b14);
+    }
+
+    /* Mirrored octagonal chamfered modal sheets (SL=22 TR/BL, SS=10 TL/BR) */
+    body:not(.theme-minimal):not(.theme-parasite) .sheet {
+      border: 1px solid rgba(0, 240, 255, 0.55);
+      border-radius: 0;
+      clip-path: polygon(
+        10px 0, calc(100% - 22px) 0,
+        100% 22px, 100% calc(100% - 10px),
+        calc(100% - 10px) 100%, 22px 100%,
+        0 calc(100% - 22px), 0 10px
+      );
+      background:
+        linear-gradient(135deg, rgba(0,240,255,0.75) 0, rgba(0,240,255,0.75) 8px, transparent 8.4px) top left / 16px 16px no-repeat,
+        linear-gradient(-135deg, rgba(0,240,255,0.75) 0, rgba(0,240,255,0.75) 16.5px, transparent 17px) top right / 28px 28px no-repeat,
+        linear-gradient(-45deg, rgba(0,240,255,0.75) 0, rgba(0,240,255,0.75) 8px, transparent 8.4px) bottom right / 16px 16px no-repeat,
+        linear-gradient(45deg, rgba(0,240,255,0.75) 0, rgba(0,240,255,0.75) 16.5px, transparent 17px) bottom left / 28px 28px no-repeat,
+        linear-gradient(160deg, var(--panel), #070b14);
+    }
+    @media(max-width: 480px) {
+      body:not(.theme-minimal):not(.theme-parasite) .menusheet .sheet {
+        clip-path: none;
+        background: linear-gradient(160deg, var(--panel), #070b14);
+      }
+    }
+
+    /* Chamfered menubar buttons & primary action buttons */
+    body:not(.theme-minimal):not(.theme-parasite) .menubar .menubtn,
+    body:not(.theme-minimal):not(.theme-parasite) .btn {
+      border-radius: 0;
+      border: 1px solid rgba(0, 240, 255, 0.34);
+      clip-path: polygon(
+        8px 0, calc(100% - 4px) 0,
+        100% 4px, 100% calc(100% - 8px),
+        calc(100% - 8px) 100%, 4px 100%,
+        0 calc(100% - 4px), 0 8px
+      );
+      background:
+        linear-gradient(135deg, rgba(0,240,255,0.62) 0, rgba(0,240,255,0.62) 6.5px, transparent 7px) top left / 12px 12px no-repeat,
+        linear-gradient(-45deg, rgba(0,240,255,0.62) 0, rgba(0,240,255,0.62) 6.5px, transparent 7px) bottom right / 12px 12px no-repeat,
+        #0a1120;
+    }
+    body:not(.theme-minimal):not(.theme-parasite) .menubar .menubtn.on,
+    body:not(.theme-minimal):not(.theme-parasite) .btn.pri {
+      border-color: var(--cyan);
+      background:
+        linear-gradient(135deg, var(--cyan) 0, var(--cyan) 6.5px, transparent 7px) top left / 12px 12px no-repeat,
+        linear-gradient(-45deg, var(--cyan) 0, var(--cyan) 6.5px, transparent 7px) bottom right / 12px 12px no-repeat,
+        rgba(0, 240, 255, 0.12);
+    }
+
+    /* Nexus HUD Summary Strip (12 ASICS badge + Spread + Skewed Stamina Bar) */
+    .hud-summary-strip {
+      display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+      background: rgba(13, 20, 36, 0.92); border: 1px solid rgba(0, 240, 255, 0.38);
+      border-left: 3px solid var(--cyan); border-radius: 5px; margin-bottom: 12px;
+    }
+    .hud-badge-box {
+      border: 1.5px solid var(--cyan); background: rgba(0, 240, 255, 0.10);
+      border-radius: 4px; padding: 5px 10px; text-align: center; min-width: 56px; flex-shrink: 0;
+    }
+    .hud-badge-num { font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 16px; color: var(--cyan); line-height: 1; }
+    .hud-badge-lbl { font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 8.5px; letter-spacing: .12em; color: var(--cyan); margin-top: 3px; }
+    .hud-summary-right { flex: 1; min-width: 0; }
+    .hud-summary-metrics {
+      display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px;
+      font-family: 'Orbitron', sans-serif; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; color: var(--ink);
+    }
+    .hud-stamina-track {
+      width: 100%; height: 7px; background: var(--hud-unlit); border: 1px solid rgba(0, 240, 255, 0.4);
+      transform: skewX(-14deg); overflow: hidden; margin-top: 6px;
+    }
+    .hud-stamina-fill { height: 100%; transition: width .35s ease; }
+
+    /* Nexus Per-Chip Skewed HUD Grid (C01..C12) */
+    .chip-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+    @media (max-width: 720px) { .chip-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; } }
+    @media (max-width: 440px) { .chip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; } }
+    .chip-cell {
+      position: relative; border-radius: 5px; padding: 8px 10px 9px; text-align: left;
+      border: 1px solid rgba(0, 240, 255, 0.24); border-left: 3px solid var(--cyan);
+      background: rgba(10, 17, 32, 0.92); display: flex; flex-direction: column; gap: 6px;
+      transition: background .25s ease, border-color .25s ease;
+    }
+    .chip-cell.t-cool { border-left-color: var(--cyan); }
+    .chip-cell.t-normal { border-left-color: var(--green); }
+    .chip-cell.t-warm { border-left-color: var(--amber); border-color: rgba(255, 176, 0, 0.35); border-left-width: 3px; }
+    .chip-cell.t-hot {
+      background: var(--hud-hot-bg); border-color: rgba(255, 0, 60, 0.58);
+      border-left: 3px solid var(--hud-hot);
+    }
+    .chip-cell-hdr {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 4px;
+    }
+    .chip-cell .chip-idx {
+      font-family: 'Orbitron', sans-serif; font-weight: 800; font-size: 11px;
+      letter-spacing: .08em; color: var(--dim);
+    }
+    .chip-cell.t-hot .chip-idx { color: var(--hud-hot-id); text-shadow: 0 0 6px rgba(255,230,0,.45); }
+    .chip-cell .chip-mid {
+      font-family: 'Share Tech Mono', monospace; font-size: 9.5px; font-weight: 700;
+      color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .chip-cell .chip-mid.has-off {
+      color: var(--amber); background: rgba(255, 176, 0, 0.14);
+      border: 1px solid rgba(255, 176, 0, 0.45); border-radius: 3px; padding: 0 4px; line-height: 1.3;
+    }
+    .chip-cell .chip-temp {
+      font-family: 'Orbitron', sans-serif; font-weight: 800; font-size: 14px;
+      margin-top: 0; font-variant-numeric: tabular-nums;
+    }
+    .chip-cell.t-hot .chip-temp { color: var(--hud-hot); text-shadow: 0 0 8px rgba(255,0,60,.5); }
+    .hud-seg-row { display: flex; gap: 2.5px; padding: 0 1px; }
+    .hud-seg {
+      flex: 1; height: 5px; background: var(--hud-unlit);
+      transform: skewX(-14deg); transition: background .25s ease;
+    }
+
+    /* Nexus 12-Segment Skewed Fan RPM & Power Progress Bars */
+    .hud-bar-wrap { margin-top: 8px; }
+    .hud-bar-row { display: flex; gap: 3px; padding: 0 2px; }
+    .hud-bar-seg {
+      flex: 1; height: 7px; background: var(--hud-unlit);
+      transform: skewX(-16deg); transition: background .25s ease;
+    }
+
+    /* Minimal & Parasite theme adaptations for Nexus HUD */
+    body.theme-minimal .hud-summary-strip {
+      background: rgba(255,255,255,0.52); border-color: rgba(255,255,255,0.75); border-left-color: var(--cyan);
+    }
+    body.theme-minimal .hud-badge-box { background: rgba(0,102,204,0.08); }
+    body.theme-minimal .hud-stamina-track, body.theme-minimal .hud-seg, body.theme-minimal .hud-bar-seg {
+      transform: none; border-radius: 2px; background: rgba(45,62,80,0.12);
+    }
+    body.theme-minimal .chip-cell {
+      background: rgba(255,255,255,0.55); border-color: rgba(255,255,255,0.75);
+    }
+    body.theme-minimal .chip-cell.t-hot .chip-idx { color: #b91c1c; text-shadow: none; }
+    body.theme-parasite .hud-summary-strip {
+      background: #0a0a0a; border: 1px solid #d4d4d4; border-left: 3px solid #fff; border-radius: 0;
+    }
+    body.theme-parasite .hud-badge-box { border-color: #fff; background: #000; border-radius: 0; }
+    body.theme-parasite .hud-badge-num, body.theme-parasite .hud-badge-lbl { color: #fff; }
+    body.theme-parasite .hud-stamina-track, body.theme-parasite .hud-seg, body.theme-parasite .hud-bar-seg {
+      transform: none; border-radius: 0; background: rgba(255,255,255,0.14);
+    }
+    body.theme-parasite .chip-cell {
+      background: #0c0c0c; border-color: rgba(255,255,255,0.28); border-radius: 0;
+    }
+    body.theme-parasite .chip-cell.t-hot { background: rgba(255,68,68,0.16); border-color: #ff4444; }
+    body.theme-parasite .chip-cell.t-hot .chip-idx { color: #ffffff; text-shadow: none; }
+
+    /* ---- Single-Board Embedded Mode & Split Log Cleanups (All Themes) ---- */
+    body.single-board-mode .fleet-only { display: none !important; }
+    .single-board-only { display: none; }
+    body.single-board-mode .single-board-only { display: block; }
+
+    .card.unified-core-card {
+      grid-column: 1 / -1 !important;
+      position: relative;
+      overflow: hidden;
+    }
+    .card.unified-core-card > *:not(.hero-sparkline-svg) {
+      position: relative;
+      z-index: 2;
+    }
+    .card.unified-core-card .hero-sparkline-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      opacity: 0.42;
+      pointer-events: none;
+    }
+    .unified-telemetry-grid {
+      display: grid;
+      grid-template-columns: 1.65fr repeat(5, minmax(0, 1fr));
+      gap: 12px 16px;
+      margin-top: 8px;
+      align-items: end;
+    }
+    .unified-telemetry-grid .dcell {
+      padding: 4px 0;
+    }
+    .unified-telemetry-grid .dcell .val {
+      font-size: 22px;
+    }
+    .unified-telemetry-grid .dcell.hero-cell .val {
+      font-size: 46px !important;
+      line-height: 1.0 !important;
+    }
+    .unified-telemetry-grid .dcell.hero-cell .val small {
+      font-size: 20px !important;
+    }
+    @media (max-width: 1024px) {
+      .unified-telemetry-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .unified-telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .unified-telemetry-grid .dcell.hero-cell .val { font-size: 36px !important; }
+    }
+
+    .card.chip-temp-diag {
+      grid-column: 1 / -1 !important;
+      max-width: none !important;
+    }
+    /* Hide redundant ASIC Health Grid Matrix when unified Chip Temperatures card is active */
+    body.has-chip-temps #chipcard { display: none !important; }
+    .chip-cell-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 5px;
+      font-size: 11px;
+      font-family: var(--mono);
+    }
+    .chip-cell-hr { color: var(--cyan); font-weight: 700; }
+    .chip-cell-dh { font-size: 10px; padding: 1px 5px; border-radius: 3px; font-weight: 700; }
+    .chip-cell-dh.dh-ok { color: var(--dim); }
+    .chip-cell-dh.dh-warn { color: var(--amber); background: rgba(255, 176, 32, 0.14); }
+    .chip-cell-dh.dh-bad { color: var(--mag); background: rgba(255, 45, 85, 0.18); }
+
+    .split-log-row {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-top: 4px;
+      align-items: stretch;
+    }
+    .split-log-row > .card {
+      margin-top: 0 !important;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .split-log-row .at-console {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .split-log-row .at-feed {
+      flex: 1;
+      min-height: 180px;
+      max-height: 320px;
+    }
+    @media (max-width: 920px) {
+      .split-log-row { grid-template-columns: 1fr; }
+    }
+    .mlog-ts { opacity: 0.55; margin-right: 6px; }
+    .mlog-ok { color: var(--green); font-weight: 700; margin-right: 6px; }
+    .mlog-best { color: var(--lime); font-weight: 700; margin-right: 6px; }
+    .mlog-info { color: var(--cyan); font-weight: 700; margin-right: 6px; }
+    /* ---- Dune (Arrakis) Theme ---- */
+    @import url('https://fonts.cdnfonts.com/css/dune-rise');
+    body.theme-dune {
+      --bg: #080402;
+      --panel: rgba(18, 9, 4, 0.80);
+      --panel2: rgba(28, 14, 7, 0.88);
+      --line: rgba(255, 168, 60, 0.24);
+      --ink: #f4e4cc;
+      --dim: #a68566;
+      --cyan: #34c2ff;
+      --amber: #ff8c24;
+      --mag: #ff311a;
+      --green: #ffd070;
+      --lime: #34c2ff;
+      --hud-hot: #ff311a;
+      background:
+        radial-gradient(circle at 50% -10%, rgba(255, 138, 28, 0.42) 0%, rgba(196, 62, 8, 0.22) 32%, rgba(8, 4, 2, 0) 64%),
+        radial-gradient(ellipse at 50% 108%, rgba(232, 92, 16, 0.28) 0%, rgba(8, 4, 2, 0) 52%),
+        linear-gradient(180deg, #160903 0%, #090402 48%, #130702 100%) !important;
+      background-attachment: fixed !important;
+      color: #f4e4cc !important;
+    }
+    body.theme-dune::after { display: none !important; }
+    body.theme-dune h1,
+    body.theme-dune .sec,
+    body.theme-dune .unified-telemetry-grid .dcell.hero-cell .val {
+      font-family: 'Dune Rise', 'Orbitron', sans-serif !important;
+      letter-spacing: 0.14em !important;
+      color: #fff6e6 !important;
+      text-shadow: 0 0 24px rgba(255, 140, 36, 0.55) !important;
+    }
+    body.theme-dune h1 .chev { color: #ff8c24 !important; }
+    body.theme-dune .card,
+    body.theme-dune .chartcard,
+    body.theme-dune .bs-card {
+      background: rgba(18, 9, 4, 0.82) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+      box-shadow: inset 0 1px 0 rgba(255, 208, 112, 0.16), 0 16px 36px rgba(0, 0, 0, 0.55) !important;
+    }
+    body.theme-dune .menubar .menubtn {
+      background: rgba(24, 12, 6, 0.78) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+      color: #a68566 !important;
+    }
+    body.theme-dune .menubar .menubtn.active,
+    body.theme-dune .menubar .menubtn:hover {
+      background: linear-gradient(135deg, rgba(255, 140, 36, 0.28), rgba(200, 66, 8, 0.18)) !important;
+      border-color: #ffd070 !important;
+      color: #fff6e6 !important;
+    }
+    body.theme-dune .label,
+    body.theme-dune .dcell .label { color: #d8a26a !important; letter-spacing: 0.14em !important; }
+    body.theme-dune .at-console {
+      background: rgba(8, 4, 2, 0.88) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+    }
+    body.theme-dune .chip-cell {
+      background: rgba(28, 14, 7, 0.86) !important;
+      border-color: rgba(255, 168, 60, 0.24) !important;
+    }
+    body.theme-dune .chip-cell.t-hot {
+      border-color: rgba(255, 49, 26, 0.6) !important;
+      background: rgba(60, 12, 6, 0.72) !important;
+    }
+    body.theme-dune #boardSparkLine { stroke: #ffd070 !important; }
+    body.theme-dune #boardSparkGrad stop { stop-color: #ff8c24 !important; }
   </style>
 <script src="/auth.js"></script>
 </head>
 <body>
-<script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script>
+<script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite','dune'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script>
 <div class="wrap">
   <div class="top">
     <div>
@@ -966,14 +1472,16 @@
   </div>
 
   <div class="menubar" id="menubar">
+    <a class="menubtn on" data-menu="dashboard" href="/dashboard">Dashboard</a>
     <button type="button" class="menubtn" data-menu="power" style="display:none">Power</button>
     <button type="button" class="menubtn" data-menu="tuning" style="display:none">Tuning</button>
     <button type="button" class="menubtn" data-menu="fan" style="display:none">Fan</button>
-    <button type="button" class="menubtn" data-menu="curve" style="display:none">Fan Curve</button>
     <button type="button" class="menubtn" data-menu="pool" style="display:none">Pool</button>
     <a class="menubtn" data-menu="led" href="/led">LED</a>
     <a class="menubtn" data-menu="firmware" href="/firmware" style="display:none">Firmware</a>
     <button type="button" class="menubtn" data-menu="display">Display</button>
+    <button type="button" class="menubtn" data-menu="sound">Sounds</button>
+    <a class="menubtn" data-menu="info" href="/info">Info</a>
   </div>
   <div class="sysnotice" id="sysNotice" style="display:none"></div>
 
@@ -987,7 +1495,7 @@
       <button type="button" class="btn sheetclose" data-close="1">&#10005; Close</button>
       <h2>Power</h2>
   <!-- Power Controls -->
-  <div class="sec">Power Controls<span class="sec-sub">Idle the chain, restart the miner or reboot the device</span></div>
+  <div class="sec">Power Controls<span class="sec-sub">Idle the chain or reboot the device</span></div>
   <div class="card" style="max-width:560px">
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <button class="btn pri wbtn" id="pauseBtn" style="display:none;flex:1;min-width:160px">PAUSE MINING</button>
@@ -996,7 +1504,7 @@
     </div>
     <small style="color:var(--dim);display:block;margin-top:10px">
       Pause idles the chain live (no reboot, ~5-10s to take effect, safe while mining).
-      Reboot restarts the whole device; Restart miner restarts only the mining process.
+      Reboot restarts the whole device.
     </small>
     <div class="msg" id="powerMsg"></div>
   </div>
@@ -1015,7 +1523,7 @@
     </div>
     <div class="row" id="psuCustomRow" style="display:none;margin-top:10px">
       <label for="psuCustomInput">Board Power Ceiling <small style="color:var(--dim)">Watts (50–140W)</small></label>
-      <input type="number" id="psuCustomInput" min="50" max="140" step="1" value="135" style="width:90px">
+      <input type="number" id="psuCustomInput" name="psu_power_w" min="50" max="140" step="1" value="135" autocomplete="off" style="width:90px">
     </div>
     <div id="psuOverclockWarning" style="display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:rgba(255,170,0,0.12);border:1px solid rgba(255,170,0,0.3);color:var(--amber,#ffaa00);font-size:12px;line-height:1.4">
       ⚠️ <strong>Overclock / Headroom Warning:</strong> Exceeds the standard 80% USB-PD continuous duty rating. Requires a high-grade 140W+ GaN adapter or a dedicated Mean Well DC power supply (e.g. 24–28V via XT30). Board VRM ceiling (140W) and thermal trip backstops remain permanently enforced.
@@ -1047,15 +1555,38 @@
           <option value="efficient">Efficient</option>
           <option value="balanced">Balanced</option>
           <option value="max_hash">Max hash</option>
+          <option value="target">Target (power / hashrate)</option>
         </select>
       </div>
-      <div class="row" style="margin-top:10px;flex-wrap:wrap">
-        <label for="ownContinuous" style="cursor:pointer">Continuous Tuning</label>
-        <input type="checkbox" id="ownContinuous">
-        <small style="color:var(--dim);display:block;margin-top:3px;flex-basis:100%;line-height:1.4">
-          Disabled: warms up &amp; tunes board, optimizes individual chips, then locks in.<br>
-          Enabled: continuously re-tunes as cooling, fan speeds, or ambient temps change.
-        </small>
+      <div id="ownTargetRows" style="display:none">
+        <div class="row">
+          <label>Target</label>
+          <div class="seg" id="ownTargetAxis">
+            <button type="button" class="segbtn active" data-axis="power">Power (W)</button>
+            <button type="button" class="segbtn" data-axis="hashrate">Hashrate (TH/s)</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="ownTargetVal">Value <small style="color:var(--dim)" id="ownTargetUnit">W</small></label>
+          <input type="number" id="ownTargetVal" name="tuner_target_value" min="20" max="200" step="1" placeholder="e.g. 115" autocomplete="off">
+        </div>
+        <div class="note" id="ownTargetNote"></div>
+      </div>
+      <div class="toggle-row" id="ownContinuousRow" style="margin-top:10px">
+        <div class="toggle-label-wrap">
+          <label for="ownContinuous" class="toggle-label">Continuous Tuning</label>
+          <small>
+            Disabled: warms up &amp; tunes board, optimizes individual chips, then locks in.<br>
+            Enabled: continuously re-tunes as cooling, fan speeds, or ambient temps change.
+          </small>
+        </div>
+        <div class="toggle-ctrl">
+          <span id="ownContinuousState">OFF</span>
+          <label class="switch" for="ownContinuous">
+            <input type="checkbox" id="ownContinuous" name="tuner_continuous" autocomplete="off">
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
       <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px">
         <button class="btn pri wbtn" id="ownApply" type="button">Apply</button>
@@ -1069,7 +1600,7 @@
   <div class="card" style="max-width:560px">
     <div class="row" id="tunePresetRow">
       <label for="tunePreset">Mode</label>
-      <select id="tunePreset" style="background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit">
+      <select id="tunePreset" style="background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;white-space:nowrap;min-width:190px">
         <option value="custom">Custom</option>
         <option value="210,230,250,270">LOW — 210-270MHz</option>
         <option value="338,358,378,398" selected>MED — 338-398MHz</option>
@@ -1081,21 +1612,35 @@
       </small>
     </div>
     <div class="row">
-      <label for="tuneFreq">Base Frequency <small style="color:var(--dim)">MHz (domains step +20 each)</small></label>
-      <input type="number" id="tuneFreq" min="100" max="500" step="1" value="338">
+      <label for="tuneFreq">Base Frequency <small style="color:var(--dim)">MHz (100–540 base; domains step +20 up to 600 MHz)</small></label>
+      <input type="number" id="tuneFreq" name="manual_base_freq_mhz" min="100" max="540" step="1" value="338" autocomplete="off">
     </div>
     <div class="row">
       <label for="tuneVolt">Core Voltage <small style="color:var(--dim)">mV</small></label>
-      <input type="number" id="tuneVolt" min="3300" max="3800" step="1" value="3704">
+      <input type="number" id="tuneVolt" name="manual_core_voltage_mv" min="3300" max="3912" step="1" value="3704" autocomplete="off">
     </div>
     <div class="row" id="tunePowerRow">
       <label for="tunePowerTarget">Power Target <small style="color:var(--dim)">W (power-target loop, blank = leave unchanged)</small></label>
-      <input type="number" id="tunePowerTarget" min="20" max="130" step="0.1" value="95">
+      <input type="number" id="tunePowerTarget" name="manual_power_target_w" min="20" max="130" step="0.1" value="95" autocomplete="off">
     </div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px">
       <button class="btn pri wbtn" id="tuneApply">Apply Mode</button>
     </div>
     <div class="msg" id="tuneMsg"></div>
+  </div>
+  <div id="chipOffsetSection" style="display:none;margin-top:16px">
+    <div class="sec">Per-Chip MHz Offsets<span class="sec-sub">manual clock offset per ASIC (-150 to +50 MHz)</span></div>
+    <div class="card" style="max-width:560px">
+      <small style="color:var(--dim);display:block;margin-bottom:10px">
+        Applying manual per-chip offsets switches the board to Manual mode and disables Auto Tuner (which otherwise manages per-chip offsets automatically in Stage 2).
+      </small>
+      <div id="chipOffsetGrid" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px"></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
+        <button class="btn" id="chipOffsetReset" type="button">Reset to 0</button>
+        <button class="btn pri wbtn" id="chipOffsetApply" type="button">Apply Chip Offsets</button>
+      </div>
+      <div class="msg" id="chipOffsetMsg"></div>
+    </div>
   </div>
   </div>
 
@@ -1120,7 +1665,7 @@
     </div>
     <div class="row" id="fanManualRow" style="display:none">
       <label for="fanDuty">Fan Duty <small style="color:var(--dim)">% (0-100, no floor)</small></label>
-      <input type="number" id="fanDuty" min="0" max="100" step="1" value="50">
+      <input type="number" id="fanDuty" name="fan_duty_percent" min="0" max="100" step="1" value="50" autocomplete="off">
     </div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px">
       <button class="btn pri wbtn" id="fanApply">Apply</button>
@@ -1129,16 +1674,9 @@
   </div>
   </div>
 
-    </div>
-  </div>
-
-  <div class="modal menusheet" id="menu-curve">
-    <div class="sheet">
-      <button type="button" class="btn sheetclose" data-close="1">&#10005; Close</button>
-      <h2>Fan Curve</h2>
-  <div id="curveSection" style="display:none">
+  <div id="curveSection" style="display:none;margin-top:16px">
   <!-- Fan Curve -->
-  <div class="sec">Fan Curve<span class="sec-sub">Outlet-temp → duty% baseline, used in Auto mode — saved immediately, applied within ~1s</span></div>
+  <div class="sec">Fan Curve<span class="sec-sub" id="curveNote">ASIC die temp (58–63 °C BM1370 target) → duty% baseline, used in Auto mode — saved immediately</span></div>
   <div class="card" style="max-width:560px">
     <svg id="curvePreview" viewBox="0 0 300 120" style="width:100%;height:120px;display:block;margin-bottom:10px;background:var(--panel2);border:1px solid var(--line);border-radius:6px">
       <g id="curveGrid" stroke="var(--line)" stroke-width="1"></g>
@@ -1165,15 +1703,15 @@
   <div class="card" id="poolCard" style="max-width:560px">
     <div class="prow">
       <label for="poolUrl">Pool URL</label>
-      <input type="text" id="poolUrl" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input type="text" id="poolUrl" name="pool_url" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off" autocapitalize="off" spellcheck="false">
     </div>
     <div class="prow">
       <label for="poolUser">Worker <small>(usually address.workername)</small></label>
-      <input type="text" id="poolUser" placeholder="bc1q....worker1" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input type="text" id="poolUser" name="pool_user" placeholder="bc1q....worker1" autocomplete="off" autocapitalize="off" spellcheck="false">
     </div>
     <div class="prow">
       <label for="poolPass">Password <small>(blank keeps current; most pools ignore it)</small></label>
-      <input type="password" id="poolPass" placeholder="unchanged" autocomplete="new-password">
+      <input type="password" id="poolPass" name="pool_password" placeholder="unchanged" autocomplete="new-password">
     </div>
     <div class="pacts">
       <button class="btn pri wbtn" id="poolSave">Save</button>
@@ -1189,7 +1727,7 @@
     <div class="sheet">
       <button type="button" class="btn sheetclose" data-close="1">&#10005; Close</button>
       <h2>Display</h2>
-      <div class="sec">Theme<span class="sec-sub">saved in this browser</span></div>
+      <div class="sec">Theme<span class="sec-sub">synced with unit LCD</span></div>
       <div class="card" style="max-width:560px">
         <div class="row">
           <label for="uitheme">Visual Theme</label>
@@ -1197,18 +1735,148 @@
             <option value="cyberpunk">Cyberpunk Neon</option>
             <option value="minimal">Minimal</option>
             <option value="parasite">Parasite Retro B&amp;W</option>
+            <option value="dune">Dune (Arrakis)</option>
           </select>
         </div>
       </div>
     </div>
   </div>
 
-  <div class="sec">Fleet Overview<span class="sec-sub" id="fleetsub"></span></div>
+  <div class="modal menusheet" id="menu-sound">
+    <div class="sheet">
+      <button type="button" class="btn sheetclose" data-close="1">&#10005; Close</button>
+      <h2>Buzzer & Sound Themes</h2>
+      <div class="subhead">Hardware PWM speaker test & celebration anthems</div>
+
+      <!-- Live sound status -->
+      <div class="sec" style="margin-top:14px">Sound Status<span class="sec-sub">device hardware /dev/input/event1</span></div>
+      <div class="card" style="max-width:560px">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+          <div>
+            <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)">Now Playing</div>
+            <div id="soundNowPlaying" style="font-family:'Orbitron',sans-serif;font-size:16px;font-weight:700;color:var(--cyan);margin-top:2px">Idle (Silent)</div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn" id="soundStopBtn" style="border-color:var(--mag);color:var(--mag);padding:7px 12px;font-size:11px">⏹ Stop Sound</button>
+          </div>
+        </div>
+        <div class="msg" id="soundMsg" style="margin-top:8px"></div>
+      </div>
+
+      <!-- Mining Celebrations -->
+      <div class="sec" style="margin-top:16px">Mining Celebrations<span class="sec-sub">sound effects on pool events</span></div>
+      <div class="card" style="max-width:560px">
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">New High Difficulty Share</div>
+            <small style="color:var(--dim)">Ascending 8-bit jackpot arpeggio (C5 -> G6)</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="high_diff" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px 0 4px">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--gold,#ffcc00)">Block Found Victory</div>
+            <small style="color:var(--dim)">Triumphant victory fanfare (Bitcoin block solve)</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="block_found" style="padding:6px 14px;font-size:11px;border-color:var(--gold,#ffcc00);color:var(--gold,#ffcc00)">▶ Play</button>
+        </div>
+      </div>
+
+      <!-- Theme & Holiday Chimes -->
+      <div class="sec" style="margin-top:16px">Theme & Holiday Chimes<span class="sec-sub">matched to LED animations</span></div>
+      <div class="card" style="max-width:560px">
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Jingle Bells</div>
+            <small style="color:var(--dim)">Christmas LED holiday chorus</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="jingle_bells" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Star-Spangled Banner</div>
+            <small style="color:var(--dim)">Independence Day patriotic anthem</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="star_spangled" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">The Marines' Hymn</div>
+            <small style="color:var(--dim)">United States Marine Corps anthem (From the Halls of Montezuma)</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="marines_hymn" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Halloween Spooky Sounds</div>
+            <small style="color:var(--dim)">Bach Toccata & Fugue opening + chromatic descent</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="halloween" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Knight Rider Theme</div>
+            <small style="color:var(--dim)">KITT scanner synth hook (D minor arpeggios)</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="knight_rider" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Classic Nokia Ringtone</div>
+            <small style="color:var(--dim)">Gran Vals (Francisco Tarrega)</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="nokia" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0 4px">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Star Wars: Imperial March</div>
+            <small style="color:var(--dim)">Darth Vader's Theme (John Williams)</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="imperial_march" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+      </div>
+
+      <!-- Retro Video Games -->
+      <div class="sec" style="margin-top:16px">Retro Video Games<span class="sec-sub">classic 8-bit chip melodies</span></div>
+      <div class="card" style="max-width:560px">
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Super Mario Bros</div>
+            <small style="color:var(--dim)">Overworld theme opening & verse</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="mario" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Sonic the Hedgehog</div>
+            <small style="color:var(--dim)">SEGA chant + Title Screen fanfare (Masato Nakamura)</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="sonic" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Street Fighter II (Theme of World Warriors)</div>
+            <small style="color:var(--dim)">Official Main Title Theme (Yoko Shimomura)</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="street_fighter" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0 4px">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">Star Trek: The Next Generation</div>
+            <small style="color:var(--dim)">Courage Fanfare &amp; Goldsmith March Theme</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="star_trek" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec fleet-only">Fleet Overview<span class="sec-sub" id="fleetsub"></span></div>
   
   <!-- Fleet Board Summary Cards -->
-  <div class="board-summary-grid" id="boardSummaryGrid" style="display:none"></div>
+  <div class="board-summary-grid fleet-only" id="boardSummaryGrid" style="display:none"></div>
 
-  <div class="grid" id="fleetGrid">
+  <div class="grid fleet-only" id="fleetGrid">
     <div class="card hero fhr" id="heroFhrCard">
       <svg class="hero-sparkline-svg" id="heroSparklineSvg" viewBox="0 0 300 100" preserveAspectRatio="none">
         <defs>
@@ -1248,8 +1916,8 @@
     </div>
     <div class="card eff"><div class="label">Fleet Efficiency</div><div class="val" id="feff">—</div></div>
     <div class="card"><div class="label">Boards Online</div><div class="val" id="fboards">—</div></div>
-    <div class="card"><div class="label">Total Power</div><div class="val" id="fpower">—</div></div>
-    <div class="card fan"><div class="label">Avg Fan</div><div class="val" id="ffan">—</div></div>
+    <div class="card"><div class="label">Total Power</div><div class="val" id="fpower">—</div><div class="hud-bar-wrap" id="fpowerBar"></div></div>
+    <div class="card fan"><div class="label">Avg Fan</div><div class="val" id="ffan">—</div><div class="hud-bar-wrap" id="ffanBar"></div></div>
     <div class="card pool span2">
       <div class="label">Pool</div>
       <div class="val" id="poolval">—</div>
@@ -1261,7 +1929,7 @@
     </div>
   </div>
 
-  <div class="chartcard">
+  <div class="chartcard fleet-only">
     <div class="label">Fleet Hashrate History // Multi-Board Line &amp; Stacked Graph (Hover to inspect)</div>
     <div class="chartwrap">
       <canvas id="fleetChart"></canvas>
@@ -1272,74 +1940,99 @@
     </div>
   </div>
 
-  <!-- Per-Chip Temperature Block Map -->
-  <div class="sec" id="chipTempSec" style="display:none">Chip Temperatures<span class="sec-sub">Per-chip ASIC temp, live over IPC</span></div>
-  <div class="card" id="chipTempCard" style="max-width:560px;display:none">
-    <div class="chip-grid" id="chipTempGrid"></div>
-    <div class="chip-legend">
-      <span><i style="background:var(--cyan)"></i>&lt; 50&deg;C</span>
-      <span><i style="background:var(--green)"></i>50&ndash;70&deg;C</span>
-      <span><i style="background:var(--amber)"></i>70&ndash;85&deg;C</span>
-      <span><i style="background:var(--mag)"></i>&gt; 85&deg;C</span>
-    </div>
-  </div>
-
   <div class="sec">Board Diagnostics<span class="sec-sub" id="boardsub"></span></div>
   <div class="boardtabs" id="boardTabs" style="display:none"></div>
 
   <div class="grid">
-    <div class="card hero hr">
-      <div class="label" id="boardhrlabel">Hashrate</div>
-      <div class="herobody">
-        <div class="heromain"><div class="val" id="hr">—</div></div>
-        <div class="heroside" id="chipcard" style="display:none">
-          <div class="chip-toolbar">
-            <div class="chiplabel">ASIC Health Grid Matrix</div>
-            <div class="chipfilters" id="chipFilterBtns">
-              <button class="cfilterbtn active" data-filter="all">All</button>
-              <button class="cfilterbtn" data-filter="lazy">Lazy</button>
-            </div>
-          </div>
-          <div id="chips"></div>
-        </div>
-      </div>
-    </div>
-    <div class="card freq span2">
-      <div class="dual">
+    <!-- Unified Full-Width Core Telemetry Box: Hashrate, Frequency, Core Voltage, ASIC Temp, Outlet Temp, Fail Rate -->
+    <div class="card hero hr unified-core-card">
+      <svg class="hero-sparkline-svg" id="boardSparklineSvg" viewBox="0 0 600 120" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="boardSparkGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.30" />
+            <stop offset="100%" stop-color="#00f0ff" stop-opacity="0.00" />
+          </linearGradient>
+        </defs>
+        <path id="boardSparkArea" fill="url(#boardSparkGrad)" d="" />
+        <path id="boardSparkLine" fill="none" stroke="#00f0ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="" />
+      </svg>
+      <div class="label" id="boardhrlabel">Core Telemetry</div>
+      <div class="unified-telemetry-grid">
+        <div class="dcell hero-cell"><div class="label">Hashrate</div><div class="val" id="hr">—</div></div>
         <div class="dcell"><div class="label">Frequency</div><div class="val" id="freq">—</div></div>
         <div class="dcell"><div class="label">Core Voltage</div><div class="val" id="corev">—</div></div>
-      </div>
-    </div>
-    <div class="card temp span2">
-      <div class="dual">
         <div class="dcell" id="tcAsic"><div class="label">ASIC Temp</div><div class="val" id="asic">—</div></div>
-        <div class="dcell" id="tcVr"><div class="label">VR Temp</div><div class="val" id="vrtemp">—</div></div>
         <div class="dcell" id="tcOutlet"><div class="label">Outlet Temp</div><div class="val" id="outlet" title="External board NTC thermistor, positioned near the exhaust -- not on the ASIC chain itself. No inlet sensor exists on this hardware.">—</div></div>
         <div class="dcell"><div class="label">Fail Rate</div><div class="val" id="vr">—</div></div>
+        <div class="dcell" id="tcVr" style="display:none"><div class="label">VR Temp</div><div class="val" id="vrtemp">—</div></div>
+      </div>
+      <div class="heroside" id="chipcard" style="display:none;margin-top:12px">
+        <div class="chip-toolbar">
+          <div class="chiplabel">ASIC Health Grid Matrix</div>
+          <div class="chipfilters" id="chipFilterBtns">
+            <button class="cfilterbtn active" data-filter="all">All</button>
+            <button class="cfilterbtn" data-filter="lazy">Lazy</button>
+          </div>
+        </div>
+        <div id="chips"></div>
+      </div>
+    </div>
+
+    <!-- Unified ASIC Health & Chip Temperatures Card (SPREAD bar + segmented C01..C12 progress bars + per-chip TH/s & DH) -->
+    <div class="card chip-temp-diag" id="chipTempCard" style="display:none">
+      <div class="label" id="chipTempSec" style="margin-bottom:8px">ASIC Health &amp; Chip Temperatures <span style="opacity:0.65;font-weight:400">// Per-chip hash, DH &amp; temp, live over IPC</span></div>
+      <div id="chipTempSummary"></div>
+      <div class="chip-grid" id="chipTempGrid"></div>
+      <div class="chip-legend">
+        <span><i style="background:var(--cyan)"></i>&lt; 50&deg;C</span>
+        <span><i style="background:var(--green)"></i>50&ndash;70&deg;C</span>
+        <span><i style="background:var(--amber)"></i>70&ndash;85&deg;C</span>
+        <span><i style="background:var(--mag)"></i>&gt; 85&deg;C</span>
       </div>
     </div>
 
     <div class="card eff"><div class="label">Efficiency</div><div class="val" id="eff">—</div></div>
-    <div class="card"><div class="label">ASIC Core Power</div><div class="val" id="corew">—</div></div>
+    <div class="card"><div class="label">ASIC Core Power</div><div class="val" id="corew">—</div><div class="hud-bar-wrap" id="corewBar"></div></div>
     <div class="card"><div class="label">Core Current</div><div class="val" id="corea">—</div></div>
     <div class="card"><div class="label">Input Voltage</div><div class="val" id="inputv">—</div></div>
 
-    <div class="card fan"><div class="label">Fan</div><div class="val" id="fan">—</div></div>
-    <div class="card span2">
+    <div class="card fan"><div class="label">Fan</div><div class="val" id="fan">—</div><div class="hud-bar-wrap" id="fanBar"></div></div>
+    <div class="card">
       <div class="label">Board</div>
       <div class="val" id="boardmeta" style="font-size:15px">—</div>
     </div>
+    <div class="card pool span2 single-board-only">
+      <div class="label">Pool &amp; Shares</div>
+      <div class="val" id="sbPoolVal">—</div>
+      <div class="poolmeta">
+        <span>Shares<b id="sbShares">—</b></span>
+        <span>Difficulty<b id="sbDiff">—</b></span>
+        <span>Best Share<b id="sbBestDiff" style="color:var(--lime)">—</b></span>
+      </div>
+    </div>
 
-    <!-- Prominent Auto-Tuner Live Terminal Console -->
-    <div class="card span4" id="tunerCard" style="margin-top:4px;display:none">
-      <div class="label">// AUTO-TUNER LIVE ACTIVITY &amp; CALIBRATION LOG</div>
-      <div class="at-console">
-        <div class="at-console-header">
-          <span class="at-title">Status: <span id="at-phase-label">HOLDING</span></span>
-          <span class="at-best-badge" id="atbest">No calibration point established yet</span>
+    <!-- Split Console Row: Left = Auto-Tuner Live Activity, Right = Live Mining Info & Share Stream -->
+    <div class="split-log-row">
+      <div class="card" id="tunerCard" style="display:none">
+        <div class="label">// AUTO-TUNER LIVE ACTIVITY &amp; CALIBRATION LOG</div>
+        <div class="at-console">
+          <div class="at-console-header">
+            <span class="at-title">Status: <span id="at-phase-label">HOLDING</span></span>
+            <span class="at-best-badge" id="atbest">No calibration point established yet</span>
+          </div>
+          <div id="at-per-chip" style="font-size:11px;color:var(--dim);margin:4px 0;padding:2px 0"></div>
+          <div class="at-feed" id="atlist">—</div>
         </div>
-        <div id="at-per-chip" style="font-size:11px;color:var(--dim);margin:4px 0;padding:2px 0"></div>
-        <div class="at-feed" id="atlist">—</div>
+      </div>
+      <div class="card" id="liveMiningCard">
+        <div class="label">// LIVE MINING INFO &amp; SHARE STREAM</div>
+        <div class="at-console">
+          <div class="at-console-header">
+            <span class="at-title">Pool: <span id="mlog-pool">—</span></span>
+            <span class="at-best-badge" id="mlog-summary">Shares: — · Best: —</span>
+          </div>
+          <div class="at-feed" id="miningLogFeed">Waiting for live mining events…</div>
+        </div>
       </div>
     </div>
   </div>
@@ -1379,16 +2072,17 @@ let MOUSE_POS = { fleetChart: null, chart: null };
 let TICKS = 0;
 
 // ---- themes (class on <body>, saved per browser; first applied before first paint) ----
-const THEMES = ['cyberpunk', 'minimal', 'parasite'];
+const THEMES = ['cyberpunk', 'minimal', 'parasite', 'dune'];
 function themeNow() {
   const c = document.body.className;
-  return c.indexOf('theme-minimal') >= 0 ? 'minimal' : c.indexOf('theme-parasite') >= 0 ? 'parasite' : 'cyberpunk';
+  return c.indexOf('theme-minimal') >= 0 ? 'minimal' : c.indexOf('theme-parasite') >= 0 ? 'parasite' : c.indexOf('theme-dune') >= 0 ? 'dune' : 'cyberpunk';
 }
 function isTheme(n) { return themeNow() === n; }
 
 // Hardware model colour mapping (pink NerdQAxe++, amber Bitaxe/single chip, cyan default)
 function getBoardColor(b) {
   if (isTheme('parasite')) return '#ffffff';
+  if (isTheme('dune')) return '#ffd070';
   const minimal = isTheme('minimal');
   if (!b) return minimal ? '#0066cc' : '#00f0ff';
   const name = ((b.board_name || '') + ' ' + (b.model || '')).toLowerCase();
@@ -1397,8 +2091,8 @@ function getBoardColor(b) {
   if (name.includes('bitaxe') || name.includes('nerdaxe') || chipCount === 1) return '#ffb000';
   return minimal ? '#0066cc' : '#00f0ff';
 }
-function gridStroke() { return isTheme('minimal') ? 'rgba(0,0,0,.08)' : isTheme('parasite') ? 'rgba(255,255,255,.25)' : 'rgba(0,240,255,.08)'; }
-function dimInk() { return isTheme('minimal') ? '#555555' : isTheme('parasite') ? '#aaaaaa' : '#4a6a86'; }
+function gridStroke() { return isTheme('minimal') ? 'rgba(0,0,0,.08)' : isTheme('parasite') ? 'rgba(255,255,255,.25)' : isTheme('dune') ? 'rgba(255,168,60,.16)' : 'rgba(0,240,255,.08)'; }
+function dimInk() { return isTheme('minimal') ? '#555555' : isTheme('parasite') ? '#aaaaaa' : isTheme('dune') ? '#a68566' : '#4a6a86'; }
 
 function movingAvg(arr, w) {
   const out = [];
@@ -1610,7 +2304,37 @@ function capsOf(name) {
 }
 function activeCaps() { return capsOf(activeName()); }
 function boardUrl(kind, name) { return '/api/v0/boards/' + enc(name) + '/' + kind; }
-function hasCeiling() { return !!(SYS && SYS.power && SYS.power.ceiling_w != null); }
+// Device family comes from the board itself ("nerdqx", "nano3s"); older firmware without it
+// falls back to the Nano-only power-ceiling marker.
+function boardFamily(name) {
+  const b = SYS && SYS.boards ? SYS.boards.find(x => x.name === (name || activeName())) : null;
+  if (b && b.family) return b.family;
+  return (SYS && SYS.power && SYS.power.ceiling_w != null) ? 'nano3s' : 'generic';
+}
+function boardInfo(name) {
+  return SYS && SYS.boards ? (SYS.boards.find(x => x.name === (name || activeName())) || null) : null;
+}
+function hasCeiling() { return boardFamily() === 'nano3s'; }
+const STATIC_PROFILES = [['off','Off'],['quiet','Quiet'],['efficient','Efficient'],['balanced','Balanced'],['max_hash','Max hash'],['target','Target (power / hashrate)']];
+// Profile list per device: the board declares its own (NerdQX); others keep the static Nano/host list.
+function syncProfileOptions() {
+  const sel = $('ownProfile');
+  if (!sel) return;
+  const info = boardInfo();
+  const list = [['off','Off']].concat(info && info.profiles && info.profiles.length
+    ? info.profiles.map(p => [p.id, p.label, p.hint]) : STATIC_PROFILES.slice(1));
+  const key = list.map(p => p[0] + ':' + p[1]).join(',');
+  if (sel.dataset.profileKey === key) return;
+  const cur = sel.value;
+  sel.dataset.profileKey = key;
+  sel.innerHTML = '';
+  for (const [v, label, hint] of list) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = label; if (hint) o.title = hint;
+    sel.appendChild(o);
+  }
+  if (list.some(p => p[0] === cur)) sel.value = cur;
+}
 
 async function loadSystem() {
   try {
@@ -1622,7 +2346,7 @@ async function loadSystem() {
 }
 
 function applySystem() {
-  const on = { power: false, tuning: false, fan: false, curve: false, pool: false, led: true, firmware: false, display: true };
+  const on = { dashboard: true, power: false, tuning: false, fan: false, curve: false, pool: false, led: true, firmware: false, display: true, sound: false, info: true };
   if (SYS) {
     const boards = SYS.boards || [], dev = SYS.device || {};
     const any = f => boards.some(b => b.caps && f(b.caps));
@@ -1633,12 +2357,24 @@ function applySystem() {
     on.pool = true;
     on.led = true;
     on.firmware = !!(SYS.firmware && SYS.firmware.update === 'bundle');
+    on.display = true;
+    on.sound = boardFamily() === 'nano3s';
   }
-  document.querySelectorAll('.menubtn').forEach(b => show(b, !!on[b.dataset.menu]));
-  document.querySelectorAll('.menusheet.show').forEach(m => {
-    const k = m.id.replace('menu-', '');
-    if (!on[k]) closeMenus();
+  document.querySelectorAll('.menubtn').forEach(b => {
+    if (b.dataset.menu) {
+      if (b.dataset.menu === 'dashboard' || b.dataset.menu === 'info') {
+        show(b, true);
+      } else if (b.dataset.menu in on) {
+        show(b, !!on[b.dataset.menu]);
+      }
+    }
   });
+  if (SYS) {
+    document.querySelectorAll('.menusheet.show').forEach(m => {
+      const k = m.id.replace('menu-', '');
+      if (k in on && !on[k]) closeMenus();
+    });
+  }
   show('sysNotice', !SYS);
   if (!SYS) $('sysNotice').textContent = 'Device capability info (/api/v0/system) is unavailable. Showing read-only status; controls are hidden until it responds.';
   const badge = $('modeBadge');
@@ -1691,22 +2427,32 @@ function applyBoardCaps() {
   const contChk = $('ownContinuous');
   if (!tuner) {
     if (pcElem) pcElem.textContent = '';
-    if (contChk) { contChk.checked = false; contChk.disabled = true; }
+    if (contChk) { contChk.checked = false; contChk.disabled = true; syncContinuousUI(); }
   } else {
-    if (contChk) contChk.disabled = false;
+    if (contChk) { contChk.disabled = false; syncContinuousUI(); }
   }
   show('manualSection', manual);
   show('tuningNone', !!SYS && !tuner && !manual);
   const nano = hasCeiling();
-  show('tunePresetRow', nano); show('tunePowerRow', nano);
-  $('tuneFreq').min = nano ? 100 : 50; $('tuneFreq').max = nano ? 500 : 1200;
-  $('tuneVolt').min = nano ? 3300 : 500; $('tuneVolt').max = nano ? 3800 : 1600;
+  show('tunePresetRow', nano); show('tunePowerRow', nano); show('chipOffsetSection', nano);
+  if (nano) renderChipOffsetInputs();
+  const lim = (boardInfo(name) || {}).limits || null;
+  const fr = lim && lim.freq_mhz ? lim.freq_mhz : (nano ? [100, 540] : [50, 1200]);
+  const mv = lim && lim.core_mv ? lim.core_mv : (nano ? [3300, 3912] : [500, 1600]);
+  $('tuneFreq').min = fr[0]; $('tuneFreq').max = fr[1];
+  $('tuneVolt').min = mv[0]; $('tuneVolt').max = mv[1];
+  syncProfileOptions();
   const fan = caps ? caps.fan : 'none';
   show('fanSection', !!SYS && fan && fan !== 'none');
   $('fanNote').textContent = fan === 'harness'
     ? 'Controlled by the device harness: Auto follows the fan curve (and escalates to 100% if a chip runs too hot); Manual holds a fixed duty.'
     : 'Board fan: Auto lets the board regulate temperature; Manual holds a fixed duty.';
   show('curveSection', !!(caps && caps.fan_curve));
+  if ($('curveNote')) {
+    $('curveNote').textContent = nano
+      ? 'Outlet-temp → duty% baseline, used in Auto mode — saved immediately, applied within ~1s'
+      : 'ASIC die temp (58–63 °C BM1370 target) → duty% baseline, used in Auto mode — saved immediately';
+  }
   if (caps && caps.fan_curve && CURVE_FOR !== name) { CURVE_FOR = name; loadCurve(); }
   if (b && nano === false && TUNE_FOR !== name) {
     TUNE_FOR = name;
@@ -1745,6 +2491,14 @@ async function sendJson(method, url, body) {
 // ---- per-board rendering ----
 function activeBoard() {
   return (LAST && LAST.boards) ? (LAST.boards.find(b => b.board_name === activeName()) || null) : null;
+}
+// Empty tuner log: say why the board isn't hashing instead of a generic
+// placeholder. input_v is null on nano3s until Core 1 sends its first STATUS.
+function warmupText(b) {
+  const host = typeof SYS !== 'undefined' && SYS && SYS.mode === 'host';
+  if (b && !host && b.input_v == null) return 'No status from the hash chain. Reboot the miner. If this keeps happening, update the firmware.';
+  if (b && !(b.hashrate_ghs > 0)) return 'Not hashing (0 GH/s). Check the pool settings and connection.';
+  return 'Warming up…';
 }
 function hrText(b) {
   return (b.hashrate_ghs == null) ? 'n/a'
@@ -1805,8 +2559,8 @@ function renderChips(chips, perChip) {
   card.style.display = '';
   const b = activeBoard();
   const caps = activeCaps();
-  const isNano3sTuner = !!(caps && caps.tuner && b && b.model && b.model.indexOf('Nano3s') >= 0);
-  const activeOffsets = isNano3sTuner ? CHIP_OFFSETS : [];
+  const showOffsets = !!(caps && caps.tuner);
+  const activeOffsets = showOffsets ? CHIP_OFFSETS : [];
   const peak = Math.max(...chips.map(c => c.ghs || 0)) || 1;
   let list = chips;
   if (CHIP_FILTER === 'lazy') list = chips.filter(c => (c.ghs || 0) < peak * 0.75);
@@ -1823,7 +2577,7 @@ function renderChips(chips, perChip) {
     const nameRow = mk('div', 'ctname');
     nameRow.appendChild(mk('span', null, 'ASIC ' + idx));
 
-    const rawOff = (activeOffsets && Number.isFinite(idx)) ? activeOffsets[idx] : 0;
+    const rawOff = (c.offset_mhz != null) ? c.offset_mhz : ((activeOffsets && Number.isFinite(idx)) ? activeOffsets[idx] : 0);
     const off = Number.isFinite(+rawOff) ? Math.round(+rawOff) : 0;
     if (off !== 0) {
       const badge = mk('span', 'ctoffset', (off > 0 ? '+' : '') + off + ' MHz');
@@ -1869,18 +2623,150 @@ function renderChips(chips, perChip) {
   root.appendChild(grid);
 }
 
-// Per-chip temperature block map, from /data chips[].temp_c
+function hudThemeMode() {
+  if (document.body.classList.contains('theme-minimal')) return 'minimal';
+  if (document.body.classList.contains('theme-parasite')) return 'parasite';
+  if (document.body.classList.contains('theme-dune')) return 'dune';
+  return 'cyberpunk';
+}
+
+function hudSegColor(idx, total, isHot) {
+  const th = hudThemeMode();
+  if (th === 'parasite') return (isHot || idx >= total - 2) ? '#ff4444' : '#ffffff';
+  if (th === 'dune') return (isHot || idx >= total - 2) ? '#ff311a' : (idx >= total - 4 ? '#ff8c24' : '#34c2ff');
+  if (th === 'minimal') {
+    if (isHot || idx >= total - 1) return '#ff2d55';
+    if (idx >= total - 2) return '#ff9500';
+    return '#0066cc';
+  }
+  if (isHot || idx >= total - 1) return '#ff003c';
+  if (idx >= total - 2) return '#ffb000';
+  return '#00f0ff';
+}
+
+function renderSkewedBar(containerId, ratio, total) {
+  const host = $(containerId);
+  if (!host) return;
+  host.textContent = '';
+  if (ratio == null || !Number.isFinite(ratio)) return;
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const lit = clamped > 0 ? Math.max(1, Math.min(total, Math.round(clamped * total))) : 0;
+  const row = mk('div', 'hud-bar-row');
+  const th = hudThemeMode();
+  for (let i = 0; i < total; i++) {
+    const seg = mk('div', 'hud-bar-seg');
+    if (i < lit) {
+      const col = hudSegColor(i, total, false);
+      seg.style.background = col;
+      if (th === 'cyberpunk') seg.style.boxShadow = '0 0 5px ' + col;
+    }
+    row.appendChild(seg);
+  }
+  host.appendChild(row);
+}
+
+// Per-chip Nexus skewed HUD grid, with live PVT mV / MHz offset badge between C01..C12 and Temp
 function renderChipTemps(chips, perChip) {
   const has = perChip && chips && chips.some(c => typeof c.temp_c === 'number');
+  document.body.classList.toggle('has-chip-temps', !!has);
   show('chipTempSec', has); show('chipTempCard', has);
   if (!has) return;
+
+  const validTemps = chips.map(c => c.temp_c).filter(t => typeof t === 'number' && Number.isFinite(t));
+  const minT = validTemps.length ? Math.min(...validTemps) : 0;
+  const maxT = validTemps.length ? Math.max(...validTemps) : 0;
+  const avgT = validTemps.length ? (validTemps.reduce((a, b) => a + b, 0) / validTemps.length) : 0;
+  const ceiling = 90;
+
+  let pvtVolts = [];
+  if (DETAIL_CACHE && Array.isArray(DETAIL_CACHE.chips)) {
+    pvtVolts = DETAIL_CACHE.chips.map(dc => +dc.volt_mv).filter(v => Number.isFinite(v) && v > 50);
+  }
+  const pvtTxt = pvtVolts.length
+    ? (' · PVT ' + Math.round(Math.min(...pvtVolts)) + '–' + Math.round(Math.max(...pvtVolts)) + ' mV')
+    : '';
+
+  const sumHost = $('chipTempSummary');
+  if (sumHost) {
+    sumHost.textContent = '';
+    const strip = mk('div', 'hud-summary-strip');
+    const badge = mk('div', 'hud-badge-box');
+    badge.append(mk('div', 'hud-badge-num', String(chips.length)), mk('div', 'hud-badge-lbl', 'ASICS'));
+    const right = mk('div', 'hud-summary-right');
+    const metrics = mk('div', 'hud-summary-metrics');
+    metrics.append(
+      mk('span', null, 'SPREAD ' + Math.round(minT) + '°–' + Math.round(maxT) + '°C (Δ' + Math.round(maxT - minT) + '°C)' + pvtTxt),
+      mk('span', null, 'AVG ' + avgT.toFixed(1) + '°C')
+    );
+    if (maxT >= 85) metrics.lastChild.style.color = 'var(--hud-hot)';
+    const track = mk('div', 'hud-stamina-track');
+    const fill = mk('div', 'hud-stamina-fill');
+    const ratio = Math.max(0.08, Math.min(1, maxT / ceiling));
+    fill.style.width = (ratio * 100).toFixed(1) + '%';
+    fill.style.background = maxT >= 85 ? 'var(--hud-hot)' : (ratio >= 0.82 ? 'var(--amber)' : 'var(--cyan)');
+    track.appendChild(fill);
+    right.append(metrics, track);
+    strip.append(badge, right);
+    sumHost.appendChild(strip);
+  }
+
+  const caps = activeCaps();
+  const activeOffsets = (caps && caps.tuner) ? CHIP_OFFSETS : [];
   const grid = $('chipTempGrid');
   grid.textContent = '';
-  chips.forEach(c => {
+  const th = hudThemeMode();
+
+  chips.forEach((c, pos) => {
+    const idx = Number.isFinite(Number(c.index)) ? Number(c.index) : pos;
     const t = c.temp_c;
-    const band = typeof t !== 'number' ? '' : t < 50 ? ' t-cool' : t < 70 ? ' t-normal' : t < 85 ? ' t-warm' : ' t-hot';
+    const isNum = typeof t === 'number' && Number.isFinite(t);
+    const isHot = isNum && t >= 85;
+    const band = !isNum ? '' : t < 50 ? ' t-cool' : t < 70 ? ' t-normal' : t < 85 ? ' t-warm' : ' t-hot';
     const cell = mk('div', 'chip-cell' + band);
-    cell.append(mk('div', 'chip-idx', 'CHIP ' + Number(c.index)), mk('div', 'chip-temp', typeof t === 'number' ? t.toFixed(1) + '°' : '--'));
+
+    let dChip = null;
+    if (DETAIL_CACHE && Array.isArray(DETAIL_CACHE.chips)) {
+      dChip = DETAIL_CACHE.chips.find(dc => Number(dc.chip) === idx || Number(dc.index) === idx) || DETAIL_CACHE.chips[idx];
+    }
+    const rawOff = (c.offset_mhz != null) ? c.offset_mhz : ((activeOffsets && Number.isFinite(idx)) ? activeOffsets[idx] : 0);
+    const off = Number.isFinite(+rawOff) ? Math.round(+rawOff) : 0;
+    const mv = (dChip && dChip.volt_mv != null && Number.isFinite(+dChip.volt_mv) && +dChip.volt_mv > 50) ? Math.round(+dChip.volt_mv) : null;
+
+    let midTxt = '';
+    if (mv != null && off !== 0) midTxt = mv + 'mV ' + (off > 0 ? '+' : '') + off;
+    else if (off !== 0) midTxt = (off > 0 ? '+' : '') + off + 'MHz';
+    else if (mv != null) midTxt = mv + 'mV';
+
+    const hdr = mk('div', 'chip-cell-hdr');
+    hdr.appendChild(mk('span', 'chip-idx', 'C' + String(idx + 1).padStart(2, '0')));
+    if (midTxt) hdr.appendChild(mk('span', 'chip-mid' + (off !== 0 ? ' has-off' : ''), midTxt));
+    hdr.appendChild(mk('span', 'chip-temp', isNum ? Math.round(t) + '°' : '--'));
+    cell.appendChild(hdr);
+    const sub = mk('div', 'chip-cell-sub');
+    const ghs = (typeof c.ghs === 'number' && Number.isFinite(c.ghs)) ? c.ghs : null;
+    const hrTxt = ghs == null ? '—' : (ghs >= 1000 ? (ghs / 1000).toFixed(2) + ' TH/s' : (ghs / 1000).toFixed(2) + ' TH/s');
+    sub.appendChild(mk('span', 'chip-cell-hr', hrTxt));
+    const dh = (typeof c.spd_dh === 'number' && Number.isFinite(c.spd_dh)) ? c.spd_dh : null;
+    if (dh != null) {
+      const dhCls = dh >= 10 ? 'dh-bad' : (dh >= 5 ? 'dh-warn' : 'dh-ok');
+      sub.appendChild(mk('span', 'chip-cell-dh ' + dhCls, 'DH ' + dh.toFixed(1) + '%'));
+    }
+    cell.appendChild(sub);
+
+    const segRow = mk('div', 'hud-seg-row');
+    const segTotal = 6;
+    const ratio = isNum ? Math.max(0.15, Math.min(1, (t - 40) / Math.max(20, ceiling - 40))) : 0;
+    const lit = isNum ? Math.max(1, Math.min(segTotal, Math.round(ratio * segTotal))) : 0;
+    for (let s = 0; s < segTotal; s++) {
+      const seg = mk('div', 'hud-seg');
+      if (s < lit) {
+        const col = hudSegColor(s, segTotal, isHot);
+        seg.style.background = col;
+        if (th === 'cyberpunk') seg.style.boxShadow = '0 0 4px ' + col;
+      }
+      segRow.appendChild(seg);
+    }
+    cell.appendChild(segRow);
     grid.appendChild(cell);
   });
 }
@@ -1888,13 +2774,17 @@ function renderChipTemps(chips, perChip) {
 function renderFans(fans) {
   const root = $('fan');
   root.textContent = '';
-  if (!fans || !fans.length) { root.textContent = '—'; return; }
+  if (!fans || !fans.length) { root.textContent = '—'; renderSkewedBar('fanBar', null, 12); return; }
   const one = (f) => {
     const s = document.createDocumentFragment();
     s.appendChild(document.createTextNode((f.rpm != null ? f.rpm : '—') + ' '));
     s.appendChild(mk('small', null, 'RPM' + (f.percent != null ? ' · ' + f.percent + '%' : '')));
     return s;
   };
+  const maxRpm = Math.max(4500, ...fans.map(f => Number(f.rpm) || 0));
+  const f0 = fans[0];
+  const pctRatio = (f0.percent != null && Number.isFinite(+f0.percent)) ? (+f0.percent / 100) : ((f0.rpm != null) ? (+f0.rpm / maxRpm) : null);
+  renderSkewedBar('fanBar', pctRatio, 12);
   if (fans.length === 1) { if (fans[0].rpm == null) root.textContent = '—'; else root.appendChild(one(fans[0])); return; }
   const list = mk('div', 'fanlist');
   fans.forEach((f, i) => {
@@ -2073,43 +2963,132 @@ function renderFleet(d) {
   $('feff').innerHTML = fx(f.efficiency_jth, 'J/TH', 2);
   $('fboards').textContent = f.boards_online;
   $('fpower').innerHTML = fx(f.total_power_w, 'W', 1);
+  const pCap = (SYS && SYS.power_ceiling_w) ? +SYS.power_ceiling_w : 140;
+  renderSkewedBar('fpowerBar', f.total_power_w != null ? (+f.total_power_w / Math.max(pCap, 1)) : null, 12);
   $('ffan').innerHTML = (f.avg_fan_rpm != null) ? Math.round(f.avg_fan_rpm) + ' <small>RPM</small>' : '—';
+  const fanRef = (d.boards && d.boards[0] && d.boards[0].fans && d.boards[0].fans[0] && d.boards[0].fans[0].percent != null)
+    ? (+d.boards[0].fans[0].percent / 100)
+    : (f.avg_fan_rpm != null ? (+f.avg_fan_rpm / 4500) : null);
+  renderSkewedBar('ffanBar', fanRef, 12);
   $('poolval').textContent = d.pool_url || d.pool_name || '—';
   $('shares').textContent = (d.shares != null) ? d.shares : '—';
   $('diff').textContent = (d.difficulty != null) ? d.difficulty : '—';
   $('bestdiff').textContent = (d.best_diff != null) ? d.best_diff : '—';
+  if ($('sbPoolVal')) $('sbPoolVal').textContent = d.pool_url || d.pool_name || '—';
+  if ($('sbShares')) $('sbShares').textContent = (d.shares != null) ? d.shares : '—';
+  if ($('sbDiff')) $('sbDiff').textContent = (d.difficulty != null) ? d.difficulty : '—';
+  if ($('sbBestDiff')) $('sbBestDiff').textContent = (d.best_diff != null) ? d.best_diff : '—';
+  updateLiveMiningLog(d);
   renderBoardSummaryCards(d.boards);
-  drawFleetChart('fleetChart', d.boards, f.series || []);
-  drawHeroSparkline(f.series || []);
+  if (!document.body.classList.contains('single-board-mode')) {
+    drawFleetChart('fleetChart', d.boards, f.series || []);
+    drawHeroSparkline(f.series || []);
+  }
   checkAlerts(d);
+}
+
+const MLOG_STATE = { init: false, shares: null, best: null, diff: null, lastBeat: 0, lines: [] };
+function pushMiningLog(tag, cls, text) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  MLOG_STATE.lines.push('<div><span class="mlog-ts">[' + ts + ']</span><span class="' + cls + '">' + tag + '</span>' + text + '</div>');
+  if (MLOG_STATE.lines.length > 80) MLOG_STATE.lines.shift();
+  const feed = $('miningLogFeed');
+  if (feed) {
+    feed.innerHTML = MLOG_STATE.lines.join('');
+    feed.scrollTop = feed.scrollHeight;
+  }
+}
+function updateLiveMiningLog(d) {
+  const pool = d.pool_name || d.pool_url || '—';
+  if ($('mlog-pool')) $('mlog-pool').textContent = pool;
+  if ($('mlog-summary')) $('mlog-summary').textContent = 'Shares: ' + (d.shares != null ? d.shares : '—') + ' · Best: ' + (d.best_diff || '—') + ' · Diff: ' + (d.difficulty || '—');
+  const b0 = (d.boards && d.boards[0]) ? d.boards[0] : null;
+  if (!MLOG_STATE.init) {
+    MLOG_STATE.init = true;
+    MLOG_STATE.shares = d.shares;
+    MLOG_STATE.best = d.best_diff;
+    MLOG_STATE.diff = d.difficulty;
+    MLOG_STATE.lastBeat = Date.now();
+    pushMiningLog('INFO', 'mlog-info', 'Connected to ' + pool + (b0 ? (' · ' + (b0.model || b0.board_name) + ' (' + Math.round(b0.freq_mhz || 0) + ' MHz @ ' + (b0.core_v != null ? b0.core_v.toFixed(2) : '—') + 'V)') : ''));
+    if (d.shares != null) pushMiningLog('OK', 'mlog-ok', 'Session shares: ' + d.shares + ' · Best share: ' + (d.best_diff || '—') + ' · Pool diff: ' + (d.difficulty || '—'));
+    return;
+  }
+  if (d.shares != null && MLOG_STATE.shares != null && d.shares > MLOG_STATE.shares) {
+    const delta = d.shares - MLOG_STATE.shares;
+    pushMiningLog('SHARE', 'mlog-ok', 'Accepted +' + delta + ' share' + (delta > 1 ? 's' : '') + ' · total ' + d.shares + ' · diff ' + (d.difficulty || '—'));
+  }
+  if (d.best_diff && MLOG_STATE.best && d.best_diff !== MLOG_STATE.best) {
+    pushMiningLog('BEST', 'mlog-best', 'New best share difficulty: ' + d.best_diff + '!');
+  }
+  if (d.difficulty && MLOG_STATE.diff && d.difficulty !== MLOG_STATE.diff) {
+    pushMiningLog('DIFF', 'mlog-info', 'Pool difficulty adjusted → ' + d.difficulty);
+  }
+  MLOG_STATE.shares = d.shares;
+  MLOG_STATE.best = d.best_diff;
+  MLOG_STATE.diff = d.difficulty;
+  const now = Date.now();
+  if (now - MLOG_STATE.lastBeat >= 30000 && b0) {
+    MLOG_STATE.lastBeat = now;
+    const hr = (b0.hashrate_ghs >= 1000) ? ((+b0.hashrate_ths).toFixed(2) + ' TH/s') : ((+b0.hashrate_ghs || 0).toFixed(0) + ' GH/s');
+    const rpm = (b0.fans && b0.fans[0] && b0.fans[0].rpm != null) ? (Math.round(b0.fans[0].rpm) + ' RPM') : '—';
+    pushMiningLog('STAT', 'mlog-info', hr + ' · ' + (b0.core_w != null ? b0.core_w.toFixed(1) + 'W' : '—') + ' (' + (b0.efficiency_jth != null ? b0.efficiency_jth.toFixed(2) + ' J/TH' : '—') + ') · ASIC ' + (b0.asic_c != null ? b0.asic_c.toFixed(1) + '°C' : '—') + ' · Fan ' + rpm);
+  }
+}
+
+function drawBoardSparkline(series) {
+  const linePath = $('boardSparkLine'), areaPath = $('boardSparkArea');
+  if (!linePath || !areaPath || !Array.isArray(series) || series.length < 2) return;
+  let data = series.map(Number).filter(Number.isFinite);
+  if (data.length < 2) return;
+  const min = Math.min(...data), max = Math.max(...data), range = (max - min) || 1;
+  const w = 600, h = 120, padY = 16;
+  const pts = data.map((v, i) => ({
+    x: (i / (data.length - 1)) * w,
+    y: h - padY - ((v - min) / range) * (h - 2 * padY)
+  }));
+  let dLine = 'M ' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
+    dLine += ' C ' + c1x.toFixed(1) + ' ' + c1y.toFixed(1) + ', ' + c2x.toFixed(1) + ' ' + c2y.toFixed(1) + ', ' + p2.x.toFixed(1) + ' ' + p2.y.toFixed(1);
+  }
+  linePath.setAttribute('d', dLine);
+  areaPath.setAttribute('d', dLine + ' L ' + w + ' ' + h + ' L 0 ' + h + ' Z');
 }
 
 function renderBoard(b) {
   const online = !!b;
-  $('boardhrlabel').textContent = online ? ('Hashrate — ' + (b.board_name || 'board')) : 'Hashrate';
+  $('boardhrlabel').textContent = online ? ('Core Telemetry // ' + (b.board_name || 'board')) : 'Core Telemetry';
   if (!online) { $('hr').innerHTML = '<span class="na">offline</span>'; renderChips(null, false); renderChipTemps(null, false); return; }
   const caps = activeCaps();
-  const perChip = caps ? caps.chip_grid === 'per_chip' : !!(b.chips && b.chips.length);
+  const perChip = (caps && caps.chip_grid === 'per_chip') || !!(b.chips && b.chips.length);
   $('hr').innerHTML = (b.hashrate_ghs == null) ? '<span class="na">n/a</span>'
     : ((b.hashrate_ghs >= 1000) ? (+b.hashrate_ths).toFixed(2) + ' <small>TH/s</small>' : (+b.hashrate_ghs).toFixed(2) + ' <small>GH/s</small>');
   $('freq').innerHTML = (b.freq_mhz != null) ? (+b.freq_mhz).toFixed(0) + ' <small>MHz</small>' : '<span class="na">n/a</span>';
   $('corev').innerHTML = fx(b.core_v, 'V', 3);
   $('corew').innerHTML = fx(b.core_w, 'W');
+  const bCap = (SYS && SYS.power_ceiling_w) ? +SYS.power_ceiling_w : 140;
+  renderSkewedBar('corewBar', b.core_w != null ? (+b.core_w / Math.max(bCap, 1)) : null, 12);
   $('corea').innerHTML = fx(b.core_a, 'A', 2);
   $('inputv').innerHTML = fx(b.input_v, 'V', 2);
   $('eff').innerHTML = fx(b.efficiency_jth, 'J/TH', 2);
   $('asic').innerHTML = fx(b.asic_c, '°C', 1);
   $('vrtemp').innerHTML = fx(b.vr_c, '°C', 1);
+  if ($('tcVr')) $('tcVr').style.display = (b.vr_c != null) ? '' : 'none';
   $('outlet').innerHTML = fx(b.outlet_c, '°C', 1);
   $('vr').innerHTML = fx(b.fail_rate_pct, '%', 2);
   renderFans(b.fans);
   renderChips(b.chips, perChip);
   renderChipTemps(b.chips, perChip);
   $('boardmeta').textContent = (b.model || '—') + (b.serial ? (' · ' + b.serial) : '');
+  drawBoardSparkline(b.series || []);
   drawChart('chart', b.series || [], getBoardColor(b));
 }
 
 function render(d) {
+  const singleBoard = Array.isArray(d.boards) && d.boards.length === 1;
+  document.body.classList.toggle('single-board-mode', singleBoard);
   renderFleet(d);
   renderTabs(d.boards);
   renderBoard(d.boards.find(x => x.board_name === ACTIVE_NAME) || null);
@@ -2132,11 +3111,12 @@ async function pollDetail() {
     }
     const nd = await r.json();
     DETAIL_STATE = 1;
+    const hadDetail = !!DETAIL_CACHE;
     DETAIL_CACHE = nd;
     if (Array.isArray(nd.chip_offset_mhz)) {
       const changed = JSON.stringify(CHIP_OFFSETS) !== JSON.stringify(nd.chip_offset_mhz);
       CHIP_OFFSETS = nd.chip_offset_mhz;
-      if (changed && LAST) render(LAST);
+      if ((changed || !hadDetail || (nd.chips && nd.chips.length)) && LAST) render(LAST);
     } else if (CHIP_OFFSETS.length > 0) {
       CHIP_OFFSETS = [];
       if (LAST) render(LAST);
@@ -2187,7 +3167,7 @@ function syncTunePreset() {
   $('tuneFreq').value = p.freq[0];
   $('tuneVolt').value = p.volt;
   $('tunePowerTarget').value = p.power_target;
-}
+  }
 async function applyTuning() {
   const name = activeName(), caps = activeCaps();
   if (!name || !caps || !safeUrl(caps.manual_tuning)) { setMsg('tuneMsg', 'tuning is not available for this board'); return; }
@@ -2201,7 +3181,7 @@ async function applyTuning() {
     body = { pll_freq_mhz: freq, voltage_mv: volt };
     const pt = $('tunePowerTarget').value;
     if (pt !== '') body.power_target_w = +pt;
-    label = freq.join('/') + 'MHz @ ' + volt + 'mV';
+        label = freq.join('/') + 'MHz @ ' + volt + 'mV';
   } else {
     const f = +$('tuneFreq').value;
     body = { frequency_mhz: f, core_voltage_mv: volt };
@@ -2214,6 +3194,66 @@ async function applyTuning() {
     await sendJson('PATCH', caps.manual_tuning, body);
     setMsg('tuneMsg', 'applied: ' + label + ' ✓', true);
   } catch (e) { setMsg('tuneMsg', 'tuning failed (' + e.message + ')'); }
+}
+
+function renderChipOffsetInputs() {
+  const grid = $('chipOffsetGrid');
+  if (!grid) return;
+  const count = (CHIP_OFFSETS && CHIP_OFFSETS.length > 0) ? CHIP_OFFSETS.length : 12;
+  if (grid.children.length === count) {
+    for (let i = 0; i < count; i++) {
+      const inp = $('chipOffset' + i);
+      if (inp && document.activeElement !== inp) {
+        inp.value = (CHIP_OFFSETS && CHIP_OFFSETS[i] != null) ? CHIP_OFFSETS[i] : 0;
+      }
+    }
+    return;
+  }
+  let html = '';
+  for (let i = 0; i < count; i++) {
+    const val = (CHIP_OFFSETS && CHIP_OFFSETS[i] != null) ? CHIP_OFFSETS[i] : 0;
+    html += '<label style="display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--dim)">'
+      + '<span>C' + i + '</span>'
+      + '<input type="number" id="chipOffset' + i + '" min="-150" max="50" step="1" value="' + val + '" autocomplete="off" style="width:100%">'
+      + '</label>';
+  }
+  grid.innerHTML = html;
+}
+
+function resetChipOffsets() {
+  const grid = $('chipOffsetGrid');
+  if (!grid) return;
+  for (let i = 0; i < grid.children.length; i++) {
+    const inp = $('chipOffset' + i);
+    if (inp) inp.value = 0;
+  }
+  setMsg('chipOffsetMsg', 'reset to 0 (click Apply Chip Offsets to send)');
+}
+
+async function applyChipOffsets() {
+  const name = activeName(), caps = activeCaps();
+  if (!name) { setMsg('chipOffsetMsg', 'no active board'); return; }
+  if (writeBusy('chipOffsetMsg')) return;
+  const grid = $('chipOffsetGrid');
+  const count = grid ? grid.children.length : 12;
+  const offsets = [];
+  for (let i = 0; i < count; i++) {
+    const inp = $('chipOffset' + i);
+    let v = inp ? Math.round(+inp.value || 0) : 0;
+    if (v < -150) v = -150;
+    if (v > 50) v = 50;
+    if (inp) inp.value = v;
+    offsets.push(v);
+  }
+  const url = (caps && safeUrl(caps.tuner)) ? caps.tuner : ('/api/v0/boards/' + encodeURIComponent(name) + '/tuner');
+  setMsg('chipOffsetMsg', 'applying…');
+  lockWrites();
+  try {
+    await sendJson('PATCH', url, { chip_offsets: offsets });
+    setMsg('chipOffsetMsg', 'applied: per-chip MHz offsets ✓ (Manual mode)', true);
+    await pollOwnerTune();
+    setTimeout(pollOwnerTune, 1000);
+  } catch (e) { setMsg('chipOffsetMsg', 'chip offsets failed (' + e.message + ')'); }
 }
 
 // ---- Fan ----
@@ -2249,11 +3289,11 @@ function renderCurveRows() {
       const c = mk('div'); c.style.flex = '1';
       const l = mk('label', null, label); l.style.cssText = 'font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)';
       const inp = document.createElement('input');
-      inp.type = 'number'; inp.className = cls; inp.min = min; inp.max = max; inp.step = step; inp.value = val; inp.style.width = '100%';
+      inp.type = 'number'; inp.className = cls; inp.name = cls; inp.autocomplete = 'off'; inp.min = min; inp.max = max; inp.step = step; inp.value = val; inp.style.width = '100%';
       c.append(l, inp);
       return [c, inp];
     };
-    const [c1, tIn] = cell('Outlet °C', 'curveTemp', 0, 150, 0.5, p.temp_c);
+    const [c1, tIn] = cell(hasCeiling() ? 'Outlet °C' : 'ASIC °C', 'curveTemp', 0, 150, 0.5, p.temp_c);
     const [c2, dIn] = cell('Duty %', 'curveDuty', 0, 100, 1, p.duty_pct);
     tIn.addEventListener('input', () => { CURVE_POINTS[i].temp_c = +tIn.value; drawCurvePreview(); });
     dIn.addEventListener('input', () => { CURVE_POINTS[i].duty_pct = +dIn.value; drawCurvePreview(); });
@@ -2345,6 +3385,29 @@ const restartMiner = () => powerAction('/api/v0/restart', 'restartBtn', 'powerMs
   'Restart the miner process now? Hashing pauses briefly.', 'restarting miner…');
 
 // ---- PSU Overclock & Power Delivery ----
+const NERDQX_PSU_PRESETS = [
+  ['1A', '144 W · 15 A stock fuse (Stock Air — safe default)'],
+  ['2A', '180 W · 15 A stock fuse max'],
+  ['1B', '192 W · 20 A upgraded fuse (Upgraded Air)'],
+  ['4A', '240 W · 20 A upgraded fuse (AiO Liquid)'],
+];
+
+const NANO3S_PSU_PRESETS = [
+  ['stock', 'Standard USB-PD (112W Safe · 80% duty)'],
+  ['aggressive', 'Aggressive PD (130W · Canaan High Match)'],
+  ['custom', 'Mean Well / Custom DC (Overclock Bypass)'],
+];
+
+let PSU_IS_NERDQX = false;
+
+function setPsuSelectOptions(presets) {
+  const sel = $('psuModeSelect');
+  const key = presets.map(p => p[0]).join(',');
+  if (sel.dataset.presetKey === key) return;
+  sel.dataset.presetKey = key;
+  sel.innerHTML = presets.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
+}
+
 async function loadPsuConfig() {
   const name = activeName();
   if (!name) return;
@@ -2359,10 +3422,26 @@ async function loadPsuConfig() {
     show('psuDeliverySec', true);
     show('psuDeliveryCard', true);
 
+    if (d.preset !== undefined) {
+      PSU_IS_NERDQX = true;
+      setPsuSelectOptions(NERDQX_PSU_PRESETS);
+      const vin = d.vin_v != null ? d.vin_v.toFixed(2) + ' V' : 'unknown';
+      PSU_CEILING_W = typeof d.power_budget_w === 'number' ? d.power_budget_w : null;
+      $('psuCurStatus').innerHTML = 'Rail: <strong>' + vin + '</strong> · Active Preset: <strong>' + d.preset + '</strong> · Budget: <strong>' + d.power_budget_w + ' W</strong> (' + d.fuse_max_a + ' A max)';
+      $('psuModeSelect').value = d.preset;
+      show('psuCustomRow', false);
+      show('psuOverclockWarning', d.preset === '1B' || d.preset === '4A');
+      return;
+    }
+
+    PSU_IS_NERDQX = false;
+    setPsuSelectOptions(NANO3S_PSU_PRESETS);
+
     const bus = d.bus_v != null ? d.bus_v.toFixed(1) + ' V' : 'unknown';
     const detected = d.detected_ceiling_w != null ? d.detected_ceiling_w + ' W' : 'none';
     const eff = d.effective_ceiling_w != null ? (typeof d.effective_ceiling_w === 'number' ? d.effective_ceiling_w.toFixed(0) : d.effective_ceiling_w) + ' W' : '112 W';
     const ov = d.override_max_w;
+    PSU_CEILING_W = typeof d.effective_ceiling_w === 'number' ? d.effective_ceiling_w : null;
 
     $('psuCurStatus').innerHTML = 'Rail: <strong>' + bus + '</strong> · Detected PD: <strong>' + detected + '</strong> · Active Ceiling: <strong>' + eff + '</strong>';
 
@@ -2388,6 +3467,11 @@ async function loadPsuConfig() {
 
 function syncPsuMode() {
   const mode = $('psuModeSelect').value;
+  if (PSU_IS_NERDQX) {
+    show('psuCustomRow', false);
+    show('psuOverclockWarning', mode === '1B' || mode === '4A');
+    return;
+  }
   if (mode === 'stock') {
     show('psuCustomRow', false);
     show('psuOverclockWarning', false);
@@ -2404,6 +3488,24 @@ async function applyPsuProfile() {
   const name = activeName();
   if (!name || writeBusy('psuMsg')) return;
   const mode = $('psuModeSelect').value;
+  if (PSU_IS_NERDQX) {
+    const body = { preset: mode };
+    if (mode === '1B' || mode === '4A') {
+      if (!confirm('Enable ' + mode + ' high-power preset? Requires a 20 A upgraded fuse and upgraded cooling.')) return;
+      body.confirm = true;
+    }
+    setMsg('psuMsg', 'Applying PSU preset…');
+    lockWrites();
+    try {
+      await sendJson('PATCH', '/api/v0/boards/' + encodeURIComponent(name) + '/psu', body);
+      setMsg('psuMsg', 'Applied preset ' + mode + ' — active immediately.', true);
+      await loadPsuConfig();
+      setTimeout(() => setMsg('psuMsg', ''), 3000);
+    } catch (e) {
+      setMsg('psuMsg', 'Failed: ' + e.message);
+    }
+    return;
+  }
   let target = null;
   if (mode === 'stock') {
     target = null;
@@ -2486,11 +3588,49 @@ function pt(p) {
   const v = p.voltage_mv != null ? p.voltage_mv : p.core_voltage_mv;
   return { f, v, j: p.j_th != null ? p.j_th : p.efficiency_j_th };
 }
+// ---- Target mode: a power (whole-board W) or hashrate (TH/s) setpoint ----
+let TARGET_AXIS = 'power';
+// Active board power ceiling from the Power Delivery settings (PD contract or
+// Mean Well / custom override); undefined = not fetched yet.
+let PSU_CEILING_W;
+function targetLabel(t) {
+  if (!t || t.value == null) return null;
+  return t.axis === 'hashrate' ? 'target ' + (+t.value).toFixed(2) + ' TH/s' : 'target ' + (+t.value).toFixed(0) + ' W';
+}
+function modeLabel(o) { return targetLabel(o.target) || o.profile || '?'; }
+function setTargetAxis(axis) {
+  TARGET_AXIS = axis === 'hashrate' ? 'hashrate' : 'power';
+  document.querySelectorAll('#ownTargetAxis .segbtn').forEach(b => b.classList.toggle('active', b.dataset.axis === TARGET_AXIS));
+  const inp = $('ownTargetVal'), hash = TARGET_AXIS === 'hashrate';
+  $('ownTargetUnit').textContent = hash ? 'TH/s' : 'W';
+  // Same ranges the daemon accepts (TARGET_POWER_RANGE_W / TARGET_HASHRATE_RANGE_THS).
+  inp.step = hash ? '0.01' : '1';
+  inp.min = hash ? '0.5' : '20';
+  inp.max = hash ? '12' : (PSU_IS_NERDQX ? '240' : '140');
+  inp.placeholder = hash ? 'e.g. 6.0' : 'e.g. 115';
+  $('ownTargetNote').textContent = hash
+    ? 'Reaches the hashrate, then trims core voltage for the best J/TH while holding it.'
+    : 'Climbs to the most hashrate that fits in this whole-board power, trimming voltage to make room.'
+      + (PSU_CEILING_W != null
+        ? ' The 5-minute average holds 1–3 % under the value. Power ceiling ' + PSU_CEILING_W.toFixed(0)
+          + ' W (from Power Delivery); a higher target runs at the ceiling.'
+        : '');
+}
+function syncTargetMode() {
+  const isTarget = $('ownProfile').value === 'target';
+  $('ownTargetRows').style.display = isTarget ? '' : 'none';
+  if (isTarget) setTargetAxis(TARGET_AXIS);
+  if (isTarget && PSU_CEILING_W === undefined) {
+    PSU_CEILING_W = null; // fetch once
+    loadPsuConfig().then(() => setTargetAxis(TARGET_AXIS));
+  }
+}
+
 function renderOwnerTune(o) {
   LAST_OWNER_STATUS = o;
   let ownTxt = 'tuner off';
   if (o.enabled) {
-    ownTxt = (o.profile || '?') + ' / ' + (o.phase || '?');
+    ownTxt = modeLabel(o) + ' / ' + (o.phase || '?');
     if (o.per_chip && o.per_chip.phase) ownTxt += ' · per-chip ' + o.per_chip.phase;
     if (o.fan_duty_percent != null) ownTxt += ' · fan ' + o.fan_duty_percent + '%';
     if (o.continuous_ceiling_w != null) ownTxt += ' · cap ' + (+o.continuous_ceiling_w).toFixed(0) + ' W';
@@ -2499,10 +3639,18 @@ function renderOwnerTune(o) {
   }
   $('ownCur').textContent = 'Current: ' + ownTxt;
   if (!OWN_SYNCED) {
-    $('ownProfile').value = o.enabled ? (o.profile || 'off') : 'off';
+    if (o.enabled && o.target) {
+      $('ownProfile').value = 'target';
+      TARGET_AXIS = o.target.axis;
+      $('ownTargetVal').value = o.target.value;
+    } else {
+      $('ownProfile').value = o.enabled ? (o.profile || 'off') : 'off';
+    }
     $('ownContinuous').checked = !!o.continuous;
+    syncContinuousUI();
     OWN_SYNCED = true;
   }
+  syncTargetMode();
   const best = $('atbest'), list = $('atlist'), st = $('at-phase-label'), pcElem = $('at-per-chip');
   if (pcElem) {
     if (o.per_chip) {
@@ -2522,7 +3670,16 @@ function renderOwnerTune(o) {
     if (pcElem) pcElem.textContent = 'Per-chip: off';
     return;
   }
-  const parts = [(o.profile || '?') + ' / ' + (o.phase || '?')];
+  const parts = [modeLabel(o) + ' / ' + (o.phase || '?')];
+  if (o.target && o.target.value != null) {
+    const hash = o.target.axis === 'hashrate';
+    // Same readings the tuner judges against: board hashrate / INA226 watts.
+    const ab = activeBoard(), cur = ab ? (hash ? ab.hashrate_ths : ab.core_w) : null;
+    if (cur != null) {
+      const d = cur - o.target.value;
+      parts.push('Δ ' + (d >= 0 ? '+' : '') + (hash ? d.toFixed(2) + ' TH/s' : d.toFixed(0) + ' W') + ' (±2%)');
+    }
+  }
   if (o.fan_duty_percent != null || o.fan_target_c != null) {
     parts.push('fan ' + (o.fan_duty_percent != null ? o.fan_duty_percent + '%' : '—') + ' → ' + (o.fan_target_c != null ? (+o.fan_target_c).toFixed(0) + '°C' : '—'));
   }
@@ -2538,7 +3695,7 @@ function renderOwnerTune(o) {
   if (list) {
     list.textContent = '';
     const ev = (o.events || o.log || []).slice().reverse();
-    if (!ev.length) { list.textContent = 'Warming up…'; return; }
+    if (!ev.length) { list.textContent = warmupText(activeBoard()); return; }
     for (const e of ev) {
       const row = mk('div', 'entry');
       row.append(mk('b', null, e.t_secs_ago != null ? '[-' + fmtAgo(e.t_secs_ago) + ']' : '[log]'), ' ');
@@ -2572,7 +3729,35 @@ async function applyOwner() {
   if (!caps || !safeUrl(caps.tuner)) { setMsg('ownMsg', 'tuner not available for this board'); return; }
   if (writeBusy('ownMsg')) return;
   const sel = $('ownProfile'), v = sel.value, label = sel.options[sel.selectedIndex].textContent;
-  const curProfile = (LAST_OWNER_STATUS && LAST_OWNER_STATUS.enabled) ? (LAST_OWNER_STATUS.profile || 'off') : 'off';
+
+  if (v === 'target') {
+    const val = parseFloat($('ownTargetVal').value), inp = $('ownTargetVal');
+    if (!isFinite(val) || val < +inp.min || val > +inp.max) {
+      setMsg('ownMsg', 'Enter a target between ' + inp.min + ' and ' + inp.max);
+      return;
+    }
+    const target = { axis: TARGET_AXIS, value: val }, tl = targetLabel(target);
+    const cur = LAST_OWNER_STATUS && LAST_OWNER_STATUS.enabled && LAST_OWNER_STATUS.target;
+    const cont = $('ownContinuous').checked;
+    const contChanged = cont !== !!(LAST_OWNER_STATUS && LAST_OWNER_STATUS.continuous);
+    const sameTarget = !!cur && cur.axis === target.axis && +cur.value === val;
+    if (sameTarget && !contChanged) { setMsg('ownMsg', 'No changes to apply'); return; }
+    // Only a new target restarts the search; temp/continuous alone are sent without it.
+    if (!sameTarget && !confirm('Switch the auto tuner to ' + tl + '? This restarts the tuning search.')) return;
+    const body = { board_name: name, continuous: cont };
+    if (!sameTarget) body.target = target;
+    setMsg('ownMsg', 'Sending…');
+    lockWrites();
+    try {
+      await sendJson('PATCH', caps.tuner, body);
+      setMsg('ownMsg', 'Queued: ' + tl + ' (applies within ~1 s)', true);
+      setTimeout(pollOwnerTune, 2500);
+    } catch (e) { setMsg('ownMsg', 'Failed: ' + e.message); }
+    return;
+  }
+
+  const curProfile = (LAST_OWNER_STATUS && LAST_OWNER_STATUS.enabled)
+    ? (LAST_OWNER_STATUS.target ? 'target' : (LAST_OWNER_STATUS.profile || 'off')) : 'off';
   const curContinuous = !!(LAST_OWNER_STATUS && LAST_OWNER_STATUS.continuous);
   const newContinuous = $('ownContinuous').checked;
     const profileChanged = (v !== curProfile);
@@ -2600,6 +3785,7 @@ async function applyOwner() {
         await pollOwnerTune();
         if (!USER_EDITING_CONTINUOUS && LAST_OWNER_STATUS) {
           $('ownContinuous').checked = !!LAST_OWNER_STATUS.continuous;
+          syncContinuousUI();
         }
       }, 2500);
     } catch (e) { setMsg('ownMsg', 'Failed: ' + e.message); }
@@ -2614,8 +3800,7 @@ async function applyOwner() {
     profile: enabled ? v : null,
     board_name: name
   };
-    if (enabled) {
-    body.per_chip = true; // Profiles inherently include per-chip tuning
+  if (enabled) {
     body.continuous = newContinuous;
   }
 
@@ -2631,22 +3816,39 @@ async function applyOwner() {
 }
 
 // ---- Menus ----
+function syncContinuousUI() {
+  const el = $('ownContinuous'), st = $('ownContinuousState');
+  if (!el || !st) return;
+  const on = !!el.checked;
+  st.textContent = on ? 'ON' : 'OFF';
+  st.classList.toggle('on', on);
+}
 function closeMenus() {
+  if (soundPollTimer) { clearInterval(soundPollTimer); soundPollTimer = null; }
   document.querySelectorAll('.menusheet.show').forEach(m => m.classList.remove('show'));
   document.querySelectorAll('.menubtn.on').forEach(b => b.classList.remove('on'));
+  const dashBtn = document.querySelector('.menubtn[data-menu="dashboard"]');
+  if (dashBtn) dashBtn.classList.add('on');
   if (location.hash) {
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
   }
 }
 function openMenu(key) {
+  if (key === 'dashboard') {
+    closeMenus();
+    return;
+  }
   const m = document.getElementById('menu-' + key);
   if (!m) return;
   closeMenus();
+  const dashBtn = document.querySelector('.menubtn[data-menu="dashboard"]');
+  if (dashBtn) dashBtn.classList.remove('on');
   m.classList.add('show');
   const b = document.querySelector('.menubtn[data-menu="' + key + '"]');
   if (b) b.classList.add('on');
   if (key === 'power') loadPsuConfig();
   if (key === 'tuning') {
+    if (PSU_CEILING_W === undefined) loadPsuConfig();
     renderModalBoardTabs('tuneBoardTabs');
     applyBoardCaps();
     pollOwnerTune();
@@ -2655,16 +3857,30 @@ function openMenu(key) {
     renderModalBoardTabs('fanBoardTabs');
     applyBoardCaps();
   }
+  if (key === 'sound' && boardFamily() === 'nano3s') {
+    pollSoundStatus();
+    if (!soundPollTimer) soundPollTimer = setInterval(pollSoundStatus, 1000);
+  }
 }
 function openFromHash() {
-  if (location.hash === '#pool') {
-    openMenu('pool');
+  const h = location.hash.replace(/^#/, '');
+  if (['power', 'tuning', 'fan', 'curve', 'pool', 'display'].includes(h) || (h === 'sound' && boardFamily() === 'nano3s')) {
+    openMenu(h === 'curve' ? 'fan' : h);
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
   }
 }
 
 // ---- wiring ----
-document.querySelectorAll('.menubtn').forEach(b => b.addEventListener('click', () => openMenu(b.dataset.menu)));
+document.querySelectorAll('.menubtn').forEach(b => b.addEventListener('click', (e) => {
+  if (b.dataset.menu === 'dashboard') {
+    e.preventDefault();
+    closeMenus();
+    return;
+  }
+  if (b.dataset.menu && document.getElementById('menu-' + b.dataset.menu)) {
+    openMenu(b.dataset.menu);
+  }
+}));
 document.querySelectorAll('.menusheet').forEach(m => m.addEventListener('click', e => {
   if (e.target === m || (e.target.dataset && e.target.dataset.close)) closeMenus();
 }));
@@ -2672,6 +3888,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus()
 window.addEventListener('hashchange', openFromHash);
 $('tunePreset').addEventListener('change', syncTunePreset);
 $('tuneApply').addEventListener('click', applyTuning);
+$('chipOffsetApply').addEventListener('click', applyChipOffsets);
+$('chipOffsetReset').addEventListener('click', resetChipOffsets);
 $('fanMode').addEventListener('change', syncFanMode);
 $('fanApply').addEventListener('click', applyFan);
 $('curveAddPoint').addEventListener('click', addCurvePoint);
@@ -2684,7 +3902,24 @@ $('psuApplyBtn').addEventListener('click', applyPsuProfile);
 $('poolSave').addEventListener('click', savePool);
 $('poolReboot').addEventListener('click', poolApplyNow);
 $('ownApply').addEventListener('click', applyOwner);
-$('ownContinuous').addEventListener('change', () => { USER_EDITING_CONTINUOUS = true; });
+$('ownProfile').addEventListener('change', syncTargetMode);
+document.querySelectorAll('#ownTargetAxis .segbtn').forEach(b => b.addEventListener('click', () => setTargetAxis(b.dataset.axis)));
+$('ownContinuous').addEventListener('change', () => {
+  USER_EDITING_CONTINUOUS = true;
+  syncContinuousUI();
+});
+const contRow = $('ownContinuousRow');
+if (contRow) {
+  contRow.addEventListener('click', (e) => {
+    if (e.target.closest('label') || e.target.closest('input')) return;
+    const chk = $('ownContinuous');
+    if (chk && !chk.disabled) {
+      chk.checked = !chk.checked;
+      USER_EDITING_CONTINUOUS = true;
+      syncContinuousUI();
+    }
+  });
+}
 $('chipFilterBtns').querySelectorAll('.cfilterbtn').forEach(b => {
   b.addEventListener('click', () => {
     $('chipFilterBtns').querySelectorAll('.cfilterbtn').forEach(x => x.classList.remove('active'));
@@ -2696,16 +3931,102 @@ $('chipFilterBtns').querySelectorAll('.cfilterbtn').forEach(b => {
 
 const themeSel = $('uitheme');
 themeSel.value = themeNow();
-themeSel.addEventListener('change', () => {
-  const t = THEMES.indexOf(themeSel.value) >= 0 ? themeSel.value : 'cyberpunk';
+let LAST_THEME_PUSH_MS = 0;
+function applyThemeSelection(t, pushToUnit) {
+  if (THEMES.indexOf(t) < 0) t = 'cyberpunk';
+  themeSel.value = t;
   try { localStorage.setItem('mujina-theme', t); } catch (e) { /* storage blocked */ }
   document.body.className = 'theme-' + t;
   if (LAST) render(LAST);
+  if (pushToUnit) {
+    LAST_THEME_PUSH_MS = Date.now();
+    fetch('/api/v0/display', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: t })
+    }).catch(() => {});
+  }
+}
+themeSel.addEventListener('change', () => applyThemeSelection(themeSel.value, true));
+async function loadDisplayTheme() {
+  try {
+    const r = await fetch('/api/v0/display');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d && d.theme && Date.now() - LAST_THEME_PUSH_MS > 3000 && d.theme !== themeNow()) {
+      applyThemeSelection(d.theme, false);
+    }
+  } catch (e) {}
+}
+loadDisplayTheme();
+setInterval(loadDisplayTheme, 8000);
+
+// ---- Sound & Chimes ----
+let soundPollTimer = null;
+async function pollSoundStatus() {
+  try {
+    const r = await fetch('/api/v0/sound');
+    if (r.ok) {
+      const d = await r.json();
+      const el = $('soundNowPlaying');
+      if (el) {
+        if (d.playing) {
+          el.textContent = 'Playing: ' + d.playing.toUpperCase();
+          el.style.color = 'var(--mag)';
+        } else {
+          el.textContent = 'Idle (Silent)';
+          el.style.color = 'var(--cyan)';
+        }
+      }
+    }
+  } catch (e) {}
+}
+
+async function playSoundTune(tune) {
+  setMsg('soundMsg', 'Playing ' + tune + '…', true);
+  try {
+    const r = await fetch('/api/v0/sound/play', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tune: tune })
+    });
+    if (!r.ok) {
+      const err = await r.text();
+      throw new Error(err || ('HTTP ' + r.status));
+    }
+    const d = await r.json();
+    setMsg('soundMsg', d.message || ('Playing ' + tune), true);
+    pollSoundStatus();
+  } catch (e) {
+    setMsg('soundMsg', 'Playback failed: ' + e.message);
+  }
+}
+
+async function stopSound() {
+  try {
+    const r = await fetch('/api/v0/sound/stop', { method: 'POST' });
+    if (r.ok) {
+      setMsg('soundMsg', 'Sound stopped ✓', true);
+      pollSoundStatus();
+    }
+  } catch (e) {
+    setMsg('soundMsg', 'Stop failed: ' + e.message);
+  }
+}
+
+const sStop = $('soundStopBtn');
+if (sStop) sStop.addEventListener('click', stopSound);
+document.querySelectorAll('.sound-play-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tune = btn.dataset.tune;
+    if (tune) playSoundTune(tune);
+  });
 });
 
 loadPool();
 applySystem();
-if (location.hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+openFromHash();
+syncContinuousUI();
 tick(); setInterval(tick, 2000);
 setInterval(pollOwnerTune, 5000);
 </script>
