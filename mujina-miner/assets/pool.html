@@ -484,7 +484,7 @@ function render() {
       '<div class="row"><label>Pool URL</label><input type="text" data-k="url" value="' + esc(p.url) + '" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off"></div>' +
       '<div class="row"><label>Worker</label><input type="text" data-k="user" value="' + esc(p.user) + '" autocomplete="off"></div>' +
       '<div class="row"><label>Password <small>(blank keeps the stored one)</small></label><input type="password" data-k="password" placeholder="' + (p.password_set ? 'unchanged (set)' : 'none set') + '" autocomplete="new-password"></div>' +
-      '<div class="row"><label>Weight <small>(0% = failover backup · slider, wheel, or type %)</small></label><div class="weight"><input type="range" min="0" max="100" step="1" value="' + p.weight + '"><input type="number" class="weight-num" min="0" max="100" step="1" value="' + p.weight + '" style="width:62px;text-align:right;font-weight:700;padding:4px 6px"><span style="color:var(--dim);font-weight:700">%</span></div></div>' +
+      '<div class="row"><label>Weight <small>(0% = failover backup · slider, wheel, or type %)</small></label><div class="weight"><input type="range" min="0" max="100" step="1" value="' + p.weight + '"><input type="number" inputmode="numeric" pattern="[0-9]*" class="weight-num" min="0" max="100" step="1" value="' + p.weight + '" style="width:62px;text-align:right;font-weight:700;padding:4px 6px"><span style="color:var(--dim);font-weight:700">%</span></div></div>' +
       '<div class="live">' +
         '<div><span>Difficulty</span>' + (p.difficulty == null ? '—' : p.difficulty) + '</div>' +
         '<div><span>Accepted</span>' + (p.accepted || 0) + '</div>' +
