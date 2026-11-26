@@ -1876,6 +1876,7 @@
     <div id="poolList" style="display:flex;flex-direction:column;gap:12px"></div>
     <div class="pacts" style="margin-top:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button type="button" class="btn" id="poolAdd">+ Add Pool</button>
+      <button type="button" class="btn" id="poolEven">Split Evenly</button>
       <button type="button" class="btn pri wbtn" id="poolSave" style="flex:1">Save &amp; Apply</button>
       <span id="poolWeightSum" style="font-size:12px;color:var(--dim);margin-left:auto">weights 100 / 100</span>
       <button class="btn" id="poolReboot" data-apply="restart" style="display:none;border-color:var(--mag);color:var(--mag)">Restart now</button>
@@ -3835,6 +3836,8 @@ function mpPaintSum() {
   if (el) { el.textContent = 'weights ' + n + ' / 100'; el.style.color = n === 100 ? 'var(--green)' : 'var(--mag)'; }
   const addBtn = $('poolAdd');
   if (addBtn) addBtn.disabled = mpPools.length >= 4;
+  const evenBtn = $('poolEven');
+  if (evenBtn) evenBtn.disabled = mpPools.length <= 1;
 }
 function mpSyncWeightsUI() {
   const cards = document.querySelectorAll('#poolList > .card');
@@ -3842,27 +3845,25 @@ function mpSyncWeightsUI() {
     const p = mpPools[j];
     if (!p) return;
     const rng = card.querySelector('.mp-weight-range');
-    const pct = card.querySelector('.mp-weight-pct');
+    const num = card.querySelector('.mp-weight-num');
     if (rng && Number(rng.value) !== p.weight) rng.value = p.weight;
-    if (pct) pct.textContent = p.weight + '%';
+    if (num && document.activeElement !== num && Number(num.value) !== p.weight) num.value = p.weight;
   });
   mpPaintSum();
 }
 function mpSetWeight(i, val) {
   let v = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
-  const others = mpPools.map((_, j) => j).filter(j => j !== i);
-  if (!others.length) v = 100;
+  if (mpPools.length <= 1) v = 100;
   mpPools[i].weight = v;
-  const rest = 100 - v;
-  const prev = others.reduce((s, j) => s + (Number(mpPools[j].weight) || 0), 0);
-  let assigned = 0;
-  others.forEach((j, n) => {
-    let share = (n + 1 === others.length) ? (rest - assigned)
-      : (prev === 0 ? Math.floor(rest / others.length) : Math.floor((mpPools[j].weight / prev) * rest));
-    share = Math.max(0, share);
-    mpPools[j].weight = share;
-    assigned += share;
-  });
+  mpSyncWeightsUI();
+}
+function mpSplitEven() {
+  const n = mpPools.length;
+  if (!n) return;
+  mpEditing = true;
+  const base = Math.floor(100 / n);
+  let rem = 100 - base * n;
+  mpPools.forEach(p => { p.weight = base + (rem > 0 ? 1 : 0); if (rem > 0) rem--; });
   mpSyncWeightsUI();
 }
 function mpRender() {
@@ -3886,7 +3887,7 @@ function mpRender() {
       '<div class="prow"><label>Pool URL</label><input type="text" data-k="url" value="' + mpEsc(p.url) + '" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
       '<div class="prow"><label>Worker <small>(usually address.workername)</small></label><input type="text" data-k="user" value="' + mpEsc(p.user) + '" placeholder="bc1q....worker1" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
       '<div class="prow"><label>Password <small>(blank keeps current; most pools ignore it)</small></label><input type="password" data-k="password" placeholder="' + (p.password_set ? 'unchanged (set)' : 'unchanged') + '" autocomplete="new-password"></div>' +
-      '<div class="prow"><label>Weight <small>(0% = failover backup · drag or scroll wheel)</small></label><div style="display:flex;align-items:center;gap:10px"><input type="range" class="mp-weight-range" min="0" max="100" step="1" value="' + p.weight + '" style="flex:1"><span class="mp-weight-pct" style="min-width:40px;text-align:right;font-weight:700;color:var(--cyan)">' + p.weight + '%</span></div></div>' +
+      '<div class="prow"><label>Weight <small>(0% = failover backup · slider, wheel, or type %)</small></label><div style="display:flex;align-items:center;gap:8px"><input type="range" class="mp-weight-range" min="0" max="100" step="1" value="' + p.weight + '" style="flex:1"><input type="number" class="mp-weight-num" min="0" max="100" step="1" value="' + p.weight + '" style="width:62px;text-align:right;font-weight:700;color:var(--cyan);padding:4px 6px"><span style="font-weight:700;color:var(--dim)">%</span></div></div>' +
       '<div class="mp-stats" style="display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--dim);margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">' +
         '<span>Diff: <b style="color:var(--ink)">' + (p.difficulty == null ? '—' : p.difficulty) + '</b></span>' +
         '<span>Acc: <b style="color:var(--green)">' + (p.accepted || 0) + '</b></span>' +
@@ -3917,7 +3918,10 @@ function mpRender() {
     card.querySelector('[data-k="user"]').addEventListener('input', e => { mpEditing = true; mpPools[i].user = e.target.value; });
     passInp.addEventListener('input', e => { mpEditing = true; mpPools[i].password = e.target.value; });
     const rng = card.querySelector('.mp-weight-range');
+    const num = card.querySelector('.mp-weight-num');
     rng.addEventListener('input', e => { mpEditing = true; mpSetWeight(i, e.target.value); });
+    num.addEventListener('input', e => { mpEditing = true; mpSetWeight(i, e.target.value); });
+    num.addEventListener('blur', () => { num.value = mpPools[i].weight; });
     rng.addEventListener('wheel', e => {
       if (mpPools.length <= 1) return;
       e.preventDefault();
@@ -4018,6 +4022,7 @@ if ($('poolAdd')) $('poolAdd').addEventListener('click', () => {
   if (mpPools.length === 1) mpPools[0].weight = 100;
   mpRender();
 });
+if ($('poolEven')) $('poolEven').addEventListener('click', mpSplitEven);
 async function poolApplyNow() {
   const how = $('poolReboot').dataset.apply;
   if (how === 'reboot') await powerAction('/api/v0/reboot', 'poolReboot', 'poolMsg', 'Reboot the device now to apply the new pool settings? Mining will stop for a couple of minutes.', 'rebooting — device will be unreachable shortly…');

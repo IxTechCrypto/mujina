@@ -112,10 +112,11 @@
   .row:last-of-type { margin-bottom: 0; }
   .row label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
   .row label small { text-transform: none; letter-spacing: 0; }
-  .row input[type=text], .row input[type=password], .row select {
+  .row input[type=text], .row input[type=password], .row input[type=number], .row select {
     background: var(--panel2); color: var(--ink); border: 1px solid var(--line);
     border-radius: 4px; padding: 10px 12px; font: inherit; font-size: 13px;
   }
+  .row input.weight-num { color: var(--cyan); }
   .row input:focus { outline: none; border-color: var(--cyan); }
 
   .btn {
@@ -384,6 +385,7 @@
   <div id="poolList"></div>
   <div class="actions">
     <button class="btn" id="addPool" type="button">Add pool</button>
+    <button class="btn" id="splitEven" type="button">Split evenly</button>
     <button class="btn pri" id="savePools" type="button">Save and apply</button>
     <span class="sum" id="weightSum">weights 0 / 100</span>
   </div>
@@ -433,6 +435,7 @@ function paintSum() {
   el.textContent = 'weights ' + n + ' / 100';
   el.className = n === 100 ? 'sum ok' : 'sum bad';
   $('addPool').disabled = pools.length >= 4;
+  $('splitEven').disabled = pools.length <= 1;
 }
 
 function syncWeightsUI() {
@@ -440,30 +443,27 @@ function syncWeightsUI() {
     const p = pools[j];
     if (!p) return;
     const rng = card.querySelector('input[type=range]');
-    const out = card.querySelector('output');
+    const num = card.querySelector('.weight-num');
     if (rng && Number(rng.value) !== p.weight) rng.value = p.weight;
-    if (out) out.textContent = p.weight + '%';
+    if (num && document.activeElement !== num && Number(num.value) !== p.weight) num.value = p.weight;
   });
   paintSum();
 }
 
 function setWeight(i, value) {
   let v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
-  const others = pools.map((_, j) => j).filter(j => j !== i);
-  if (!others.length) v = 100;
+  if (pools.length <= 1) v = 100;
   pools[i].weight = v;
-  const rest = 100 - v;
-  const prev = others.reduce((s, j) => s + (Number(pools[j].weight) || 0), 0);
-  let assigned = 0;
-  others.forEach((j, n) => {
-    let share;
-    if (n + 1 === others.length) share = rest - assigned;
-    else if (prev === 0) share = Math.floor(rest / others.length);
-    else share = Math.floor((pools[j].weight / prev) * rest);
-    share = Math.max(0, share);
-    pools[j].weight = share;
-    assigned += share;
-  });
+  syncWeightsUI();
+}
+
+function splitEven() {
+  const n = pools.length;
+  if (!n) return;
+  editing = true;
+  const base = Math.floor(100 / n);
+  let rem = 100 - base * n;
+  pools.forEach(p => { p.weight = base + (rem > 0 ? 1 : 0); if (rem > 0) rem--; });
   syncWeightsUI();
 }
 
@@ -484,7 +484,7 @@ function render() {
       '<div class="row"><label>Pool URL</label><input type="text" data-k="url" value="' + esc(p.url) + '" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off"></div>' +
       '<div class="row"><label>Worker</label><input type="text" data-k="user" value="' + esc(p.user) + '" autocomplete="off"></div>' +
       '<div class="row"><label>Password <small>(blank keeps the stored one)</small></label><input type="password" data-k="password" placeholder="' + (p.password_set ? 'unchanged (set)' : 'none set') + '" autocomplete="new-password"></div>' +
-      '<div class="row"><label>Weight</label><div class="weight"><input type="range" min="0" max="100" step="1" value="' + p.weight + '"><output>' + p.weight + '%</output></div></div>' +
+      '<div class="row"><label>Weight <small>(0% = failover backup · slider, wheel, or type %)</small></label><div class="weight"><input type="range" min="0" max="100" step="1" value="' + p.weight + '"><input type="number" class="weight-num" min="0" max="100" step="1" value="' + p.weight + '" style="width:62px;text-align:right;font-weight:700;padding:4px 6px"><span style="color:var(--dim);font-weight:700">%</span></div></div>' +
       '<div class="live">' +
         '<div><span>Difficulty</span>' + (p.difficulty == null ? '—' : p.difficulty) + '</div>' +
         '<div><span>Accepted</span>' + (p.accepted || 0) + '</div>' +
@@ -517,7 +517,10 @@ function render() {
     card.querySelector('[data-k="user"]').addEventListener('input', e => { editing = true; pools[i].user = e.target.value; });
     passInp.addEventListener('input', e => { editing = true; pools[i].password = e.target.value; });
     const rng = card.querySelector('input[type=range]');
+    const num = card.querySelector('.weight-num');
     rng.addEventListener('input', e => { editing = true; setWeight(i, e.target.value); });
+    num.addEventListener('input', e => { editing = true; setWeight(i, e.target.value); });
+    num.addEventListener('blur', () => { num.value = pools[i].weight; });
     rng.addEventListener('wheel', e => {
       if (pools.length <= 1) return;
       e.preventDefault();
@@ -656,6 +659,7 @@ $('addPool').addEventListener('click', () => {
   if (pools.length === 1) pools[0].weight = 100;
   render();
 });
+$('splitEven').addEventListener('click', splitEven);
 $('savePools').addEventListener('click', savePools);
 loadPools(true);
 setInterval(() => loadPools(false), 5000);
