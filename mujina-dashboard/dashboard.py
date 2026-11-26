@@ -503,6 +503,22 @@ def read_state():
         "series": fleet_series,
     }
 
+    sources_raw = m.get("sources") or []
+    pools_out = [
+        {
+            "name": s.get("name"),
+            "url": s.get("url"),
+            "weight": s.get("weight", 0),
+            "connected": bool(s.get("connected", False)),
+            "difficulty": fmt_diff(s.get("difficulty")),
+            "accepted": s.get("accepted", 0),
+            "rejected": s.get("rejected", 0),
+            "hashrate_10m_ghs": round((s.get("hashrate_10m") or 0) / 1e9, 2),
+            "hashrate_1h_ghs": round((s.get("hashrate_1h") or 0) / 1e9, 2),
+        }
+        for s in sources_raw
+    ]
+
     return {
         "ok": True,
         "boards": boards_out,
@@ -517,6 +533,7 @@ def read_state():
         "pool_name": (src or {}).get("name"),
         "pool_url": (src or {}).get("url"),
         "difficulty": fmt_diff((src or {}).get("difficulty")),
+        "pools": pools_out,
     }
 
 

@@ -205,6 +205,37 @@
     .freq .val { color: var(--mag); text-shadow: 0 0 10px rgba(255,46,151,.5); }
     .pool::before { background: var(--lime); box-shadow: 0 0 10px var(--lime); }
     .pool .val { color: var(--lime); text-shadow: 0 0 10px rgba(200,255,0,.4); font-size: 15px; word-break: break-all; line-height: 1.35; }
+    .pool-list { display: flex; flex-direction: column; gap: 6px; }
+    .pool-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 6px 9px; border-radius: 4px;
+      background: rgba(200, 255, 0, .04); border: 1px solid rgba(200, 255, 0, .18);
+    }
+    .pool-item-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+    .pool-item-url {
+      font-size: 13px; color: var(--lime); text-shadow: 0 0 8px rgba(200,255,0,.35);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .pool-item-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .pool-item-stats { font-size: 11px; color: var(--dim); font-family: 'Share Tech Mono', monospace; white-space: nowrap; }
+    .pool-item-weight {
+      font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 11px;
+      padding: 2px 7px; border-radius: 3px; border: 1px solid var(--lime); color: var(--lime);
+      background: rgba(200, 255, 0, .10); white-space: nowrap;
+    }
+    .pool-item-weight.backup { border-color: var(--amber); color: var(--amber); background: rgba(255, 176, 0, .10); }
+    .pool-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--amber); }
+    .pool-dot.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    body.theme-minimal .pool-item { background: rgba(255,255,255,.55); border-color: rgba(0,102,204,.2); }
+    body.theme-minimal .pool-item-url { color: #0066cc; text-shadow: none; }
+    body.theme-minimal .pool-item-weight { border-color: #0066cc; color: #0066cc; background: rgba(0,102,204,.08); }
+    body.theme-minimal .pool-item-weight.backup { border-color: #ff9500; color: #b45309; background: rgba(255,149,0,.1); }
+    body.theme-parasite .pool-item { background: #000; border-color: #888; border-radius: 0; }
+    body.theme-parasite .pool-item-url, body.theme-parasite .pool-item-weight { color: #fff; border-color: #fff; background: #000; text-shadow: none; border-radius: 0; }
+    body.theme-dune .pool-item { background: rgba(28, 14, 7, 0.72); border-color: rgba(255, 168, 60, 0.28); }
+    body.theme-dune .pool-item-url { color: #ffd070; text-shadow: 0 0 10px rgba(255, 140, 36, 0.35); }
+    body.theme-dune .pool-item-weight { border-color: #ff8c24; color: #fff6e6; background: rgba(255, 140, 36, 0.16); }
+    body.theme-dune .pool-item-weight.backup { border-color: #a68566; color: #d8a26a; background: rgba(166, 133, 102, 0.12); }
     .poolmeta { display: flex; gap: 26px; margin-top: 12px; flex-wrap: wrap; }
     .poolmeta span { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--lime); opacity: .75; }
     .poolmeta b {
@@ -294,11 +325,12 @@
     #poolCard .prow { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
     #poolCard .prow label { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
     #poolCard .prow label small { text-transform: none; letter-spacing: 0; }
-    #poolCard input {
+    #poolCard input:not([type=range]) {
       width: 100%; background: #05070e; border: 1px solid var(--line); color: var(--ink);
       font-family: 'Share Tech Mono', monospace; font-size: 14px; padding: 9px 10px; border-radius: 4px;
     }
-    #poolCard input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 10px rgba(0,240,255,.3); }
+    #poolCard input[type=range] { accent-color: var(--cyan); cursor: pointer; }
+    #poolCard input:not([type=range]):focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 10px rgba(0,240,255,.3); }
     #poolCard .pacts { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
     /* Modal */
@@ -679,7 +711,7 @@
     body.theme-minimal .card::before { display: none; }
     body.theme-minimal .btn,
     body.theme-minimal select,
-    body.theme-minimal input,
+    body.theme-minimal input:not([type=range]),
     body.theme-minimal .cfilterbtn {
       border-radius: 999px !important;
       background: linear-gradient(135deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.32)) !important;
@@ -1839,25 +1871,16 @@
         <h2>Pool</h2>
         <button type="button" class="btn sheetclose" data-close="1">&#10005; Close</button>
       </div>
-  <div class="sec" id="pool">Pool Settings<span class="sec-sub" id="poolApplyNote">saved immediately</span></div>
-  <div class="card" id="poolCard" style="max-width:560px">
-    <div class="prow">
-      <label for="poolUrl">Pool URL</label>
-      <input type="text" id="poolUrl" name="pool_url" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off" autocapitalize="off" spellcheck="false">
-    </div>
-    <div class="prow">
-      <label for="poolUser">Worker <small>(usually address.workername)</small></label>
-      <input type="text" id="poolUser" name="pool_user" placeholder="bc1q....worker1" autocomplete="off" autocapitalize="off" spellcheck="false">
-    </div>
-    <div class="prow">
-      <label for="poolPass">Password <small>(blank keeps current; most pools ignore it)</small></label>
-      <input type="password" id="poolPass" name="pool_password" placeholder="unchanged" autocomplete="new-password">
-    </div>
-    <div class="pacts">
-      <button class="btn pri wbtn" id="poolSave">Save</button>
+  <div class="sec" id="pool">Pool Settings<span class="sec-sub" id="poolApplyNote">up to 4 pools · weights % of hash time · applied live</span></div>
+  <div id="poolCard" style="max-width:600px">
+    <div id="poolList" style="display:flex;flex-direction:column;gap:12px"></div>
+    <div class="pacts" style="margin-top:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <button type="button" class="btn" id="poolAdd">+ Add Pool</button>
+      <button type="button" class="btn pri wbtn" id="poolSave" style="flex:1">Save &amp; Apply</button>
+      <span id="poolWeightSum" style="font-size:12px;color:var(--dim);margin-left:auto">weights 100 / 100</span>
       <button class="btn" id="poolReboot" data-apply="restart" style="display:none;border-color:var(--mag);color:var(--mag)">Restart now</button>
     </div>
-    <div class="msg" id="poolMsg"></div>
+    <div class="msg" id="poolMsg" style="margin-top:10px"></div>
   </div>
 
     </div>
@@ -1971,12 +1994,19 @@
           </div>
           <button class="btn pri sound-play-btn" data-tune="nokia" style="padding:6px 14px;font-size:11px">▶ Play</button>
         </div>
-        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0 4px">
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)">
           <div>
             <div style="font-weight:700;font-size:13px;color:var(--ink)">Star Wars: Imperial March</div>
             <small style="color:var(--dim)">Darth Vader's Theme (John Williams)</small>
           </div>
           <button class="btn pri sound-play-btn" data-tune="imperial_march" style="padding:6px 14px;font-size:11px">▶ Play</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0 4px">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)">The Prodigy: Voodoo People</div>
+            <small style="color:var(--dim)">Classic rave lead riff</small>
+          </div>
+          <button class="btn pri sound-play-btn" data-tune="voodoo_people" style="padding:6px 14px;font-size:11px">▶ Play</button>
         </div>
       </div>
 
@@ -3093,6 +3123,56 @@ function drawHeroSparkline(series) {
   areaPath.setAttribute('d', dArea);
 }
 
+function shortPoolUrl(u) {
+  return String(u || '—').replace(/^stratum\+tcp:\/\//i, '');
+}
+function renderPoolTarget(el, d, pools) {
+  if (!el) return;
+  el.textContent = '';
+  if (!pools || pools.length <= 1) {
+    const p0 = pools && pools[0];
+    if (p0) {
+      const wrap = mk('div', 'pool-list');
+      const item = mk('div', 'pool-item');
+      const left = mk('div', 'pool-item-left');
+      const urlEl = mk('span', 'pool-item-url', p0.url || p0.name || '—');
+      urlEl.title = p0.url || p0.name || '';
+      left.append(mk('span', 'pool-dot' + (p0.connected ? ' on' : '')), urlEl);
+      item.appendChild(left);
+      if (p0.weight != null) {
+        const right = mk('div', 'pool-item-right');
+        const w = Number(p0.weight) || 0;
+        right.appendChild(mk('span', 'pool-item-weight' + (w === 0 ? ' backup' : ''), w === 0 ? 'BACKUP' : (w + '%')));
+        item.appendChild(right);
+      }
+      wrap.appendChild(item);
+      el.appendChild(wrap);
+    } else {
+      el.textContent = d.pool_url || d.pool_name || '—';
+    }
+    return;
+  }
+  const wrap = mk('div', 'pool-list');
+  pools.forEach(p => {
+    const item = mk('div', 'pool-item');
+    const left = mk('div', 'pool-item-left');
+    const dot = mk('span', 'pool-dot' + (p.connected ? ' on' : ''));
+    const urlEl = mk('span', 'pool-item-url', shortPoolUrl(p.url || p.name));
+    urlEl.title = p.url || p.name || '';
+    left.append(dot, urlEl);
+    const right = mk('div', 'pool-item-right');
+    const statParts = [];
+    if (p.accepted != null) statParts.push(p.accepted + ' sh');
+    if (p.difficulty && p.difficulty !== '—') statParts.push('diff ' + p.difficulty);
+    if (statParts.length) right.appendChild(mk('span', 'pool-item-stats', statParts.join(' · ')));
+    const w = Number(p.weight) || 0;
+    right.appendChild(mk('span', 'pool-item-weight' + (w === 0 ? ' backup' : ''), w === 0 ? '0% BACKUP' : (w + '%')));
+    item.append(left, right);
+    wrap.appendChild(item);
+  });
+  el.appendChild(wrap);
+}
+
 function renderFleet(d) {
   const f = d.fleet;
   $('fleetsub').textContent = f.boards_online + ' BOARD' + (f.boards_online === 1 ? '' : 'S') + ' REPORTING';
@@ -3114,13 +3194,17 @@ function renderFleet(d) {
     ? (+d.boards[0].fans[0].percent / 100)
     : (f.avg_fan_rpm != null ? (+f.avg_fan_rpm / 4500) : null);
   renderSkewedBar('ffanBar', fanRef, 12);
-  $('poolval').textContent = d.pool_url || d.pool_name || '—';
+  const pools = Array.isArray(d.pools) ? d.pools : [];
+  const diffText = pools.length > 1
+    ? pools.map(p => p.difficulty || '—').join(' / ')
+    : ((d.difficulty != null) ? d.difficulty : '—');
+  renderPoolTarget($('poolval'), d, pools);
   $('shares').textContent = (d.shares != null) ? d.shares : '—';
-  $('diff').textContent = (d.difficulty != null) ? d.difficulty : '—';
+  $('diff').textContent = diffText;
   $('bestdiff').textContent = (d.best_diff != null) ? d.best_diff : '—';
-  if ($('sbPoolVal')) $('sbPoolVal').textContent = d.pool_url || d.pool_name || '—';
+  renderPoolTarget($('sbPoolVal'), d, pools);
   if ($('sbShares')) $('sbShares').textContent = (d.shares != null) ? d.shares : '—';
-  if ($('sbDiff')) $('sbDiff').textContent = (d.difficulty != null) ? d.difficulty : '—';
+  if ($('sbDiff')) $('sbDiff').textContent = diffText;
   if ($('sbBestDiff')) $('sbBestDiff').textContent = (d.best_diff != null) ? d.best_diff : '—';
   updateLiveMiningLog(d);
   renderBoardSummaryCards(d.boards);
@@ -3143,9 +3227,13 @@ function pushMiningLog(tag, cls, text) {
   }
 }
 function updateLiveMiningLog(d) {
-  const pool = d.pool_name || d.pool_url || '—';
+  const pools = Array.isArray(d.pools) ? d.pools : [];
+  const pool = pools.length > 1
+    ? pools.map(p => shortPoolUrl(p.url || p.name) + ' (' + (Number(p.weight) || 0) + '%)').join(' · ')
+    : (d.pool_name || d.pool_url || '—');
+  const diffTxt = pools.length > 1 ? pools.map(p => p.difficulty || '—').join('/') : (d.difficulty || '—');
   if ($('mlog-pool')) $('mlog-pool').textContent = pool;
-  if ($('mlog-summary')) $('mlog-summary').textContent = 'Shares: ' + (d.shares != null ? d.shares : '—') + ' · Best: ' + (d.best_diff || '—') + ' · Diff: ' + (d.difficulty || '—');
+  if ($('mlog-summary')) $('mlog-summary').textContent = 'Shares: ' + (d.shares != null ? d.shares : '—') + ' · Best: ' + (d.best_diff || '—') + ' · Diff: ' + diffTxt;
   const b0 = (d.boards && d.boards[0]) ? d.boards[0] : null;
   if (!MLOG_STATE.init) {
     MLOG_STATE.init = true;
@@ -3711,46 +3799,187 @@ async function applyPsuProfile() {
   }
 }
 
-// ---- Pool ----
+// ---- Pool (Multi-Pool) ----
+let mpPools = [];
+let mpEditing = false;
+function mpBlank() {
+  return { url: '', user: '', password: '', weight: 0, password_set: false, connected: false, difficulty: null, accepted: 0, rejected: 0, hashrate_10m: 0 };
+}
+function mpSum() { return mpPools.reduce((s, p) => s + (Number(p.weight) || 0), 0); }
+function mpEsc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+function mpGh(h) {
+  if (!h) return '—';
+  const g = h / 1e9;
+  return g >= 1000 ? (g / 1000).toFixed(2) + ' TH/s' : (g >= 10 ? g.toFixed(1) : g.toFixed(2)) + ' GH/s';
+}
+function mpPaintSum() {
+  const n = mpSum();
+  const el = $('poolWeightSum');
+  if (el) { el.textContent = 'weights ' + n + ' / 100'; el.style.color = n === 100 ? 'var(--green)' : 'var(--mag)'; }
+  const addBtn = $('poolAdd');
+  if (addBtn) addBtn.disabled = mpPools.length >= 4;
+}
+function mpSyncWeightsUI() {
+  const cards = document.querySelectorAll('#poolList > .card');
+  cards.forEach((card, j) => {
+    const p = mpPools[j];
+    if (!p) return;
+    const rng = card.querySelector('.mp-weight-range');
+    const pct = card.querySelector('.mp-weight-pct');
+    if (rng && Number(rng.value) !== p.weight) rng.value = p.weight;
+    if (pct) pct.textContent = p.weight + '%';
+  });
+  mpPaintSum();
+}
+function mpSetWeight(i, val) {
+  let v = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
+  const others = mpPools.map((_, j) => j).filter(j => j !== i);
+  if (!others.length) v = 100;
+  mpPools[i].weight = v;
+  const rest = 100 - v;
+  const prev = others.reduce((s, j) => s + (Number(mpPools[j].weight) || 0), 0);
+  let assigned = 0;
+  others.forEach((j, n) => {
+    let share = (n + 1 === others.length) ? (rest - assigned)
+      : (prev === 0 ? Math.floor(rest / others.length) : Math.floor((mpPools[j].weight / prev) * rest));
+    share = Math.max(0, share);
+    mpPools[j].weight = share;
+    assigned += share;
+  });
+  mpSyncWeightsUI();
+}
+function mpRender() {
+  const root = $('poolList');
+  if (!root) return;
+  root.innerHTML = '';
+  mpPools.forEach((p, i) => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.style.padding = '14px';
+    const dotCol = p.connected ? 'var(--green)' : 'var(--dim)';
+    const stText = p.connected ? 'connected' : 'down';
+    card.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px">' +
+        '<div style="font-weight:700;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink)">Pool ' + (i + 1) +
+          ' <span class="mp-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + dotCol + ';margin:0 4px 0 8px"></span>' +
+          '<span class="mp-st" style="font-size:11px;color:' + dotCol + '">' + stText + '</span></div>' +
+        (mpPools.length > 1 ? '<button type="button" class="btn" data-rm="1" style="flex:0 0 auto;width:auto;padding:4px 10px;font-size:10px;letter-spacing:.08em;line-height:1.2;border-color:var(--mag);color:var(--mag)">Remove</button>' : '') +
+      '</div>' +
+      '<div class="prow"><label>Pool URL</label><input type="text" data-k="url" value="' + mpEsc(p.url) + '" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+      '<div class="prow"><label>Worker <small>(usually address.workername)</small></label><input type="text" data-k="user" value="' + mpEsc(p.user) + '" placeholder="bc1q....worker1" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+      '<div class="prow"><label>Password <small>(blank keeps current; most pools ignore it)</small></label><input type="password" data-k="password" placeholder="' + (p.password_set ? 'unchanged (set)' : 'unchanged') + '" autocomplete="new-password"></div>' +
+      '<div class="prow"><label>Weight <small>(0% = failover backup · drag or scroll wheel)</small></label><div style="display:flex;align-items:center;gap:10px"><input type="range" class="mp-weight-range" min="0" max="100" step="1" value="' + p.weight + '" style="flex:1"><span class="mp-weight-pct" style="min-width:40px;text-align:right;font-weight:700;color:var(--cyan)">' + p.weight + '%</span></div></div>' +
+      '<div class="mp-stats" style="display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--dim);margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">' +
+        '<span>Diff: <b style="color:var(--ink)">' + (p.difficulty == null ? '—' : p.difficulty) + '</b></span>' +
+        '<span>Acc: <b style="color:var(--green)">' + (p.accepted || 0) + '</b></span>' +
+        '<span>Rej: <b style="color:var(--mag)">' + (p.rejected || 0) + '</b></span>' +
+        '<span>10m: <b style="color:var(--cyan)">' + mpGh(p.hashrate_10m) + '</b></span>' +
+      '</div>';
+    card.querySelector('[data-k="url"]').addEventListener('input', e => { mpEditing = true; mpPools[i].url = e.target.value; });
+    card.querySelector('[data-k="user"]').addEventListener('input', e => { mpEditing = true; mpPools[i].user = e.target.value; });
+    card.querySelector('[data-k="password"]').addEventListener('input', e => { mpEditing = true; mpPools[i].password = e.target.value; });
+    const rng = card.querySelector('.mp-weight-range');
+    rng.addEventListener('input', e => { mpEditing = true; mpSetWeight(i, e.target.value); });
+    rng.addEventListener('wheel', e => {
+      if (mpPools.length <= 1) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 5 : 1;
+      const delta = (e.deltaY < 0 || e.deltaX > 0) ? step : -step;
+      mpEditing = true;
+      mpSetWeight(i, (Number(mpPools[i].weight) || 0) + delta);
+    }, { passive: false });
+    const rm = card.querySelector('[data-rm]');
+    if (rm) rm.addEventListener('click', () => {
+      mpEditing = true;
+      mpPools.splice(i, 1);
+      if (mpPools.length === 1) mpPools[0].weight = 100;
+      else if (mpPools.length) {
+        const s = mpSum() || 1;
+        let assigned = 0;
+        mpPools.forEach((q, n) => {
+          if (n + 1 === mpPools.length) q.weight = 100 - assigned;
+          else { q.weight = Math.round(q.weight * 100 / s); assigned += q.weight; }
+        });
+      }
+      mpRender();
+    });
+    root.appendChild(card);
+  });
+  mpPaintSum();
+}
+function mpMergeLive(fresh) {
+  fresh.forEach((f, i) => {
+    if (!mpPools[i]) return;
+    mpPools[i].connected = f.connected;
+    mpPools[i].difficulty = f.difficulty;
+    mpPools[i].accepted = f.accepted;
+    mpPools[i].rejected = f.rejected;
+    mpPools[i].hashrate_10m = f.hashrate_10m;
+    mpPools[i].password_set = f.password_set;
+  });
+  document.querySelectorAll('#poolList > .card').forEach((card, i) => {
+    const p = mpPools[i];
+    if (!p) return;
+    const dotCol = p.connected ? 'var(--green)' : 'var(--dim)';
+    const dot = card.querySelector('.mp-dot');
+    const st = card.querySelector('.mp-st');
+    if (dot) dot.style.background = dotCol;
+    if (st) { st.style.color = dotCol; st.textContent = p.connected ? 'connected' : 'down'; }
+    const stats = card.querySelector('.mp-stats');
+    if (stats) stats.innerHTML =
+      '<span>Diff: <b style="color:var(--ink)">' + (p.difficulty == null ? '—' : p.difficulty) + '</b></span>' +
+      '<span>Acc: <b style="color:var(--green)">' + (p.accepted || 0) + '</b></span>' +
+      '<span>Rej: <b style="color:var(--mag)">' + (p.rejected || 0) + '</b></span>' +
+      '<span>10m: <b style="color:var(--cyan)">' + mpGh(p.hashrate_10m) + '</b></span>';
+  });
+}
 async function loadPool() {
   try {
-    const r = await fetch('/api/v0/pool');
+    const r = await fetch('/api/v0/pools');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
-    $('poolUrl').value = d.url || '';
-    $('poolUser').value = d.user || '';
-    $('poolPass').placeholder = d.password_set ? 'unchanged (set)' : 'unchanged';
+    const fresh = (d.pools || []).map(p => Object.assign(mpBlank(), p, { password: '' }));
+    if (!mpEditing || !mpPools.length) {
+      mpPools = fresh.length ? fresh : [Object.assign(mpBlank(), { weight: 100 })];
+      mpRender();
+    } else {
+      mpMergeLive(fresh);
+    }
   } catch (e) { setMsg('poolMsg', 'failed to load pool config: ' + e); }
 }
 async function savePool() {
-  const body = {};
-  const url = $('poolUrl').value.trim(), user = $('poolUser').value.trim(), pass = $('poolPass').value;
-  if (url) body.url = url;
-  if (user) body.user = user;
-  if (pass) body.password = pass;
-  if (!Object.keys(body).length) { setMsg('poolMsg', 'nothing to save'); return; }
+  if (mpSum() !== 100) { setMsg('poolMsg', 'weights must sum to 100'); return; }
+  const body = {
+    pools: mpPools.map(p => {
+      const row = { url: p.url.trim(), user: p.user.trim(), weight: Number(p.weight) || 0 };
+      if (p.password) row.password = p.password;
+      return row;
+    })
+  };
   const saveBtn = $('poolSave');
   saveBtn.disabled = true;
   setMsg('poolMsg', 'saving…');
   try {
-    const r = await fetch('/api/v0/pool', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) { setMsg('poolMsg', r.status === 400 ? 'rejected: URL must start with stratum+tcp:// (stratum+ssl:// is not supported)' : 'save failed (HTTP ' + r.status + ')'); return; }
-    $('poolPass').value = '';
-    const how = (SYS && SYS.pool && SYS.pool.apply) || 'restart';
-    const dev = (SYS && SYS.device) || {};
-    let tail = ' — restart the miner to apply';
-    if (how === 'live') tail = ' — applied live';
-    else if (how === 'reboot') tail = ' — reboot the device to apply (mining stops for a couple of minutes)';
-    setMsg('poolMsg', 'saved ✓' + tail, true);
-    const canApply = (how === 'reboot' && dev.can_reboot) || (how === 'restart' && dev.can_restart_miner);
-    const pr = $('poolReboot');
-    pr.disabled = false;
-    delete pr.dataset.dead;
-    show('poolReboot', canApply);
+    const r = await fetch('/api/v0/pools', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) {
+      const detail = await r.text();
+      setMsg('poolMsg', r.status === 400 ? (detail || 'rejected: URL must start with stratum+tcp:// (stratum+ssl:// is not supported)') : 'save failed (HTTP ' + r.status + ')');
+      return;
+    }
+    setMsg('poolMsg', 'saved ✓ — applied live, no reboot', true);
+    mpEditing = false;
+    mpPools.forEach(p => { p.password = ''; });
     loadPool();
   } catch (e) { setMsg('poolMsg', 'failed: ' + e); }
   finally { saveBtn.disabled = false; }
 }
+if ($('poolAdd')) $('poolAdd').addEventListener('click', () => {
+  if (mpPools.length >= 4) return;
+  mpEditing = true;
+  mpPools.push(mpBlank());
+  if (mpPools.length === 1) mpPools[0].weight = 100;
+  mpRender();
+});
 async function poolApplyNow() {
   const how = $('poolReboot').dataset.apply;
   if (how === 'reboot') await powerAction('/api/v0/reboot', 'poolReboot', 'poolMsg', 'Reboot the device now to apply the new pool settings? Mining will stop for a couple of minutes.', 'rebooting — device will be unreachable shortly…');
@@ -4001,8 +4230,10 @@ function syncContinuousUI() {
   st.textContent = on ? 'ON' : 'OFF';
   st.classList.toggle('on', on);
 }
+let poolPollTimer = null;
 function closeMenus() {
   if (soundPollTimer) { clearInterval(soundPollTimer); soundPollTimer = null; }
+  if (poolPollTimer) { clearInterval(poolPollTimer); poolPollTimer = null; }
   document.querySelectorAll('.menusheet.show').forEach(m => m.classList.remove('show'));
   document.querySelectorAll('.menubtn.on').forEach(b => b.classList.remove('on'));
   const dashBtn = document.querySelector('.menubtn[data-menu="dashboard"]');
@@ -4034,6 +4265,10 @@ function openMenu(key) {
   if (key === 'fan') {
     renderModalBoardTabs('fanBoardTabs');
     applyBoardCaps();
+  }
+  if (key === 'pool') {
+    loadPool();
+    if (!poolPollTimer) poolPollTimer = setInterval(loadPool, 5000);
   }
   if (key === 'sound' && boardFamily() === 'nano3s') {
     pollSoundStatus();

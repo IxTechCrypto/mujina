@@ -143,7 +143,9 @@
   .kv dt { color: var(--dim); }
   .kv dd { margin: 0; color: var(--ink); word-break: break-all; }
   .pool { margin-bottom: 14px; }
-  .pool h3 { margin: 0 0 12px; font-family: 'Orbitron', sans-serif; font-size: 12px; letter-spacing: .12em; }
+  .pool-hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; }
+  .pool h3 { margin: 0; font-family: 'Orbitron', sans-serif; font-size: 12px; letter-spacing: .12em; }
+  .btn.btn-sm { flex: 0 0 auto; padding: 4px 10px; font-size: 10px; letter-spacing: .08em; min-height: auto; }
   .weight { display: flex; align-items: center; gap: 12px; }
   .weight input[type=range] { flex: 1; accent-color: var(--cyan); }
   .weight output { min-width: 3ch; color: var(--cyan); }
@@ -416,6 +418,18 @@ function paintSum() {
   $('addPool').disabled = pools.length >= 4;
 }
 
+function syncWeightsUI() {
+  document.querySelectorAll('#poolList .pool').forEach((card, j) => {
+    const p = pools[j];
+    if (!p) return;
+    const rng = card.querySelector('input[type=range]');
+    const out = card.querySelector('output');
+    if (rng && Number(rng.value) !== p.weight) rng.value = p.weight;
+    if (out) out.textContent = p.weight + '%';
+  });
+  paintSum();
+}
+
 function setWeight(i, value) {
   let v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
   const others = pools.map((_, j) => j).filter(j => j !== i);
@@ -433,7 +447,7 @@ function setWeight(i, value) {
     pools[j].weight = share;
     assigned += share;
   });
-  render();
+  syncWeightsUI();
 }
 
 function render() {
@@ -445,7 +459,10 @@ function render() {
     const live = p.connected ? 'on' : 'off';
     const state = p.connected ? 'connected' : 'down';
     card.innerHTML =
-      '<h3>Pool ' + (i + 1) + ' <span class="dot ' + live + '"></span> ' + state + '</h3>' +
+      '<div class="pool-hdr">' +
+        '<h3>Pool ' + (i + 1) + ' <span class="dot ' + live + '"></span> ' + state + '</h3>' +
+        (pools.length > 1 ? '<button class="btn btn-sm danger" type="button" data-rm="1">Remove</button>' : '') +
+      '</div>' +
       '<div class="row"><label>Pool URL</label><input type="text" data-k="url" value="' + esc(p.url) + '" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off"></div>' +
       '<div class="row"><label>Worker</label><input type="text" data-k="user" value="' + esc(p.user) + '" autocomplete="off"></div>' +
       '<div class="row"><label>Password <small>(blank keeps the stored one)</small></label><input type="password" data-k="password" placeholder="' + (p.password_set ? 'unchanged (set)' : 'none set') + '" autocomplete="new-password"></div>' +
@@ -457,13 +474,22 @@ function render() {
         '<div><span>10 min</span>' + gh(p.hashrate_10m) + '</div>' +
         '<div><span>1 hour</span>' + gh(p.hashrate_1h) + '</div>' +
       '</div>' +
-      '<div class="note reasons">' + reasonText(p.reject_reasons) + '</div>' +
-      '<div class="actions"><button class="btn danger" type="button" data-rm="1">Remove</button></div>';
+      '<div class="note reasons">' + reasonText(p.reject_reasons) + '</div>';
     card.querySelector('[data-k="url"]').addEventListener('input', e => { editing = true; pools[i].url = e.target.value; });
     card.querySelector('[data-k="user"]').addEventListener('input', e => { editing = true; pools[i].user = e.target.value; });
     card.querySelector('[data-k="password"]').addEventListener('input', e => { editing = true; pools[i].password = e.target.value; });
-    card.querySelector('input[type=range]').addEventListener('input', e => { editing = true; setWeight(i, e.target.value); });
-    card.querySelector('[data-rm]').addEventListener('click', () => {
+    const rng = card.querySelector('input[type=range]');
+    rng.addEventListener('input', e => { editing = true; setWeight(i, e.target.value); });
+    rng.addEventListener('wheel', e => {
+      if (pools.length <= 1) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 5 : 1;
+      const delta = (e.deltaY < 0 || e.deltaX > 0) ? step : -step;
+      editing = true;
+      setWeight(i, (Number(pools[i].weight) || 0) + delta);
+    }, { passive: false });
+    const rm = card.querySelector('[data-rm]');
+    if (rm) rm.addEventListener('click', () => {
       editing = true;
       pools.splice(i, 1);
       if (pools.length === 1) pools[0].weight = 100;
