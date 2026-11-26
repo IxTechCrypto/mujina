@@ -112,7 +112,7 @@
   .row:last-of-type { margin-bottom: 0; }
   .row label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
   .row label small { text-transform: none; letter-spacing: 0; }
-  .row input[type=text], .row input[type=password] {
+  .row input[type=text], .row input[type=password], .row select {
     background: var(--panel2); color: var(--ink); border: 1px solid var(--line);
     border-radius: 4px; padding: 10px 12px; font: inherit; font-size: 13px;
   }
@@ -392,6 +392,23 @@
 
 <script>
 function $(id) { return document.getElementById(id); }
+const POOL_PRESETS = [
+  { label: 'AtlasPool Solo (solo.atlaspool.io:3333)', url: 'stratum+tcp://solo.atlaspool.io:3333', pass: 'x' },
+  { label: 'CKPool Solo (solo.ckpool.org:3333)', url: 'stratum+tcp://solo.ckpool.org:3333', pass: 'x' },
+  { label: 'Parasite Pool (parasite.wtf:42069)', url: 'stratum+tcp://parasite.wtf:42069', pass: 'x' },
+  { label: 'Public Pool (public-pool.io:21496)', url: 'stratum+tcp://public-pool.io:21496', pass: 'x' },
+  { label: 'Ocean Pool (mine.ocean.xyz:3334)', url: 'stratum+tcp://mine.ocean.xyz:3334', pass: 'x' },
+  { label: 'Braiins Pool (stratum.braiins.com:3333)', url: 'stratum+tcp://stratum.braiins.com:3333', pass: 'x' },
+];
+function presetOptions(curUrl) {
+  const norm = String(curUrl || '').trim().toLowerCase();
+  let html = '<option value="">Custom / Manual</option>';
+  POOL_PRESETS.forEach(pr => {
+    const sel = pr.url.toLowerCase() === norm ? ' selected' : '';
+    html += '<option value="' + esc(pr.url) + '"' + sel + '>' + esc(pr.label) + '</option>';
+  });
+  return html;
+}
 let pools = [];
 let editing = false;
 
@@ -463,6 +480,7 @@ function render() {
         '<h3>Pool ' + (i + 1) + ' <span class="dot ' + live + '"></span> ' + state + '</h3>' +
         (pools.length > 1 ? '<button class="btn btn-sm danger" type="button" data-rm="1">Remove</button>' : '') +
       '</div>' +
+      '<div class="row"><label>Pool Preset <small>(auto-fills Stratum URL)</small></label><select data-preset="1">' + presetOptions(p.url) + '</select></div>' +
       '<div class="row"><label>Pool URL</label><input type="text" data-k="url" value="' + esc(p.url) + '" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off"></div>' +
       '<div class="row"><label>Worker</label><input type="text" data-k="user" value="' + esc(p.user) + '" autocomplete="off"></div>' +
       '<div class="row"><label>Password <small>(blank keeps the stored one)</small></label><input type="password" data-k="password" placeholder="' + (p.password_set ? 'unchanged (set)' : 'none set') + '" autocomplete="new-password"></div>' +
@@ -475,9 +493,29 @@ function render() {
         '<div><span>1 hour</span>' + gh(p.hashrate_1h) + '</div>' +
       '</div>' +
       '<div class="note reasons">' + reasonText(p.reject_reasons) + '</div>';
-    card.querySelector('[data-k="url"]').addEventListener('input', e => { editing = true; pools[i].url = e.target.value; });
+    const urlInp = card.querySelector('[data-k="url"]');
+    const passInp = card.querySelector('[data-k="password"]');
+    const presetSel = card.querySelector('[data-preset="1"]');
+    presetSel.addEventListener('change', e => {
+      const v = e.target.value;
+      if (!v) return;
+      editing = true;
+      pools[i].url = v;
+      urlInp.value = v;
+      if (!pools[i].password && !pools[i].password_set) {
+        const pr = POOL_PRESETS.find(x => x.url === v);
+        if (pr && pr.pass) { pools[i].password = pr.pass; passInp.value = pr.pass; }
+      }
+    });
+    urlInp.addEventListener('input', e => {
+      editing = true;
+      pools[i].url = e.target.value;
+      const norm = e.target.value.trim().toLowerCase();
+      const hit = POOL_PRESETS.find(x => x.url.toLowerCase() === norm);
+      presetSel.value = hit ? hit.url : '';
+    });
     card.querySelector('[data-k="user"]').addEventListener('input', e => { editing = true; pools[i].user = e.target.value; });
-    card.querySelector('[data-k="password"]').addEventListener('input', e => { editing = true; pools[i].password = e.target.value; });
+    passInp.addEventListener('input', e => { editing = true; pools[i].password = e.target.value; });
     const rng = card.querySelector('input[type=range]');
     rng.addEventListener('input', e => { editing = true; setWeight(i, e.target.value); });
     rng.addEventListener('wheel', e => {

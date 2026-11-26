@@ -3800,6 +3800,23 @@ async function applyPsuProfile() {
 }
 
 // ---- Pool (Multi-Pool) ----
+const MP_PRESETS = [
+  { label: 'AtlasPool Solo (solo.atlaspool.io:3333)', url: 'stratum+tcp://solo.atlaspool.io:3333', pass: 'x' },
+  { label: 'CKPool Solo (solo.ckpool.org:3333)', url: 'stratum+tcp://solo.ckpool.org:3333', pass: 'x' },
+  { label: 'Parasite Pool (parasite.wtf:42069)', url: 'stratum+tcp://parasite.wtf:42069', pass: 'x' },
+  { label: 'Public Pool (public-pool.io:21496)', url: 'stratum+tcp://public-pool.io:21496', pass: 'x' },
+  { label: 'Ocean Pool (mine.ocean.xyz:3334)', url: 'stratum+tcp://mine.ocean.xyz:3334', pass: 'x' },
+  { label: 'Braiins Pool (stratum.braiins.com:3333)', url: 'stratum+tcp://stratum.braiins.com:3333', pass: 'x' },
+];
+function mpPresetOptions(curUrl) {
+  const norm = String(curUrl || '').trim().toLowerCase();
+  let html = '<option value="">Custom / Manual</option>';
+  MP_PRESETS.forEach(pr => {
+    const sel = pr.url.toLowerCase() === norm ? ' selected' : '';
+    html += '<option value="' + mpEsc(pr.url) + '"' + sel + '>' + mpEsc(pr.label) + '</option>';
+  });
+  return html;
+}
 let mpPools = [];
 let mpEditing = false;
 function mpBlank() {
@@ -3865,6 +3882,7 @@ function mpRender() {
           '<span class="mp-st" style="font-size:11px;color:' + dotCol + '">' + stText + '</span></div>' +
         (mpPools.length > 1 ? '<button type="button" class="btn" data-rm="1" style="flex:0 0 auto;width:auto;padding:4px 10px;font-size:10px;letter-spacing:.08em;line-height:1.2;border-color:var(--mag);color:var(--mag)">Remove</button>' : '') +
       '</div>' +
+      '<div class="prow"><label>Pool Preset <small>(auto-fills Stratum URL)</small></label><select data-preset="1" style="width:100%">' + mpPresetOptions(p.url) + '</select></div>' +
       '<div class="prow"><label>Pool URL</label><input type="text" data-k="url" value="' + mpEsc(p.url) + '" placeholder="stratum+tcp://pool.example.com:3333" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
       '<div class="prow"><label>Worker <small>(usually address.workername)</small></label><input type="text" data-k="user" value="' + mpEsc(p.user) + '" placeholder="bc1q....worker1" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
       '<div class="prow"><label>Password <small>(blank keeps current; most pools ignore it)</small></label><input type="password" data-k="password" placeholder="' + (p.password_set ? 'unchanged (set)' : 'unchanged') + '" autocomplete="new-password"></div>' +
@@ -3875,9 +3893,29 @@ function mpRender() {
         '<span>Rej: <b style="color:var(--mag)">' + (p.rejected || 0) + '</b></span>' +
         '<span>10m: <b style="color:var(--cyan)">' + mpGh(p.hashrate_10m) + '</b></span>' +
       '</div>';
-    card.querySelector('[data-k="url"]').addEventListener('input', e => { mpEditing = true; mpPools[i].url = e.target.value; });
+    const urlInp = card.querySelector('[data-k="url"]');
+    const passInp = card.querySelector('[data-k="password"]');
+    const presetSel = card.querySelector('[data-preset="1"]');
+    presetSel.addEventListener('change', e => {
+      const v = e.target.value;
+      if (!v) return;
+      mpEditing = true;
+      mpPools[i].url = v;
+      urlInp.value = v;
+      if (!mpPools[i].password && !mpPools[i].password_set) {
+        const pr = MP_PRESETS.find(x => x.url === v);
+        if (pr && pr.pass) { mpPools[i].password = pr.pass; passInp.value = pr.pass; }
+      }
+    });
+    urlInp.addEventListener('input', e => {
+      mpEditing = true;
+      mpPools[i].url = e.target.value;
+      const norm = e.target.value.trim().toLowerCase();
+      const hit = MP_PRESETS.find(x => x.url.toLowerCase() === norm);
+      presetSel.value = hit ? hit.url : '';
+    });
     card.querySelector('[data-k="user"]').addEventListener('input', e => { mpEditing = true; mpPools[i].user = e.target.value; });
-    card.querySelector('[data-k="password"]').addEventListener('input', e => { mpEditing = true; mpPools[i].password = e.target.value; });
+    passInp.addEventListener('input', e => { mpEditing = true; mpPools[i].password = e.target.value; });
     const rng = card.querySelector('.mp-weight-range');
     rng.addEventListener('input', e => { mpEditing = true; mpSetWeight(i, e.target.value); });
     rng.addEventListener('wheel', e => {
