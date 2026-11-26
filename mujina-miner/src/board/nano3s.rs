@@ -3171,6 +3171,8 @@ fn run_worker(
     // (scheduler-driven idle) -- see UpdateTask's handling below.
     let mut manual_pause = false;
     let mut shares_found: u32 = 0;
+    let mut shares_dropped_full: u64 = 0;
+    let mut last_share_drop_log: Option<std::time::Instant> = None;
     let mut current_difficulty: f64 = 0.0;
     // Power-target voltage loop -- see POWER_TARGET_STEP_MV's comment
     // block for the full design. Persisted tuning (see TUNING_CONF_PATH)
@@ -3801,8 +3803,11 @@ fn run_worker(
             }
         }
 
-        // Drain any nonce reports and verify/submit shares.
-        loop {
+        // Drain pending nonce reports (bounded per tick so a low-diff burst
+        // cannot starve cmd_rx or status/thermal loops) and deliver shares
+        // non-blockingly so scheduler <-> worker can never AB-BA deadlock.
+        const MAX_NONCES_PER_TICK: usize = 64;
+        for _ in 0..MAX_NONCES_PER_TICK {
             let mut nonce = Nano3sNonce::default();
             let got = unsafe { nano3s_ipc_poll_nonce(&mut nonce as *mut _) };
             if got != 1 {
@@ -3823,7 +3828,23 @@ fn run_worker(
                         verify_and_build_share(ctx, nonce.nonce2, nonce.nonce, nonce.mid_id);
                     shares_found += 1;
                     anim.on_share();
-                    let _ = ctx.share_tx.blocking_send(share);
+                    match ctx.share_tx.try_send(share) {
+                        Ok(()) => {}
+                        Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                            shares_dropped_full = shares_dropped_full.saturating_add(1);
+                            if last_share_drop_log
+                                .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+                            {
+                                last_share_drop_log = Some(std::time::Instant::now());
+                                eprintln!(
+                                    "[nano3s] share channel full, dropped {shares_dropped_full} share(s) (non-blocking)"
+                                );
+                            }
+                        }
+                        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                            // Task was replaced or cleared by scheduler; drop stale share.
+                        }
+                    }
                 }
             }
         }

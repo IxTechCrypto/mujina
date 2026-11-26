@@ -236,6 +236,24 @@ async fn serve_data(
         Some(round1(fan_rpms.iter().sum::<f64>() / fan_rpms.len() as f64))
     };
 
+    let pools: Vec<Value> = m
+        .sources
+        .iter()
+        .map(|s| {
+            json!({
+                "name": s.name,
+                "url": s.url,
+                "weight": s.weight,
+                "connected": s.connected,
+                "difficulty": s.difficulty.map(fmt_diff).unwrap_or_else(|| "—".into()),
+                "accepted": s.accepted,
+                "rejected": s.rejected,
+                "hashrate_10m_ghs": round2(s.hashrate_10m as f64 / 1e9),
+                "hashrate_1h_ghs": round2(s.hashrate_1h as f64 / 1e9),
+            })
+        })
+        .collect();
+
     Json(json!({
         "ok": true,
         "boards": boards,
@@ -269,6 +287,7 @@ async fn serve_data(
         "pool_name": src.map(|s| s.name.clone()),
         "pool_url": src.and_then(|s| s.url.clone()),
         "difficulty": src.and_then(|s| s.difficulty).map(fmt_diff).unwrap_or_else(|| "—".into()),
+        "pools": pools,
     }))
 }
 

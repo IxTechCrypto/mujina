@@ -630,7 +630,7 @@ impl Scheduler {
             let share_target = Self::compute_scheduler_target(hashrate, template.share_target);
 
             // Create share channel for this task
-            let (share_tx, share_rx) = mpsc::channel(32);
+            let (share_tx, share_rx) = mpsc::channel(256);
 
             let hash_task = HashTask {
                 template: template.clone(),
@@ -731,24 +731,31 @@ impl Scheduler {
 
         // Check if share meets source threshold
         if task_entry.template.share_target.is_met_by(hash) {
-            self.stats.shares_submitted += 1;
-
-            // Submit share to originating source
+            // Submit share to originating source (non-blocking so a slow or
+            // disconnecting pool can never stall the scheduler loop).
             if let Some(source) = self.sources.get(task_entry.source_id) {
                 let source_share = SourceShare::from((share, task_entry.template.id.clone()));
 
-                if let Err(e) = source
+                match source
                     .command_tx
-                    .send(SourceCommand::SubmitShare(source_share))
-                    .await
+                    .try_send(SourceCommand::SubmitShare(source_share))
                 {
-                    error!(
-                        source_id = ?task_entry.source_id,
-                        error = %e,
-                        "Failed to submit share to source"
-                    );
-                } else {
-                    debug!(source = %source.name, "Share submitted to source");
+                    Ok(()) => {
+                        self.stats.shares_submitted += 1;
+                        debug!(source = %source.name, "Share submitted to source");
+                    }
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        warn!(
+                            source = %source.name,
+                            "Source command channel full; dropping share to avoid stalling scheduler"
+                        );
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        error!(
+                            source_id = ?task_entry.source_id,
+                            "Failed to submit share to source (channel closed)"
+                        );
+                    }
                 }
             } else {
                 error!(source_id = ?task_entry.source_id, "Share for unknown source");
@@ -919,7 +926,7 @@ impl Scheduler {
             let share_target =
                 Self::compute_scheduler_target(thread_hashrate, template.share_target);
 
-            let (share_tx, share_rx) = mpsc::channel(32);
+            let (share_tx, share_rx) = mpsc::channel(256);
             let hash_task = HashTask {
                 template: template.clone(),
                 en2_range: Some(full_en2_range.clone()),
@@ -1370,7 +1377,11 @@ fn average_recent(samples: &VecDeque<u64>, n: usize) -> u64 {
 
 async fn send_hashrate_updates(updates: Vec<(mpsc::Sender<SourceCommand>, HashRate)>) {
     for (sender, hashrate) in updates {
-        let _ = sender.send(SourceCommand::UpdateHashRate(hashrate)).await;
+        if let Err(mpsc::error::TrySendError::Full(_)) =
+            sender.try_send(SourceCommand::UpdateHashRate(hashrate))
+        {
+            debug!("Source command channel full; skipping UpdateHashRate");
+        }
     }
 }
 
@@ -1797,5 +1808,75 @@ mod tests {
         }
         assert!(reasons.len() <= 8);
         assert!(reasons.iter().any(|(r, n)| r == "other" && *n >= 1));
+    }
+
+    #[tokio::test]
+    async fn handle_share_does_not_block_when_source_command_channel_is_full() {
+        use bitcoin::BlockHash;
+        use bitcoin::block::Version;
+        use bitcoin::hashes::Hash;
+        use bitcoin::pow::Work;
+
+        let mut s = Scheduler::new();
+        let (command_tx, _rx) = mpsc::channel(1);
+        command_tx
+            .try_send(SourceCommand::UpdateHashRate(HashRate::from(1)))
+            .unwrap();
+        let source_id = s.sources.insert(SourceEntry {
+            name: "full-pool".into(),
+            url: None,
+            command_tx,
+            last_job: Some(test_job()),
+            difficulty_alarm: DebouncedAlarm::new(HIGH_DIFFICULTY_DEBOUNCE),
+            weight: 100,
+            up: true,
+            credit: 0,
+            accepted: 0,
+            rejected: 0,
+            reject_reasons: Vec::new(),
+            samples: VecDeque::new(),
+            pool_difficulty: None,
+            low_diff: 0,
+            last_error: None,
+        });
+        let task_id = s.tasks.insert(TaskEntry {
+            source_id,
+            template: test_job(),
+            thread_id: ThreadId::default(),
+        });
+        let share = Share {
+            nonce: 1,
+            hash: BlockHash::all_zeros(),
+            version: Version::from_consensus(0x20000000),
+            ntime: 0,
+            extranonce2: None,
+            expected_work: Work::from_be_bytes([0; 32]),
+        };
+
+        tokio::time::timeout(Duration::from_millis(200), s.handle_share(task_id, share))
+            .await
+            .expect("handle_share must not block on full source command channel");
+        assert_eq!(s.stats.shares_submitted, 0);
+    }
+
+    #[tokio::test]
+    async fn send_hashrate_updates_does_not_block_when_source_channel_is_full() {
+        let (tx1, _rx1) = mpsc::channel(1);
+        tx1.try_send(SourceCommand::UpdateHashRate(HashRate::from(1)))
+            .unwrap();
+        let (tx2, mut rx2) = mpsc::channel(1);
+        let rate = HashRate::from_terahashes(6.0);
+
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            send_hashrate_updates(vec![(tx1, rate), (tx2, rate)]),
+        )
+        .await
+        .expect("send_hashrate_updates must not block on full channel");
+
+        match rx2.try_recv() {
+            Ok(SourceCommand::UpdateHashRate(got)) => assert_eq!(got, rate),
+            other => panic!("expected UpdateHashRate on healthy source, got {other:?}"),
+        }
     }
 }

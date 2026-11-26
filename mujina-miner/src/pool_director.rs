@@ -205,7 +205,7 @@ async fn spawn_stratum(
 ) -> CancellationToken {
     let cancel = shutdown.child_token();
     let (event_tx, event_rx) = mpsc::channel::<SourceEvent>(100);
-    let (cmd_tx, cmd_rx) = mpsc::channel::<SourceCommand>(10);
+    let (cmd_tx, cmd_rx) = mpsc::channel::<SourceCommand>(256);
     let pool_url = entry.url.clone();
     let stratum_config = StratumPoolConfig {
         url: pool_url.clone(),
@@ -220,7 +220,7 @@ async fn spawn_stratum(
         && let Some(forced) = ForcedRateConfig::from_env()
     {
         let (inner_event_tx, inner_event_rx) = mpsc::channel::<SourceEvent>(100);
-        let (inner_cmd_tx, inner_cmd_rx) = mpsc::channel::<SourceCommand>(10);
+        let (inner_cmd_tx, inner_cmd_rx) = mpsc::channel::<SourceCommand>(256);
         let stratum = StratumV1Source::new(
             stratum_config,
             inner_cmd_rx,
@@ -291,7 +291,7 @@ async fn spawn_dummy(
     info!("No pool configured; using the dummy job source");
     let cancel = shutdown.child_token();
     let (event_tx, event_rx) = mpsc::channel::<SourceEvent>(100);
-    let (cmd_tx, cmd_rx) = mpsc::channel::<SourceCommand>(10);
+    let (cmd_tx, cmd_rx) = mpsc::channel::<SourceCommand>(256);
     match DummySource::new(
         cmd_rx,
         event_tx,
