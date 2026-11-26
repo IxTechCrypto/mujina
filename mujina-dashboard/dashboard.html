@@ -206,6 +206,9 @@
     .pool::before { background: var(--lime); box-shadow: 0 0 10px var(--lime); }
     .pool .val { color: var(--lime); text-shadow: 0 0 10px rgba(200,255,0,.4); font-size: 15px; word-break: break-all; line-height: 1.35; }
     .pool-list { display: flex; flex-direction: column; gap: 6px; }
+    .mp-weight-num { -moz-appearance: textfield; appearance: textfield; }
+    .mp-weight-num::-webkit-inner-spin-button, .mp-weight-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
     .pool-item {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
       padding: 6px 9px; border-radius: 4px;
@@ -1877,6 +1880,7 @@
     <div class="pacts" style="margin-top:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button type="button" class="btn" id="poolAdd">+ Add Pool</button>
       <button type="button" class="btn" id="poolEven">Split Evenly</button>
+      <button type="button" class="btn" id="poolReset" disabled>Reset</button>
       <button type="button" class="btn pri wbtn" id="poolSave" style="flex:1">Save &amp; Apply</button>
       <span id="poolWeightSum" style="font-size:12px;color:var(--dim);margin-left:auto">weights 100 / 100</span>
       <button class="btn" id="poolReboot" data-apply="restart" style="display:none;border-color:var(--mag);color:var(--mag)">Restart now</button>
@@ -3163,6 +3167,7 @@ function renderPoolTarget(el, d, pools) {
     left.append(dot, urlEl);
     const right = mk('div', 'pool-item-right');
     const statParts = [];
+    if (p.hashrate_10m_ghs > 0) statParts.push(mpGh(p.hashrate_10m_ghs * 1e9));
     if (p.accepted != null) statParts.push(p.accepted + ' sh');
     if (p.difficulty && p.difficulty !== '—') statParts.push('diff ' + p.difficulty);
     if (statParts.length) right.appendChild(mk('span', 'pool-item-stats', statParts.join(' · ')));
@@ -3821,7 +3826,16 @@ function mpPresetOptions(curUrl) {
 let mpPools = [];
 let mpEditing = false;
 function mpBlank() {
-  return { url: '', user: '', password: '', weight: 0, password_set: false, connected: false, difficulty: null, accepted: 0, rejected: 0, hashrate_10m: 0 };
+  return { url: '', user: '', password: '', weight: 0, password_set: false, connected: false, difficulty: null, accepted: 0, rejected: 0, hashrate_10m: 0, hashrate_1h: 0, reject_reasons: [] };
+}
+function mpReasonText(list) {
+  if (!list || !list.length) return '';
+  return 'rejects: ' + list.map(r => r.count + ' × ' + r.reason).join(' · ');
+}
+function mpNormUrl(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  return s.includes('://') ? s : 'stratum+tcp://' + s;
 }
 function mpSum() { return mpPools.reduce((s, p) => s + (Number(p.weight) || 0), 0); }
 function mpEsc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
@@ -3833,11 +3847,19 @@ function mpGh(h) {
 function mpPaintSum() {
   const n = mpSum();
   const el = $('poolWeightSum');
-  if (el) { el.textContent = 'weights ' + n + ' / 100'; el.style.color = n === 100 ? 'var(--green)' : 'var(--mag)'; }
+  if (el) {
+    const delta = n === 100 ? '' : (n < 100 ? ' (' + (100 - n) + '% left)' : ' (' + (n - 100) + '% over)');
+    el.textContent = 'weights ' + n + ' / 100' + delta;
+    el.style.color = n === 100 ? 'var(--green)' : 'var(--mag)';
+  }
   const addBtn = $('poolAdd');
   if (addBtn) addBtn.disabled = mpPools.length >= 4;
   const evenBtn = $('poolEven');
   if (evenBtn) evenBtn.disabled = mpPools.length <= 1;
+  const resetBtn = $('poolReset');
+  if (resetBtn) resetBtn.disabled = !mpEditing;
+  const saveBtn = $('poolSave');
+  if (saveBtn) saveBtn.disabled = n !== 100;
 }
 function mpSyncWeightsUI() {
   const cards = document.querySelectorAll('#poolList > .card');
@@ -3893,7 +3915,9 @@ function mpRender() {
         '<span>Acc: <b style="color:var(--green)">' + (p.accepted || 0) + '</b></span>' +
         '<span>Rej: <b style="color:var(--mag)">' + (p.rejected || 0) + '</b></span>' +
         '<span>10m: <b style="color:var(--cyan)">' + mpGh(p.hashrate_10m) + '</b></span>' +
-      '</div>';
+        '<span>1h: <b style="color:var(--cyan)">' + mpGh(p.hashrate_1h) + '</b></span>' +
+      '</div>' +
+      '<div class="mp-reasons" style="font-size:11px;color:var(--mag);margin-top:4px">' + mpEsc(mpReasonText(p.reject_reasons)) + '</div>';
     const urlInp = card.querySelector('[data-k="url"]');
     const passInp = card.querySelector('[data-k="password"]');
     const presetSel = card.querySelector('[data-preset="1"]');
@@ -3907,6 +3931,7 @@ function mpRender() {
         const pr = MP_PRESETS.find(x => x.url === v);
         if (pr && pr.pass) { mpPools[i].password = pr.pass; passInp.value = pr.pass; }
       }
+      mpPaintSum();
     });
     urlInp.addEventListener('input', e => {
       mpEditing = true;
@@ -3914,9 +3939,10 @@ function mpRender() {
       const norm = e.target.value.trim().toLowerCase();
       const hit = MP_PRESETS.find(x => x.url.toLowerCase() === norm);
       presetSel.value = hit ? hit.url : '';
+      mpPaintSum();
     });
-    card.querySelector('[data-k="user"]').addEventListener('input', e => { mpEditing = true; mpPools[i].user = e.target.value; });
-    passInp.addEventListener('input', e => { mpEditing = true; mpPools[i].password = e.target.value; });
+    card.querySelector('[data-k="user"]').addEventListener('input', e => { mpEditing = true; mpPools[i].user = e.target.value; mpPaintSum(); });
+    passInp.addEventListener('input', e => { mpEditing = true; mpPools[i].password = e.target.value; mpPaintSum(); });
     const rng = card.querySelector('.mp-weight-range');
     const num = card.querySelector('.mp-weight-num');
     rng.addEventListener('input', e => { mpEditing = true; mpSetWeight(i, e.target.value); });
@@ -3957,6 +3983,8 @@ function mpMergeLive(fresh) {
     mpPools[i].accepted = f.accepted;
     mpPools[i].rejected = f.rejected;
     mpPools[i].hashrate_10m = f.hashrate_10m;
+    mpPools[i].hashrate_1h = f.hashrate_1h;
+    mpPools[i].reject_reasons = f.reject_reasons || [];
     mpPools[i].password_set = f.password_set;
   });
   document.querySelectorAll('#poolList > .card').forEach((card, i) => {
@@ -3972,7 +4000,10 @@ function mpMergeLive(fresh) {
       '<span>Diff: <b style="color:var(--ink)">' + (p.difficulty == null ? '—' : p.difficulty) + '</b></span>' +
       '<span>Acc: <b style="color:var(--green)">' + (p.accepted || 0) + '</b></span>' +
       '<span>Rej: <b style="color:var(--mag)">' + (p.rejected || 0) + '</b></span>' +
-      '<span>10m: <b style="color:var(--cyan)">' + mpGh(p.hashrate_10m) + '</b></span>';
+      '<span>10m: <b style="color:var(--cyan)">' + mpGh(p.hashrate_10m) + '</b></span>' +
+      '<span>1h: <b style="color:var(--cyan)">' + mpGh(p.hashrate_1h) + '</b></span>';
+    const reasons = card.querySelector('.mp-reasons');
+    if (reasons) reasons.textContent = mpReasonText(p.reject_reasons);
   });
 }
 async function loadPool() {
@@ -3993,7 +4024,8 @@ async function savePool() {
   if (mpSum() !== 100) { setMsg('poolMsg', 'weights must sum to 100'); return; }
   const body = {
     pools: mpPools.map(p => {
-      const row = { url: p.url.trim(), user: p.user.trim(), weight: Number(p.weight) || 0 };
+      p.url = mpNormUrl(p.url);
+      const row = { url: p.url, user: p.user.trim(), weight: Number(p.weight) || 0 };
       if (p.password) row.password = p.password;
       return row;
     })
@@ -4013,16 +4045,23 @@ async function savePool() {
     mpPools.forEach(p => { p.password = ''; });
     loadPool();
   } catch (e) { setMsg('poolMsg', 'failed: ' + e); }
-  finally { saveBtn.disabled = false; }
+  finally { mpPaintSum(); }
 }
 if ($('poolAdd')) $('poolAdd').addEventListener('click', () => {
   if (mpPools.length >= 4) return;
   mpEditing = true;
-  mpPools.push(mpBlank());
+  const np = mpBlank();
+  if (mpPools.length && mpPools[0].user) np.user = mpPools[0].user;
+  mpPools.push(np);
   if (mpPools.length === 1) mpPools[0].weight = 100;
   mpRender();
 });
 if ($('poolEven')) $('poolEven').addEventListener('click', mpSplitEven);
+if ($('poolReset')) $('poolReset').addEventListener('click', () => {
+  mpEditing = false;
+  setMsg('poolMsg', '');
+  loadPool();
+});
 async function poolApplyNow() {
   const how = $('poolReboot').dataset.apply;
   if (how === 'reboot') await powerAction('/api/v0/reboot', 'poolReboot', 'poolMsg', 'Reboot the device now to apply the new pool settings? Mining will stop for a couple of minutes.', 'rebooting — device will be unreachable shortly…');

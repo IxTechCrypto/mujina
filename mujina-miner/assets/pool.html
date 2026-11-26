@@ -116,7 +116,9 @@
     background: var(--panel2); color: var(--ink); border: 1px solid var(--line);
     border-radius: 4px; padding: 10px 12px; font: inherit; font-size: 13px;
   }
-  .row input.weight-num { color: var(--cyan); }
+  .row input.weight-num { color: var(--cyan); -moz-appearance: textfield; appearance: textfield; }
+  .row input.weight-num::-webkit-inner-spin-button, .row input.weight-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
   .row input:focus { outline: none; border-color: var(--cyan); }
 
   .btn {
@@ -386,6 +388,7 @@
   <div class="actions">
     <button class="btn" id="addPool" type="button">Add pool</button>
     <button class="btn" id="splitEven" type="button">Split evenly</button>
+    <button class="btn" id="resetPools" type="button" disabled>Reset</button>
     <button class="btn pri" id="savePools" type="button">Save and apply</button>
     <span class="sum" id="weightSum">weights 0 / 100</span>
   </div>
@@ -429,13 +432,22 @@ function sumWeights() {
   return pools.reduce((s, p) => s + (Number(p.weight) || 0), 0);
 }
 
+function normUrl(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  return s.includes('://') ? s : 'stratum+tcp://' + s;
+}
+
 function paintSum() {
   const n = sumWeights();
   const el = $('weightSum');
-  el.textContent = 'weights ' + n + ' / 100';
+  const delta = n === 100 ? '' : (n < 100 ? ' (' + (100 - n) + '% left)' : ' (' + (n - 100) + '% over)');
+  el.textContent = 'weights ' + n + ' / 100' + delta;
   el.className = n === 100 ? 'sum ok' : 'sum bad';
   $('addPool').disabled = pools.length >= 4;
   $('splitEven').disabled = pools.length <= 1;
+  $('resetPools').disabled = !editing;
+  $('savePools').disabled = n !== 100;
 }
 
 function syncWeightsUI() {
@@ -506,6 +518,7 @@ function render() {
         const pr = POOL_PRESETS.find(x => x.url === v);
         if (pr && pr.pass) { pools[i].password = pr.pass; passInp.value = pr.pass; }
       }
+      paintSum();
     });
     urlInp.addEventListener('input', e => {
       editing = true;
@@ -513,9 +526,10 @@ function render() {
       const norm = e.target.value.trim().toLowerCase();
       const hit = POOL_PRESETS.find(x => x.url.toLowerCase() === norm);
       presetSel.value = hit ? hit.url : '';
+      paintSum();
     });
-    card.querySelector('[data-k="user"]').addEventListener('input', e => { editing = true; pools[i].user = e.target.value; });
-    passInp.addEventListener('input', e => { editing = true; pools[i].password = e.target.value; });
+    card.querySelector('[data-k="user"]').addEventListener('input', e => { editing = true; pools[i].user = e.target.value; paintSum(); });
+    passInp.addEventListener('input', e => { editing = true; pools[i].password = e.target.value; paintSum(); });
     const rng = card.querySelector('input[type=range]');
     const num = card.querySelector('.weight-num');
     rng.addEventListener('input', e => { editing = true; setWeight(i, e.target.value); });
@@ -622,7 +636,8 @@ async function savePools() {
   }
   const body = {
     pools: pools.map(p => {
-      const row = { url: p.url.trim(), user: p.user.trim(), weight: Number(p.weight) || 0 };
+      p.url = normUrl(p.url);
+      const row = { url: p.url, user: p.user.trim(), weight: Number(p.weight) || 0 };
       if (p.password) row.password = p.password;
       return row;
     })
@@ -655,11 +670,19 @@ async function savePools() {
 $('addPool').addEventListener('click', () => {
   if (pools.length >= 4) return;
   editing = true;
-  pools.push(blank());
+  const np = blank();
+  if (pools.length && pools[0].user) np.user = pools[0].user;
+  pools.push(np);
   if (pools.length === 1) pools[0].weight = 100;
   render();
 });
 $('splitEven').addEventListener('click', splitEven);
+$('resetPools').addEventListener('click', () => {
+  editing = false;
+  $('poolMsg').textContent = '';
+  $('poolMsg').className = 'msg';
+  loadPools(true);
+});
 $('savePools').addEventListener('click', savePools);
 loadPools(true);
 setInterval(() => loadPools(false), 5000);
