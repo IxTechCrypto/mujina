@@ -78,6 +78,11 @@ extern "C" {
 #define REG_SS_THRESH4						0x414
 #define REG_PLL_TABLE_SEL						0x418
 #define REG_SS_CORE_DIST						0x420
+#define REG_PLLCNT1						0x420
+#define REG_PLL_MUX						0x303c
+#define DEFAULT_PLL_MUX					0x108c000f
+#define DEFAULT_SPDSYC_CFG				0x80039700
+#define A3197S_CORE_COUNT				152
 #define REG_SS_LOG_TIMER					0x428
 #define REG_SS_LOG_PASS				0x42c
 #define REG_SS_LOG_FAIL				0x430

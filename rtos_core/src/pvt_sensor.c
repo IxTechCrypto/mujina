@@ -57,40 +57,41 @@ static void a3197s_pvt_select_mode(uint8_t miner_id, uint8_t mode, uint16_t asic
         write_tvsenw(miner_id, asic_id, 6);   /* bit2+bit1 (start+go) */
 }
 
+#define A3197S_T_A1 2.28746e-10    /* PVT temperature polynomial, code^4 coefficient */
+#define A3197S_T_A2 (-2.84236e-06) /* PVT temperature polynomial, code^3 coefficient */
+#define A3197S_T_A3 1.31753e-02    /* PVT temperature polynomial, code^2 coefficient */
+#define A3197S_T_A4 (-26.70380)    /* PVT temperature polynomial, code^1 coefficient */
+#define A3197S_T_A5 19725.61       /* PVT temperature polynomial, constant term */
+
+#define A3197S_T_MIN (-50.0) /* lowest valid decoded temperature, degC */
+#define A3197S_T_MAX (200.0) /* highest valid decoded temperature, degC */
+
 /* Raw TVSENR code -> degrees C, quartic polynomial. Coefficients are
  * hardware-calibration behavior determined experimentally against this
  * chip family -- no vendor datasheet or derivation is known/cited for
  * them. Do not change these values; if they're ever revisited, that
  * has to be re-validated against real chip readings, not derived from
  * first principles. */
-static double temp_decode(uint16_t raw)
+double decode_pvt_temp(uint16_t pvt_code)
 {
-        double temp;
-        double term1, term2, term3, term4;
-
-        term1 = pow(raw, 4) * pow(10, -10) *  2.28746;
-        term2 = pow(raw, 3) * pow(10,  -6) * -2.84236;
-        term3 = pow(raw, 2) * pow(10,  -2) *  1.31753;
-        term4 = -26.70380 * raw + 19725.61;
-
-        temp = term1 + term2 + term3 + term4;
-
-        if ((temp < -50) || (temp > 200))
-                temp = -273;
-
-        return temp;
+        double c = (double)pvt_code;
+        double t = (((A3197S_T_A1 * c + A3197S_T_A2) * c + A3197S_T_A3) * c + A3197S_T_A4) * c +
+                A3197S_T_A5;
+        if (t < A3197S_T_MIN || t > A3197S_T_MAX)
+                return -273.0;
+        return t;
 }
 
-/* Raw TVSENR code -> mV, linear. Same provenance note as temp_decode():
+/* Raw TVSENR code -> mV, linear. Same provenance note as decode_pvt_temp():
  * experimentally-derived hardware calibration constants, no known
  * datasheet citation, do not change without re-validating against real
  * chip readings. */
-static double volt_decode(uint16_t raw)
+uint16_t decode_pvt_volt(uint16_t volt)
 {
-        if (raw < 14)
+        double mv = ((double)volt * 1000.0 + 19144.2) / 3434.4847;
+        if (mv < 14.0)
                 return 0;
-
-        return (raw * 1000 + 19144.2) / 3434.4847;
+        return (uint16_t)(mv + 0.5);
 }
 
 void a3197s_pvt_init(uint8_t miner_id, uint16_t asic_id)
@@ -176,12 +177,12 @@ void pvt_tcore_update(uint8_t miner_id, uint16_t asic_id)
 
 double pvt_vcore_get(uint8_t miner_id, uint16_t asic_id)
 {
-        return volt_decode(raw_volt[miner_id][asic_id]);
+        return (double)decode_pvt_volt(raw_volt[miner_id][asic_id]);
 }
 
 double pvt_tcore_get(uint8_t miner_id, uint16_t asic_id)
 {
-        return temp_decode(raw_temp[miner_id][asic_id]);
+        return decode_pvt_temp(raw_temp[miner_id][asic_id]);
 }
 
 double pvt_tcore_avg_get(uint16_t asic_count, double *temp_avgs)
@@ -195,7 +196,7 @@ double pvt_tcore_avg_get(uint16_t asic_count, double *temp_avgs)
                 uint16_t board_cnt = 0;
 
                 for (chip = 0; chip < asic_count; chip++) {
-                        board_avg += temp_decode(raw_temp[board][chip]);
+                        board_avg += decode_pvt_temp(raw_temp[board][chip]);
                         board_cnt++;
                 }
 

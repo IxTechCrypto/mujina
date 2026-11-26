@@ -1,12 +1,10 @@
 /*
  * A3197S PLL programming: MHz<->register-encoding table lookups, the
  * blocking one-second-per-step ramp, and a3197s_pll_apply() (formerly
- * asic_set_miner_pll()) -- the PLL0-3 register write sequence bracketed
- * by the SmartSpeed SS_CTRL PRE/MID/COMMIT handshake (see
- * asic_smartspeed.c's a3197s_smartspeed_set_ctrl()). The call sequence
- * and every register write below are unchanged from the pre-split
- * function; only the 3 repeated SS_CTRL+SPD_SYNC_CFG write pairs were
- * factored into a shared helper.
+ * asic_set_miner_pll()) -- the PLL0-3 register write sequence with
+ * REG_PLL_MUX divider-mode updates, REG_PLLCNT1 lock checks, and the
+ * SmartSpeed SS_CTRL PRE/MID/COMMIT handshake (see asic_smartspeed.c's
+ * a3197s_smartspeed_set_ctrl()).
  */
 
 #include <stdint.h>
@@ -119,31 +117,166 @@ void asic_ramp_pll_freq(uint8_t miner_id, uint16_t init_freq, uint16_t target_fr
 	}
 }
 
+/* SS_CTRL (SmartSpeed control) register word */
+union a3197s_ss_ctrl {
+	struct {
+		uint32_t glbset : 3;
+		uint32_t glbsetvld : 1;
+		uint32_t ssdn_protect : 1;
+		uint32_t spdlow : 3;
+		uint32_t spdhigh : 3;
+		uint32_t spd_en : 1;
+		uint32_t ss_sel : 2;
+		uint32_t ss_pri : 1;
+		uint32_t glb_limit : 1;
+		uint32_t ss_pd : 16;
+	};
+	uint32_t raw;
+};
+
+typedef struct a3197s_pll_io {
+	void (*chip_select)(uint8_t miner_id, uint16_t chip_addr);
+	void (*set_reg)(uint8_t miner_id, uint32_t addr, uint32_t value);
+	uint32_t (*get_reg)(uint8_t miner_id, uint32_t addr);
+	uint16_t (*get_chip_select)(uint8_t miner_id);
+	void (*delay_ticks)(uint32_t ticks);
+} a3197s_pll_io_t;
+
+typedef struct a3197s_pll_cfg {
+	uint32_t freq[4];
+	uint32_t init_freq;
+	uint8_t  ssdn_pro, spdlow, spdhigh, ss_enable, pll_select;
+	uint8_t  ss_sel, ss_pri;
+	uint16_t ss_pd;
+} a3197s_pll_cfg_t;
+
+static uint8_t calc_mux_div_mode(uint32_t freq)
+{
+	if (freq < 400)
+		return 4;
+	if (freq < 600)
+		return 6;
+	if (freq < 800)
+		return 8;
+	return 10;
+}
+
+static uint32_t mux_word(uint32_t freq)
+{
+	return (DEFAULT_PLL_MUX & ~(0x0Fu << 21)) | ((uint32_t)calc_mux_div_mode(freq) << 21);
+}
+
+static void ss_ctrl_write(const a3197s_pll_io_t *io, uint8_t miner_id, uint16_t asic_id,
+			  uint32_t ss_ctrl)
+{
+	io->chip_select(miner_id, asic_id);
+	io->set_reg(miner_id, REG_SS_CTRL, ss_ctrl);
+	io->set_reg(miner_id, REG_SPD_SYNC_CFG, DEFAULT_SPDSYC_CFG);
+}
+
+static void pll_lock_check(const a3197s_pll_io_t *io, uint8_t miner_id, uint16_t asic_id,
+			   const char *pll, uint32_t want)
+{
+	uint32_t cnt;
+
+	io->delay_ticks(5);
+	if (asic_id == CHIP_ADDR_BROADCAST)
+		io->chip_select(miner_id, 0);
+
+	cnt = io->get_reg(miner_id, REG_PLLCNT1);
+	if (cnt != want)
+		fprintf(stderr, "board %d asic %d: %s did not lock (lock count 0x%08x, expected 0x%08x)\n",
+			miner_id, asic_id, pll, cnt, want);
+}
+
+static void a3197s_set_pll_seq(const a3197s_pll_io_t *io, uint8_t miner_id, uint16_t asic_id,
+			       const a3197s_pll_cfg_t *cfg)
+{
+	union a3197s_ss_ctrl ss_ctrl;
+	uint16_t             chip_select_id;
+
+	chip_select_id = io->get_chip_select(miner_id);
+
+	ss_ctrl.raw          = 0;
+	ss_ctrl.ssdn_protect = cfg->ssdn_pro;
+	ss_ctrl.spdlow       = cfg->spdlow;
+	ss_ctrl.spdhigh      = cfg->spdhigh;
+	ss_ctrl.glbsetvld    = 1;
+	ss_ctrl.glbset       = 1;
+	ss_ctrl.ss_sel       = cfg->ss_sel;
+	ss_ctrl.ss_pri       = cfg->ss_pri;
+	ss_ctrl.ss_pd        = cfg->ss_pd;
+	ss_ctrl_write(io, miner_id, asic_id, ss_ctrl.raw);
+	pll_lock_check(io, miner_id, asic_id, "PLL0", A3197S_CORE_COUNT);
+
+	io->chip_select(miner_id, asic_id);
+	io->set_reg(miner_id, REG_PLL1_FREQ, get_cpm_pll(cfg->freq[1]));
+	io->set_reg(miner_id, REG_PLL2_FREQ, get_cpm_pll(cfg->freq[2]));
+	io->set_reg(miner_id, REG_PLL3_FREQ, get_cpm_pll(cfg->freq[3]));
+	io->set_reg(miner_id, REG_ROLLTIME, ROLLTIME_TIMEOUT_CONST / cfg->freq[3]);
+	io->delay_ticks(1);
+
+	ss_ctrl.glbset = 2;
+	ss_ctrl_write(io, miner_id, asic_id, ss_ctrl.raw);
+	pll_lock_check(io, miner_id, asic_id, "PLL1", A3197S_CORE_COUNT << 8);
+
+	io->chip_select(miner_id, asic_id);
+	io->set_reg(miner_id, REG_PLL_MUX, mux_word(cfg->freq[1]) | (1 << 4));
+	io->set_reg(miner_id, REG_PLL0_FREQ, get_cpm_pll(cfg->freq[0]));
+	io->delay_ticks(1);
+	io->set_reg(miner_id, REG_PLL_MUX, mux_word(cfg->freq[0]));
+	io->delay_ticks(1);
+
+	ss_ctrl.spd_en = cfg->ss_enable;
+	ss_ctrl.glbset = cfg->pll_select;
+	ss_ctrl_write(io, miner_id, asic_id, ss_ctrl.raw);
+
+	io->chip_select(miner_id, chip_select_id);
+}
+
+static void pll_io_set_reg(uint8_t miner_id, uint32_t addr, uint32_t val)
+{
+	(void)a3197s_set_reg(miner_id, addr, val);
+}
+
+static uint16_t pll_io_get_chip_select(uint8_t miner_id)
+{
+	(void)miner_id;
+	return asic_get_chip_select();
+}
+
+static void pll_io_delay_ticks(uint32_t ticks)
+{
+	delay_ms(ticks);
+}
+
+static const a3197s_pll_io_t g_pll_io = {
+	.chip_select     = a3197s_select_chip,
+	.set_reg         = pll_io_set_reg,
+	.get_reg         = a3197s_get_reg,
+	.get_chip_select = pll_io_get_chip_select,
+	.delay_ticks     = pll_io_delay_ticks,
+};
+
 /* The PLL write sequence for whatever chip (or broadcast) is selected. */
-static void pll_write_sequence(uint8_t miner_id, uint32_t freq0, uint32_t freq1,
+static void pll_write_sequence(uint8_t miner_id, uint16_t asic_id,
+			       uint32_t freq0, uint32_t freq1,
 			       uint32_t freq2, uint32_t freq3)
 {
-	uint32_t tmp32;
+	a3197s_pll_cfg_t cfg = {
+		.freq       = { freq0, freq1, freq2, freq3 },
+		.init_freq  = freq0,
+		.ssdn_pro   = 0,
+		.spdlow     = 1,
+		.spdhigh    = 4,
+		.ss_enable  = 1,
+		.pll_select = 2,
+		.ss_sel     = 1,
+		.ss_pri     = 0,
+		.ss_pd      = 0,
+	};
 
-	/* SS_CTRL handshake bracketing this PLL step. */
-	a3197s_smartspeed_set_ctrl(miner_id, SS_CTRL_RAMP_PRE);
-
-	tmp32 = get_cpm_pll(freq1);
-	a3197s_set_reg(miner_id, REG_PLL1_FREQ, tmp32);
-	tmp32 = get_cpm_pll(freq2);
-	a3197s_set_reg(miner_id, REG_PLL2_FREQ, tmp32);
-	tmp32 = get_cpm_pll(freq3);
-	a3197s_set_reg(miner_id, REG_PLL3_FREQ, tmp32);
-
-	a3197s_smartspeed_set_ctrl(miner_id, SS_CTRL_RAMP_MID);
-
-	tmp32 = get_cpm_pll(freq0);
-	a3197s_set_reg(miner_id, REG_PLL0_FREQ, tmp32);
-
-	a3197s_smartspeed_set_ctrl(miner_id, SS_CTRL_RAMP_COMMIT);
-
-	tmp32 = ROLLTIME_TIMEOUT_CONST / freq3;
-	a3197s_set_reg(miner_id, REG_ROLLTIME, tmp32);
+	a3197s_set_pll_seq(&g_pll_io, miner_id, asic_id, &cfg);
 }
 
 void a3197s_pll_apply(uint8_t miner_id, uint16_t asic_id)
@@ -155,8 +288,7 @@ void a3197s_pll_apply(uint8_t miner_id, uint16_t asic_id)
 	chip_select_id = asic_get_chip_select();
 
 	if (!pll_offsets_active(miner_id)) {
-		a3197s_select_chip(miner_id, CHIP_ADDR_BROADCAST);
-		pll_write_sequence(miner_id, base[0], base[1], base[2], base[3]);
+		pll_write_sequence(miner_id, CHIP_ADDR_BROADCAST, base[0], base[1], base[2], base[3]);
 	} else {
 		/* Each chip gets the same handshake and writes the broadcast
 		 * path sends, addressed to it alone, at its own clocks. */
@@ -165,8 +297,7 @@ void a3197s_pll_apply(uint8_t miner_id, uint16_t asic_id)
 		for (chip = 0; chip < PLL_CHIP_OFFSET_MAX; chip++) {
 			int16_t off = g_pll_chip_offset[miner_id][chip];
 
-			a3197s_select_chip(miner_id, chip);
-			pll_write_sequence(miner_id, pll_offset_freq(base[0], off),
+			pll_write_sequence(miner_id, chip, pll_offset_freq(base[0], off),
 				pll_offset_freq(base[1], off), pll_offset_freq(base[2], off),
 				pll_offset_freq(base[3], off));
 		}

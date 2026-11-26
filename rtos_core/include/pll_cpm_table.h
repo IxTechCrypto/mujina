@@ -9,7 +9,8 @@
  * its own translation unit, separate from asic_engine.c's control logic,
  * specifically so a notice on this file doesn't have to cover code that
  * doesn't need one. */
-#define PLL_TABLE_ROWS 293
+#define PLL_TABLE_ROWS 349
+#define A3197S_CPM_TABLE_COUNT PLL_TABLE_ROWS
 
 extern const uint32_t cpm_table[PLL_TABLE_ROWS][2];
 
