@@ -1,7 +1,21 @@
 # Changelog
 
-## v5.2.0 (Unreleased)
-- **Multi-pool time-slicing (`pool_config`, `pool_alloc`, `pool_director`, `scheduler`)**: up to four stratum pools, weighted 60 s slots on the single Nano 3S chain, failover in list order, and `GET`/`PUT /api/v0/pools` applied in-process. `GET`/`PATCH /api/v0/pool` remain pool 1. Passwords are not returned. An existing `pool.conf` migrates to pool 1 at 100%.
+## v5.3.0 (Unreleased)
+- **Live Multi-Pool Hashrate Allocation (`pool_config`, `pool_alloc`, `pool_director`, `scheduler`, `api/v0.rs`, `dashboard.html`, `pool.html`)**:
+  - Up to 4 Stratum pools with weighted 60 s time-slicing on the single Nano 3S chain, automatic failover in list order (0% weight = failover backup), IPv4-first hostname resolution, low-difficulty share filtering, and per-pool reject reasons.
+  - `GET`/`PUT /api/v0/pools` applies pool changes live in-process without rebooting (`GET`/`PATCH /api/v0/pool` remains Pool 1; existing `pool.conf` migrates to Pool 1 at 100%).
+  - Eliminated AB-BA share-submission deadlock between `nano3s-worker` and `scheduler` under low-difficulty pools (`try_send` + bounded nonce drain + 256-slot share/command channels).
+  - Full multi-pool UI in `dashboard.html` and `/pool`: popular pool preset selector (AtlasPool, CKPool, Parasite, Public Pool, Ocean, Braiins), independent manual `%` inputs with mobile numeric keypad (`inputmode="numeric"`), one-click **Split Evenly**, auto-filled Worker from Pool 1, auto `stratum+tcp://` prefixing, **Reset** unsaved edits, and live per-pool `10m`/`1h` hashrate, shares, difficulty, and weight badges on the main dashboard.
+- **Dune (Arrakis) Theme (`dashboard.html`, `pool.html`, `info.html`, `led.html`, `tuning.html`, `firmware.html`, `nano3s_ui`)**:
+  - Added Dune (Arrakis) theme across all web pages and the 240×240 circular Nano 3S LCD (Dune Rise bitmap fonts, Fremen raccoon mascot, chamfered cards, and mobile responsive telemetry).
+- **Canaan A3197S RTOS SDK Hardening (`rtos_core`)**:
+  - Ported `a3197s_set_pll_seq()`, 349-entry `a3197s_cpm_table`, Horner PVT decode, voltage-first V/F ramp (`stage6_apply_voltage_raw()` before PLL ramp), bounded non-blocking PVT polling, and `UART_ERR_BLOCK`/`CHKDROP`/`SPDLOG` error tracking.
+- **Auto-Tuner & Per-Chip Tuner Suite (`nano3s*`)**:
+  - Automatic Stage 2 `ChipTuner` engagement across profile/target switches, pre-emptive `(temp_cap - 3.0 °C)` per-chip thermal backoff, `< 295 mV` series-string droop guard, `540/600 MHz` envelope, SmartSpeed constant-power voltage trimming, and mutex-guarded FIFO command queues.
+- **Buzzer Melodies (`peripheral::buzzer`)**:
+  - Added `nokia` and `imperial_march` melodies.
+
+## v5.2.0 (2026-11-21)
 - **NerdQX Standalone Embedded Firmware (`mujina-esp32`)**:
   - Embedded firmware crate for NerdQX (ESP32-S3R8 + 4x BM1370, `192.168.4.40`).
   - Implemented 16 MB partition table with 8 MB Octal PSRAM configuration and USB-Serial-JTAG console.
