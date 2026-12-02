@@ -1,6 +1,9 @@
 # Changelog
 
 ## v5.3.0 (Unreleased)
+- **Self-Healing `/mntapp` OTA & `ipc6.log` Cap (`nano3s.rs`, `mujina_display_startup.sh`, `rtos_core/src/main.c`)**:
+  - Reclaims `/mntapp` UBIFS space (in-place `ipc6.log` truncation `> 512 KiB`, legacy flash log cleanup while preserving the `/sharefs/biglog` symlink) before staging companion binaries so existing field units do not hit split-brain `ENOSPC` upgrades.
+  - Removed broken K230 `sharefs` `ftruncate()` spam in `rtos_core` and added Linux-side in-place `> 1 MiB` `ipc6.log` truncation at boot and in the 5-minute log watchdog.
 - **Live Multi-Pool Hashrate Allocation (`pool_config`, `pool_alloc`, `pool_director`, `scheduler`, `api/v0.rs`, `dashboard.html`, `pool.html`)**:
   - Up to 4 Stratum pools with weighted 60 s time-slicing on the single Nano 3S chain, automatic failover in list order (0% weight = failover backup), IPv4-first hostname resolution, low-difficulty share filtering, and per-pool reject reasons.
   - `GET`/`PUT /api/v0/pools` applies pool changes live in-process without rebooting (`GET`/`PATCH /api/v0/pool` remains Pool 1; existing `pool.conf` migrates to Pool 1 at 100%).
