@@ -13,8 +13,19 @@ APP=/mntapp/release/linux/app
 # Logging to /tmp prevents high-frequency wear on SPI NAND flash (/mntapp UBIFS).
 mkdir -p /tmp
 
-# Clean up legacy flash file on /mntapp to prevent UBIFS ENOSPC exhaustion
-rm -f $APP/fb_page 2>/dev/null || true
+# Clean up legacy flash files on /mntapp to prevent UBIFS ENOSPC exhaustion
+rm -f $APP/fb_page /sharefs/fb_button.log /sharefs/nano3s_ui.log /sharefs/ble_setup.log /sharefs/harness.log 2>/dev/null || true
+if [ -f /sharefs/biglog ] && [ ! -L /sharefs/biglog ]; then
+    rm -f /sharefs/biglog 2>/dev/null || true
+fi
+
+# Truncate /sharefs/ipc6.log in-place if it grew past 1 MiB (e.g. from older firmware)
+if [ -f /sharefs/ipc6.log ]; then
+    IPC6_SIZE=$(wc -c /sharefs/ipc6.log 2>/dev/null | awk '{print $1}')
+    if [ -n "$IPC6_SIZE" ] && [ "$IPC6_SIZE" -gt 1048576 ]; then
+        : > /sharefs/ipc6.log
+    fi
+fi
 
 # Ephemeral UI display page lives in RAM (tmpfs) to eliminate flash wear and avoid flash ENOSPC
 if [ ! -f /tmp/fb_page ] || [ "$(cat /tmp/fb_page 2>/dev/null)" = "wifi-setup" ]; then
@@ -83,7 +94,9 @@ fi
 ) &
 
 # [5] Log size watchdog:
-# Checks mujina-minerd.log every 5 minutes; if > 5MB, restart process to truncate cleanly.
+# Checks mujina-minerd.log and /sharefs/ipc6.log every 5 minutes.
+# Truncates /sharefs/ipc6.log in-place (>1 MiB) so O_APPEND writes from
+# rtos_core resume at offset 0 and UBIFS blocks on /mntapp are freed.
 (
     while true; do
         sleep 300
@@ -94,6 +107,12 @@ fi
                 if [ -n "$PID" ]; then
                     kill "$PID"
                 fi
+            fi
+        fi
+        if [ -f /sharefs/ipc6.log ]; then
+            IPC6_SIZE=$(wc -c /sharefs/ipc6.log 2>/dev/null | awk '{print $1}')
+            if [ -n "$IPC6_SIZE" ] && [ "$IPC6_SIZE" -gt 1048576 ]; then
+                : > /sharefs/ipc6.log
             fi
         fi
     done

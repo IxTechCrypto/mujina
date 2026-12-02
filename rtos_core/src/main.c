@@ -1481,62 +1481,10 @@ static int run_stage5_ipc(void)
 #define STAGE6_ROLLTIME_REFRESH_MS 1000
 #define STAGE6_STATUS_INTERVAL_SEC 15
 #define STAGE6_MAX_NONCES_LOGGED 32
-/* ipc6.log is written continuously for the whole life of --ipc6loop
- * (STATUS lines every STAGE6_STATUS_INTERVAL_SEC, plus per-event lines
- * for job/mode/autotune changes) with no other rotation -- cap its size
- * so a long-running session can't fill /sharefs. */
-#define IPC6_LOG_MAX_BYTES (2 * 1024 * 1024)
-
-/* Truncates /sharefs/ipc6.log in place once it exceeds IPC6_LOG_MAX_BYTES.
- * Called from the STATUS interval, so checked at most once every
- * STAGE6_STATUS_INTERVAL_SEC.
- *
- * Deliberately never closes/reopens fp: stage6_recv_handler() writes to
- * this same FILE* from the IPC library's own callback thread, with no
- * lock around those fprintf() calls (matching the rest of this file's
- * existing, tolerated risk level for interleaved log lines) -- closing
- * the stream here could race a concurrent write into a use-after-close.
- * ftruncate() + fseek() truncate the underlying file and reset the
- * write position without ever invalidating the stream, so a concurrent
- * fprintf() from the other thread stays safe (worst case, one line
- * lands right at the truncation point and reads oddly -- never a
- * crash). Relies on every fprintf(ctx->fp, ...) call site pairing with
- * an immediate fflush(), already true throughout this file, so there's
- * no unflushed buffered data to land at the wrong offset afterward. */
-static void ipc6_log_cap_size(FILE *fp)
-{
-	struct stat st;
-
-	if (!fp)
-		return;
-
-	/* fstat(), not ftell(): live-tested on real hardware (2026-08-08)
-	 * and ftell() on this musl build did not reflect the file's true
-	 * on-disk size here, so the cap silently never fired. fstat()
-	 * asks the kernel for the actual current size directly, with no
-	 * dependency on the stream's own buffered/cached position. */
-	if (fstat(fileno(fp), &st) != 0) {
-		fprintf(fp, "ipc6_log_cap_size: fstat failed, errno=%d (%s)\n", errno, strerror(errno));
-		fflush(fp);
-		return;
-	}
-	if (st.st_size < IPC6_LOG_MAX_BYTES)
-		return;
-
-	if (ftruncate(fileno(fp), 0) == 0) {
-		fseek(fp, 0, SEEK_SET);
-		fprintf(fp, "ipc6.log truncated at %lld bytes (cap=%d)\n",
-			(long long)st.st_size, IPC6_LOG_MAX_BYTES);
-		fflush(fp);
-	} else {
-		/* Truncation failed -- can't write "at the start" of a file we
-		 * couldn't shrink, so this note just appends normally instead,
-		 * which itself demonstrates whether appends still work. */
-		fprintf(fp, "ipc6_log_cap_size: ftruncate failed at %lld bytes, errno=%d (%s)\n",
-			(long long)st.st_size, errno, strerror(errno));
-		fflush(fp);
-	}
-}
+/* /sharefs/ipc6.log is opened with "a" (O_APPEND) for the life of --ipc6loop.
+ * K230 sharefs ignores ftruncate(fd, 0) (returning 0 without shrinking the
+ * Linux-side file), so Linux-side mujina_display_startup.sh and mujina-minerd
+ * own in-place truncation (O_TRUNC) to prevent /mntapp UBIFS ENOSPC. */
 
 /* Periodic frequency auto-tune: steps PLL frequency up or down based on
  * measured fail rate (spd_dh), holding voltage fixed. Frequency-only;
@@ -2365,7 +2313,6 @@ static void *stage6_worker(void *arg)
 				st.ghsmm, st.ghsspd, st.spd_dh, st.temp_avg, st.temp_max, st.err_crc,
 				st.nonce_read_err, st.nonce_bad_len, st.nonce_overflow, st.regread_err);
 			fflush(ctx->fp);
-			ipc6_log_cap_size(ctx->fp);
 
 			/* Bound the wire trace to the first few STATUS intervals. */
 			wiretrace_status_count++;

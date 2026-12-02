@@ -587,11 +587,74 @@ fn env_enabled() -> bool {
         .unwrap_or(false)
 }
 
+/// Reclaims space on `/mntapp` (7.4 MiB UBIFS) before staging companion updates.
+///
+/// Truncates `ipc6.log` in-place (never unlinks, since `rtos_core` holds an
+/// open `O_APPEND` fd) when it exceeds `max_ipc6_bytes`, and removes legacy
+/// flash files / stale `.new` staging artifacts.
+#[cfg(any(all(feature = "nano3s", target_arch = "riscv64"), test))]
+fn reclaim_mntapp_space_in(
+    mntapp_app_dir: &std::path::Path,
+    sharefs_dir: &std::path::Path,
+    max_ipc6_bytes: u64,
+) {
+    let ipc6_path = sharefs_dir.join("ipc6.log");
+    if let Ok(meta) = std::fs::metadata(&ipc6_path) {
+        let len = meta.len();
+        if len > max_ipc6_bytes {
+            match std::fs::OpenOptions::new().write(true).truncate(true).open(&ipc6_path) {
+                Ok(_) => tracing::info!(
+                    "Reclaimed {} bytes by truncating {} in-place",
+                    len,
+                    ipc6_path.display()
+                ),
+                Err(e) => tracing::warn!(
+                    "Failed to truncate {}: {}",
+                    ipc6_path.display(),
+                    e
+                ),
+            }
+        }
+    }
+
+    let legacy_paths = [
+        mntapp_app_dir.join("fb_page"),
+        mntapp_app_dir.join("fb_button.new"),
+        mntapp_app_dir.join("mujina_display_startup.sh.new"),
+        sharefs_dir.join("rtos_core.elf.new"),
+        sharefs_dir.join("fb_button.log"),
+        sharefs_dir.join("nano3s_ui.log"),
+        sharefs_dir.join("ble_setup.log"),
+        sharefs_dir.join("harness.log"),
+    ];
+    for path in &legacy_paths {
+        if let Err(e) = std::fs::remove_file(path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("Failed to remove legacy {}: {}", path.display(), e);
+            }
+        }
+    }
+
+    // rcS symlinks /sharefs/biglog -> /data/userdata/log/biglog; only remove if
+    // it is a regular file on /mntapp, never unlink the symlink itself.
+    let biglog_path = sharefs_dir.join("biglog");
+    if let Ok(meta) = std::fs::symlink_metadata(&biglog_path) {
+        if !meta.file_type().is_symlink() {
+            if let Err(e) = std::fs::remove_file(&biglog_path) {
+                tracing::warn!("Failed to remove legacy {}: {}", biglog_path.display(), e);
+            }
+        }
+    }
+}
+
 #[cfg(all(feature = "nano3s", target_arch = "riscv64"))]
 mod companion_binaries {
+    use super::reclaim_mntapp_space_in;
+    const IPC6_LOG_RECLAIM_THRESHOLD_BYTES: u64 = 512 * 1024;
     use std::fs;
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
     use std::process::Command;
     use tracing::{error, info, warn};
 
@@ -621,6 +684,11 @@ mod companion_binaries {
     ));
 
     pub fn sync_companion_binaries() {
+        reclaim_mntapp_space_in(
+            Path::new("/mntapp/release/linux/app"),
+            Path::new("/sharefs"),
+            IPC6_LOG_RECLAIM_THRESHOLD_BYTES,
+        );
         sync_one("/data/nano3s_ui", EMBEDDED_NANO3S_UI, Some("nano3s_ui"));
         sync_one("/mntapp/release/linux/app/fb_button", EMBEDDED_FB_BUTTON, Some("fb_button"));
         let startup_lf: Vec<u8> = EMBEDDED_STARTUP_SH.iter().copied().filter(|&b| b != b'\r').collect();
@@ -5057,5 +5125,61 @@ mod tests {
         assert_eq!(cfg.auto_tune_profile, None);
         assert!(!cfg.chip_tune);
         assert_eq!(cfg.chip_offset_mhz, None);
+    }
+
+    #[test]
+    fn reclaim_mntapp_space_truncates_ipc6_and_cleans_legacy_files() {
+        use std::fs;
+        let base = std::env::temp_dir().join(format!(
+            "mujina_reclaim_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let app_dir = base.join("app");
+        let sharefs_dir = base.join("sharefs");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::create_dir_all(&sharefs_dir).unwrap();
+
+        let ipc6 = sharefs_dir.join("ipc6.log");
+        fs::write(&ipc6, vec![b'x'; 2048]).unwrap();
+
+        let legacy = [
+            app_dir.join("fb_page"),
+            app_dir.join("fb_button.new"),
+            app_dir.join("mujina_display_startup.sh.new"),
+            sharefs_dir.join("rtos_core.elf.new"),
+            sharefs_dir.join("fb_button.log"),
+            sharefs_dir.join("nano3s_ui.log"),
+            sharefs_dir.join("ble_setup.log"),
+            sharefs_dir.join("harness.log"),
+            sharefs_dir.join("biglog"),
+        ];
+        for p in &legacy {
+            fs::write(p, b"stale").unwrap();
+        }
+        let keep_elf = sharefs_dir.join("rtos_core.elf");
+        let keep_init = sharefs_dir.join("init.sh");
+        fs::write(&keep_elf, b"elf").unwrap();
+        fs::write(&keep_init, b"init").unwrap();
+
+        reclaim_mntapp_space_in(&app_dir, &sharefs_dir, 1024);
+
+        assert!(ipc6.exists(), "ipc6.log must be truncated in-place, not unlinked");
+        assert_eq!(fs::metadata(&ipc6).unwrap().len(), 0);
+        for p in &legacy {
+            assert!(!p.exists(), "legacy file {} should be removed", p.display());
+        }
+        assert!(keep_elf.exists());
+        assert!(keep_init.exists());
+
+        // Below-threshold ipc6.log should not be touched.
+        fs::write(&ipc6, b"small").unwrap();
+        reclaim_mntapp_space_in(&app_dir, &sharefs_dir, 1024);
+        assert_eq!(fs::read(&ipc6).unwrap(), b"small");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
