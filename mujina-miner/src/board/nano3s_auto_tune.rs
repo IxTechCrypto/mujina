@@ -523,12 +523,14 @@ pub(crate) const FAN_FULL_OVER_CAP_C: f32 = 3.0;
 pub(crate) const FAN_TARGET_BELOW_CAP_C: f32 = 5.0;
 const TEMP_PLAUSIBLE_MAX_C: f32 = 150.0;
 
-/// Default chip-temp fan target: Efficient 68 C, Quiet 65 C (cooler is the
-/// point of those profiles), Balanced/MaxHash cap - 5 C.
+/// Default chip-temp fan target: Efficient 68 C, Quiet 65 C, MaxHash 75 C
+/// (reclaims ~12-14 W of CMOS leakage while staying safely above the < 60 C
+/// A3197S cold-silicon ITD cliff), Balanced cap - 2 C (capped at 90 C).
 pub(crate) fn default_fan_target_c(profile: Option<TuneProfile>, cap: f32) -> f32 {
     match profile {
         Some(TuneProfile::Efficient) => 68.0,
         Some(TuneProfile::Quiet) => 65.0,
+        Some(TuneProfile::MaxHash) => 75.0f32.min(cap - 2.0),
         _ => 90.0f32.min(cap - 2.0),
     }
 }
@@ -1672,7 +1674,7 @@ mod tests {
         for (p, want) in [
             (TuneProfile::Quiet, 65.0),
             (TuneProfile::Balanced, 88.0), // cap 90.0 - 2.0 = 88.0 (optimal 90C clamped by Balanced cap)
-            (TuneProfile::MaxHash, 90.0),  // optimal 90.0C (cap 92 - 2 = 90.0)
+            (TuneProfile::MaxHash, 75.0),  // 75 C reclaims leakage above <60 C ITD cliff
         ] {
             let mut o = AutoTune::new();
             o.enable(p);

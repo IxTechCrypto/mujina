@@ -1870,7 +1870,7 @@ fn build_auto_tune_directive(
     let mut line = auto_tune::directive_for_request(profile, fan_target_c);
     let chip_flag = match per_chip {
         Some(on) => Some(on),
-        None => profile.map(|_| false),
+        None => profile.map(|p| p.is_some()),
     };
     if let Some(on) = chip_flag {
         line.push_str(if on { ";chip=on" } else { ";chip=off" });
@@ -1898,7 +1898,7 @@ fn apply_auto_tune_directive_to_conf(cfg: &mut PersistedTuning, d: &auto_tune::A
                 cfg.auto_memory = None;
             }
             cfg.chip_offset_mhz = None;
-            cfg.chip_tune = d.chip_tune.unwrap_or(false);
+            cfg.chip_tune = d.chip_tune.unwrap_or(true);
         }
         Some(None) => {
             cfg.auto_tune_profile = None;
@@ -3512,7 +3512,7 @@ fn run_worker(
                         let zeros = [0i16; CHIP_COUNT];
                         send_chip_offsets(zeros, &mut chip_offset_mhz, "profile switched");
                         persisted_chip_offsets = zeros;
-                        let chip_on = parsed.as_ref().ok().and_then(|d| d.chip_tune).unwrap_or(false);
+                        let chip_on = parsed.as_ref().ok().and_then(|d| d.chip_tune).unwrap_or(true);
                         persisted_tuning.chip_tune = chip_on;
                         update_tuning_conf(|cfg| {
                             cfg.chip_offset_mhz = None;
@@ -5069,33 +5069,32 @@ mod tests {
             ..Default::default()
         };
 
-        // Switching to MaxHash without explicit per_chip defaults to chip=off
-        // and clears persisted chip offsets.
+        // Switching to MaxHash without explicit per_chip defaults to chip=on
+        // and clears old persisted chip offsets.
         let line = build_auto_tune_directive(
             Some(Some(TuneChoice::Profile(TuneProfile::MaxHash))),
             None,
             None,
             None,
         );
-        assert_eq!(line, "auto_tune:max_hash;chip=off");
+        assert_eq!(line, "auto_tune:max_hash;chip=on");
         let parsed = auto_tune::parse_auto_tune_directive(line.strip_prefix("auto_tune:").unwrap())
             .expect("valid directive");
         apply_auto_tune_directive_to_conf(&mut cfg, &parsed);
         assert_eq!(cfg.auto_tune_profile, Some(TuneChoice::Profile(TuneProfile::MaxHash)));
-        assert!(!cfg.chip_tune);
+        assert!(cfg.chip_tune);
         assert_eq!(cfg.chip_offset_mhz, None);
 
-        // Standalone per-chip toggle (`profile: None`) enables chip tuning
-        // without changing the active profile.
-        let keep_on = build_auto_tune_directive(None, None, Some(true), None);
-        assert_eq!(keep_on, "auto_tune:keep;chip=on");
-        let parsed_keep =
-            auto_tune::parse_auto_tune_directive(keep_on.strip_prefix("auto_tune:").unwrap())
+        // Explicit per_chip=false opts out.
+        let opt_out = build_auto_tune_directive(None, None, Some(false), None);
+        assert_eq!(opt_out, "auto_tune:keep;chip=off");
+        let parsed_opt_out =
+            auto_tune::parse_auto_tune_directive(opt_out.strip_prefix("auto_tune:").unwrap())
                 .expect("valid keep directive");
-        apply_auto_tune_directive_to_conf(&mut cfg, &parsed_keep);
-        assert!(cfg.chip_tune);
+        apply_auto_tune_directive_to_conf(&mut cfg, &parsed_opt_out);
+        assert!(!cfg.chip_tune);
 
-        // Switching to a Target also clears offsets and disables chip tuning.
+        // Switching to a Target also clears offsets and enables chip tuning by default.
         cfg.chip_offset_mhz = Some([-40; CHIP_COUNT]);
         let target_line = build_auto_tune_directive(
             Some(Some(TuneChoice::Target(TuneTarget::Power(140.0)))),
@@ -5103,13 +5102,13 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(target_line, "auto_tune:power:140;chip=off");
+        assert_eq!(target_line, "auto_tune:power:140;chip=on");
         let parsed_target =
             auto_tune::parse_auto_tune_directive(target_line.strip_prefix("auto_tune:").unwrap())
                 .expect("valid target directive");
         apply_auto_tune_directive_to_conf(&mut cfg, &parsed_target);
         assert_eq!(cfg.auto_tune_profile, Some(TuneChoice::Target(TuneTarget::Power(140.0))));
-        assert!(!cfg.chip_tune);
+        assert!(cfg.chip_tune);
         assert_eq!(cfg.chip_offset_mhz, None);
 
         // Disabling AutoTune (`auto_tune:off`) also clears persisted chip offsets

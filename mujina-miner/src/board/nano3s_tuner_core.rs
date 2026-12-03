@@ -259,6 +259,7 @@ pub struct Caps {
     /// Trim voltage for efficiency while stable.
     pub seek_efficiency: bool,
     pub continuous: bool,
+    pub vf_trade_at_power_cap: bool,
     pub max_fail_rate_pct: Option<f32>,
 }
 
@@ -282,6 +283,7 @@ impl TuneProfile {
             seek_hash,
             seek_efficiency,
             continuous: false,
+            vf_trade_at_power_cap: matches!(self, TuneProfile::MaxHash),
             max_fail_rate_pct,
         }
     }
@@ -337,6 +339,7 @@ impl TuneMode {
                 seek_hash: false,
                 seek_efficiency: false,
                 continuous: false,
+                vf_trade_at_power_cap: false,
                 max_fail_rate_pct: env.max_fail_rate_pct,
             },
             TuneMode::Target(TuneTarget::Hashrate(_)) => Caps {
@@ -348,6 +351,7 @@ impl TuneMode {
                 seek_hash: false,
                 seek_efficiency: false,
                 continuous: false,
+                vf_trade_at_power_cap: false,
                 // Like MaxHash, an aggressive hashrate target pushes chips to their
                 // frequency edge; allow up to 25% fail rate before stepping down.
                 max_fail_rate_pct: env.max_fail_rate_pct.map(|m| m.max(25.0)),
@@ -1189,8 +1193,13 @@ impl AutoTuner {
         // over the envelope's limit, the trim went past the stability cliff:
         // step back to the last good voltage and lock there. `probe_floor_mv`
         // keeps the efficiency walk from trimming to it again.
+        let trim_max_fail = if caps.vf_trade_at_power_cap {
+            env.max_fail_rate_pct.or(caps.max_fail_rate_pct)
+        } else {
+            caps.max_fail_rate_pct
+        };
         if let Some(prev_mv) = self.pending_trim_from_mv.take()
-            && let (Some(max), Some(rate)) = (caps.max_fail_rate_pct, m.fail_rate_pct)
+            && let (Some(max), Some(rate)) = (trim_max_fail, m.fail_rate_pct)
             && rate > max
         {
             let failed_mv = self.commanded_voltage(m);
@@ -1215,6 +1224,13 @@ impl AutoTuner {
         {
             let commanded_v = self.commanded_voltage(m);
             self.probe_floor_mv = self.probe_floor_mv.max(commanded_v);
+            if let Some((b, ..)) = self.best
+                && m.frequency_mhz <= b.frequency_mhz + FREQ_TOLERANCE_MHZ
+                && commanded_v + VOLT_TOLERANCE_MV >= b.core_voltage_mv
+            {
+                self.best = None;
+                self.pending_reject_mhz = None;
+            }
             self.phase = TunePhase::Seeking;
             let up = env.voltage_up(commanded_v);
             if up <= env.max_voltage_mv && m.power_w < caps.power_w - 1.0 {
@@ -1316,29 +1332,57 @@ impl AutoTuner {
                     && m.power_w <= best_power * (1.0 - POWER_SAVING_MARGIN)
                     && hashrate >= best_hash * (1.0 - HASHRATE_EQUAL_TOLERANCE);
                 let eff_win = power_win || efficiency < best_eff * (1.0 - IMPROVEMENT_MARGIN);
-                let is_climb = m.frequency_mhz > best_sp.frequency_mhz + FREQ_TOLERANCE_MHZ
+                let is_freq_climb = m.frequency_mhz > best_sp.frequency_mhz + FREQ_TOLERANCE_MHZ;
+                let same_freq = (m.frequency_mhz - best_sp.frequency_mhz).abs() <= FREQ_TOLERANCE_MHZ;
+                let is_same_freq_higher_v =
+                    same_freq && commanded_v > best_sp.core_voltage_mv + VOLT_TOLERANCE_MV;
+                let is_climb = is_freq_climb
                     || (caps.seek_hash
                         && !caps.seek_efficiency
+                        && !caps.vf_trade_at_power_cap
                         && commanded_v > best_sp.core_voltage_mv + VOLT_TOLERANCE_MV);
                 let fine_climb_win = env.average_judgement
                     && is_climb
                     && (hashrate > best_hash * 1.005
-                        || (m.fail_rate_pct.is_some_and(|r| r <= caps.max_fail_rate_pct.unwrap_or(5.0))
+                        || (is_freq_climb
+                            && m.fail_rate_pct.is_some_and(|r| r <= caps.max_fail_rate_pct.unwrap_or(5.0))
                             && m.power_w > best_power + 0.5
                             && hashrate >= best_hash * (1.0 - HASHRATE_EQUAL_TOLERANCE)));
+                let is_vf_trade_trim = caps.vf_trade_at_power_cap
+                    && same_freq
+                    && commanded_v + VOLT_TOLERANCE_MV < best_sp.core_voltage_mv;
+                let trim_fail_ok = match (env.max_fail_rate_pct.or(caps.max_fail_rate_pct), m.fail_rate_pct) {
+                    (Some(max), Some(rate)) => rate <= max,
+                    _ => true,
+                };
+                let vf_trade_win = is_vf_trade_trim
+                    && trim_fail_ok
+                    && hashrate >= best_hash * (1.0 - HASHRATE_EQUAL_TOLERANCE)
+                    && (eff_win || m.power_w <= best_power - 0.8);
                 let hash_win = hashrate > best_hash * (1.0 + IMPROVEMENT_MARGIN) || fine_climb_win;
 
                 if caps.seek_hash && caps.seek_efficiency {
                     hash_win || eff_win
                 } else if caps.seek_efficiency {
                     eff_win
+                } else if caps.vf_trade_at_power_cap && is_same_freq_higher_v {
+                    false
                 } else {
-                    hash_win
+                    hash_win || vf_trade_win
                 }
             }
         };
 
         if strictly_improved {
+            let vf_trade_unlocked_headroom = caps.vf_trade_at_power_cap
+                && self.best.is_some_and(|(best_sp, ..)| {
+                    (m.frequency_mhz - best_sp.frequency_mhz).abs() <= FREQ_TOLERANCE_MHZ
+                        && commanded_v + VOLT_TOLERANCE_MV < best_sp.core_voltage_mv
+                })
+                && (caps.power_w - m.power_w) > (1.0 + env.best_point_margin_w);
+            if vf_trade_unlocked_headroom {
+                self.probe_ceiling_mhz = env.max_freq_mhz + env.freq_step_mhz;
+            }
             self.pending_reject_mhz = None;
             self.best = Some((
                 TuneSetpoint {
@@ -1940,6 +1984,32 @@ impl AutoTuner {
                 m,
             );
             return Some(TuneAction::SetVoltage(trimmed));
+        }
+
+        if caps.vf_trade_at_power_cap {
+            let power_margin = caps.power_w - m.power_w;
+            let power_capped = power_margin <= 6.0 + env.best_point_margin_w;
+            let warm_enough = m.asic_temp_c >= 65.0;
+            let stable_enough = m.fail_rate_pct.map_or(true, |r| r < 5.0);
+            let vf_trimmed = env.voltage_down(current_v);
+            if power_capped
+                && m.frequency_mhz < env.max_freq_mhz
+                && warm_enough
+                && stable_enough
+                && vf_trimmed >= env.min_voltage_mv
+                && vf_trimmed > self.probe_floor_mv
+            {
+                self.pending_trim_from_mv = Some(current_v);
+                self.last_commanded_voltage_mv = Some(vf_trimmed);
+                self.log_event(
+                    format!(
+                        "vf-trade: power-capped ({:.1}W), trimming voltage to {vf_trimmed} mV for clock headroom",
+                        m.power_w
+                    ),
+                    m,
+                );
+                return Some(TuneAction::SetVoltage(vf_trimmed));
+            }
         }
 
         if self.continuous {
@@ -3590,5 +3660,178 @@ mod tests {
             .filter(|e| e.message == "warmup stall unresolved after 2 re-inits")
             .count();
         assert_eq!(gave_up_count, 1);
+    }
+
+    #[test]
+    fn max_hash_vf_trade_trims_voltage_when_power_capped_then_climbs_clock() {
+        let env = TuneEnvelope {
+            max_hash: CapLimits { temp_c: 92.0, power_w: 137.0 },
+            max_voltage_mv: 3912,
+            average_judgement: true,
+            trim_steps_per_judgement: 3,
+            best_point_margin_w: 3.0,
+            ..nano_env()
+        };
+        let mut t = AutoTuner::default();
+        t.set_envelope(env);
+        t.enable_profile(TuneProfile::MaxHash);
+        // Establish known-good at 400 MHz @ 3886 mV, 133.5 W (power-capped within 6 W + 3 W), 75 C, 1% fail.
+        let m1 = Metrics {
+            asic_temp_c: 75.0,
+            power_w: 133.5,
+            hashrate_ths: 6.56,
+            frequency_mhz: 400.0,
+            core_voltage_mv: 3886,
+            fan_auto: Some(true),
+            fan_min_percent: None,
+            fail_rate_pct: Some(1.0),
+        };
+        let mut action = None;
+        for _ in 0..env.settle_cycles {
+            action = t.evaluate(&m1);
+        }
+        assert_eq!(action, Some(TuneAction::SetVoltage(3860)));
+
+        // Trimmed to 3860 mV: realistic -1.5 W drop (132.0 W) at equal hashrate -> accepted via vf_trade_win & climbs to 410 MHz.
+        let m2 = Metrics {
+            power_w: 132.0,
+            core_voltage_mv: 3860,
+            ..m1
+        };
+        for _ in 0..env.settle_cycles {
+            action = t.evaluate(&m2);
+        }
+        assert_eq!(action, Some(TuneAction::SetFrequency(410.0)));
+    }
+
+    #[test]
+    fn max_hash_vf_trade_skips_trim_when_cold_itd_guard() {
+        let env = TuneEnvelope {
+            max_hash: CapLimits { temp_c: 92.0, power_w: 137.0 },
+            max_voltage_mv: 3912,
+            best_point_margin_w: 3.0,
+            ..nano_env()
+        };
+        let mut t = AutoTuner::default();
+        t.set_envelope(env);
+        t.enable_profile(TuneProfile::MaxHash);
+        // Below 65 C ITD guard: must NOT trim voltage even when power-capped.
+        let m = Metrics {
+            asic_temp_c: 58.0,
+            power_w: 133.5,
+            hashrate_ths: 6.56,
+            frequency_mhz: 400.0,
+            core_voltage_mv: 3886,
+            fan_auto: Some(true),
+            fan_min_percent: None,
+            fail_rate_pct: Some(1.0),
+        };
+        let mut action = None;
+        for _ in 0..env.settle_cycles {
+            action = t.evaluate(&m);
+        }
+        assert_eq!(action, None);
+        assert_eq!(t.phase(), TunePhase::Locked);
+    }
+
+    #[test]
+    fn max_hash_vf_trade_reverts_and_locks_without_looping_on_bad_trim() {
+        let env = TuneEnvelope {
+            max_hash: CapLimits { temp_c: 92.0, power_w: 137.0 },
+            max_voltage_mv: 3912,
+            best_point_margin_w: 3.0,
+            ..nano_env()
+        };
+        let mut t = AutoTuner::default();
+        t.set_envelope(env);
+        t.enable_profile(TuneProfile::MaxHash);
+        let m1 = Metrics {
+            asic_temp_c: 75.0,
+            power_w: 133.5,
+            hashrate_ths: 6.56,
+            frequency_mhz: 400.0,
+            core_voltage_mv: 3886,
+            fan_auto: Some(true),
+            fan_min_percent: None,
+            fail_rate_pct: Some(1.0),
+        };
+        let mut action = None;
+        for _ in 0..nano_env().settle_cycles {
+            action = t.evaluate(&m1);
+        }
+        assert_eq!(action, Some(TuneAction::SetVoltage(3860)));
+
+        // Bad trim: fail rate spikes to 12% (> 10% env.max_fail_rate_pct, < 25% MaxHash limit)
+        // with unchanged hashrate (6.56 TH/s) so the 10% fail-rate guard itself triggers the revert.
+        let m_bad = Metrics {
+            power_w: 132.0,
+            core_voltage_mv: 3860,
+            fail_rate_pct: Some(12.0),
+            ..m1
+        };
+        for _ in 0..nano_env().settle_cycles {
+            action = t.evaluate(&m_bad);
+        }
+        assert_eq!(action, Some(TuneAction::SetVoltage(3886)));
+
+        // Back at 3886 mV: must lock without retrying 3860 mV.
+        for _ in 0..nano_env().settle_cycles {
+            action = t.evaluate(&m1);
+        }
+        assert_eq!(action, None);
+        assert_eq!(t.phase(), TunePhase::Locked);
+    }
+
+    #[test]
+    fn max_hash_vf_trade_unstable_best_steps_up_voltage_without_oscillating() {
+        let env = TuneEnvelope {
+            max_hash: CapLimits { temp_c: 92.0, power_w: 137.0 },
+            max_voltage_mv: 3912,
+            average_judgement: true,
+            trim_steps_per_judgement: 3,
+            best_point_margin_w: 3.0,
+            ..nano_env()
+        };
+        let mut t = AutoTuner::default();
+        t.set_envelope(env);
+        t.enable_profile(TuneProfile::MaxHash);
+
+        // Establish best at (450 MHz, 3808 mV).
+        let m_ok = Metrics {
+            asic_temp_c: 75.0,
+            power_w: 131.0,
+            hashrate_ths: 6.80,
+            frequency_mhz: 450.0,
+            core_voltage_mv: 3808,
+            fan_auto: Some(true),
+            fan_min_percent: None,
+            fail_rate_pct: Some(1.0),
+        };
+        for _ in 0..env.settle_cycles {
+            t.evaluate(&m_ok);
+        }
+        assert_eq!(t.best_point().unwrap().0.core_voltage_mv, 3808);
+
+        // Cold-boot / ITD: (450 MHz, 3808 mV) exceeds 25% fail rate -> must clear best and step up to 3834 mV.
+        let m_fail = Metrics { asic_temp_c: 55.0, fail_rate_pct: Some(32.0), ..m_ok };
+        let mut action = None;
+        for _ in 0..env.settle_cycles {
+            action = t.evaluate(&m_fail);
+        }
+        assert_eq!(action, Some(TuneAction::SetVoltage(3834)));
+
+        // At (450 MHz, 3834 mV) with 4% fail rate: must record new best at 3834 mV, NOT revert back to 3808 mV.
+        let m_recovered = Metrics {
+            asic_temp_c: 55.0,
+            power_w: 133.0,
+            core_voltage_mv: 3834,
+            fail_rate_pct: Some(4.0),
+            ..m_ok
+        };
+        for _ in 0..env.settle_cycles {
+            action = t.evaluate(&m_recovered);
+        }
+        assert_eq!(t.best_point().unwrap().0.core_voltage_mv, 3834);
+        assert_ne!(action, Some(TuneAction::SetVoltage(3808)));
     }
 }
