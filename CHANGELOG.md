@@ -1,6 +1,9 @@
 # Changelog
 
 ## v5.3.0 (Unreleased)
+- **MaxHash `75 °C` Target, Power-Capped V/F Trade & Auto Stage 2 Per-Chip (`nano3s_auto_tune.rs`, `nano3s_tuner_core.rs`, `nano3s.rs`)**:
+  - Set `MaxHash` default fan target to `75 °C` (reclaiming ~12–14 W of CMOS leakage while staying above the `< 60 °C` A3197S ITD cliff) and added ITD-guarded, loop-free power-capped V/F trade.
+  - Defaulted Stage 2 `ChipTuner` (`chip_tune`) to `on` on profile/target switches (while still zeroing old offsets to `[0; 12]`), matching the dashboard UI.
 - **Self-Healing `/mntapp` OTA & `ipc6.log` Cap (`nano3s.rs`, `mujina_display_startup.sh`, `rtos_core/src/main.c`)**:
   - Reclaims `/mntapp` UBIFS space (in-place `ipc6.log` truncation `> 512 KiB`, legacy flash log cleanup while preserving the `/sharefs/biglog` symlink) before staging companion binaries so existing field units do not hit split-brain `ENOSPC` upgrades.
   - Removed broken K230 `sharefs` `ftruncate()` spam in `rtos_core` and added Linux-side in-place `> 1 MiB` `ipc6.log` truncation at boot and in the 5-minute log watchdog.
