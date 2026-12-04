@@ -1691,11 +1691,14 @@
       </select>
     </div>
     <div class="row" id="psuCustomRow" style="display:none;margin-top:10px">
-      <label for="psuCustomInput">Board Power Ceiling <small style="color:var(--dim)">Watts (50–140W)</small></label>
-      <input type="number" id="psuCustomInput" name="psu_power_w" min="50" max="140" step="1" value="135" autocomplete="off" style="width:90px">
+      <label for="psuCustomInput">Board Power Ceiling <small style="color:var(--dim)">Watts (50–160W)</small></label>
+      <input type="number" id="psuCustomInput" name="psu_power_w" min="50" max="160" step="1" value="135" autocomplete="off" style="width:90px">
     </div>
     <div id="psuOverclockWarning" style="display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:rgba(255,170,0,0.12);border:1px solid rgba(255,170,0,0.3);color:var(--amber,#ffaa00);font-size:12px;line-height:1.4">
-      ⚠️ <strong>Overclock / Headroom Warning:</strong> Exceeds the standard 80% USB-PD continuous duty rating. Requires a high-grade 140W+ GaN adapter or a dedicated Mean Well DC power supply (e.g. 24–28V via XT30). Board VRM ceiling (140W) and thermal trip backstops remain permanently enforced.
+      ⚠️ <strong>Overclock / Headroom Warning:</strong> Exceeds the standard 80% USB-PD continuous duty rating. Requires a high-grade 140W+ GaN adapter or a dedicated Mean Well DC power supply (e.g. 24–28V via XT30). Board VRM ceiling (140W, or up to 160W at ≥26V) and thermal trip backstops remain permanently enforced.
+    </div>
+    <div id="psuExtremeWarning" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:rgba(255,70,70,0.12);border:1px solid rgba(255,70,70,0.35);color:var(--red,#ff6b6b);font-size:12px;line-height:1.4">
+      🚨 <strong>Extreme Power Warning (&gt;140W):</strong> This value should be at 80% of what your PSU is rated at. Proceed with extreme caution. Requires a &ge;26V supply (e.g. 200W+ DC PSU via XT30); values above 140W are clamped to 140W below 26V.
     </div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
       <button class="btn pri wbtn" id="psuApplyBtn" type="button">Apply Power Profile</button>
@@ -2979,6 +2982,9 @@ function renderFans(fans) {
 // Nano-style per-mode thermal limits only apply where the device declares a power ceiling.
 function tempLimitC(freqMhz) {
   if (!hasCeiling() || freqMhz == null) return null;
+  if (typeof LAST_OWNER_STATUS !== 'undefined' && LAST_OWNER_STATUS && LAST_OWNER_STATUS.enabled && LAST_OWNER_STATUS.profile === 'max_hash') {
+    return 94;
+  }
   const modes = [[210, 80], [338, 85], [420, 90]];
   let best = null, bestDist = Infinity;
   for (const [pll0, limit] of modes) {
@@ -3731,10 +3737,20 @@ async function loadPsuConfig() {
       $('psuCustomInput').value = ov;
       show('psuOverclockWarning', true);
     }
+    syncPsuExtremeWarning();
   } catch (e) {
     show('psuDeliverySec', false);
     show('psuDeliveryCard', false);
   }
+}
+
+function syncPsuExtremeWarning() {
+  if (PSU_IS_NERDQX) {
+    show('psuExtremeWarning', false);
+    return;
+  }
+  const val = parseFloat($('psuCustomInput').value);
+  show('psuExtremeWarning', $('psuModeSelect').value === 'custom' && !isNaN(val) && val > 140);
 }
 
 function syncPsuMode() {
@@ -3742,6 +3758,7 @@ function syncPsuMode() {
   if (PSU_IS_NERDQX) {
     show('psuCustomRow', false);
     show('psuOverclockWarning', mode === '1B' || mode === '4A');
+    show('psuExtremeWarning', false);
     return;
   }
   if (mode === 'stock') {
@@ -3754,6 +3771,7 @@ function syncPsuMode() {
     show('psuCustomRow', true);
     show('psuOverclockWarning', true);
   }
+  syncPsuExtremeWarning();
 }
 
 async function applyPsuProfile() {
@@ -3785,8 +3803,11 @@ async function applyPsuProfile() {
     target = 130.0;
   } else if (mode === 'custom') {
     const val = parseFloat($('psuCustomInput').value);
-    if (isNaN(val) || val < 50 || val > 140) {
-      setMsg('psuMsg', 'Board power ceiling must be between 50 and 140 W');
+    if (isNaN(val) || val < 50 || val > 160) {
+      setMsg('psuMsg', 'Board power ceiling must be between 50 and 160 W');
+      return;
+    }
+    if (val > 140 && !confirm('Warning: ' + val + ' W exceeds 140 W. This value should be at 80% of what your PSU is rated at. Proceed with extreme caution.\n\nContinue?')) {
       return;
     }
     target = val;
@@ -4095,7 +4116,7 @@ function setTargetAxis(axis) {
   // Same ranges the daemon accepts (TARGET_POWER_RANGE_W / TARGET_HASHRATE_RANGE_THS).
   inp.step = hash ? '0.01' : '1';
   inp.min = hash ? '0.5' : '20';
-  inp.max = hash ? '12' : (PSU_IS_NERDQX ? '240' : '140');
+  inp.max = hash ? '12' : (PSU_IS_NERDQX ? '240' : '160');
   inp.placeholder = hash ? 'e.g. 6.0' : 'e.g. 115';
   $('ownTargetNote').textContent = hash
     ? 'Reaches the hashrate, then trims core voltage for the best J/TH while holding it.'
@@ -4393,6 +4414,7 @@ $('pauseBtn').addEventListener('click', togglePause);
 $('rebootBtn').addEventListener('click', rebootDevice);
 $('restartBtn').addEventListener('click', restartMiner);
 $('psuModeSelect').addEventListener('change', syncPsuMode);
+$('psuCustomInput').addEventListener('input', syncPsuExtremeWarning);
 $('psuApplyBtn').addEventListener('click', applyPsuProfile);
 $('poolSave').addEventListener('click', savePool);
 $('poolReboot').addEventListener('click', poolApplyNow);

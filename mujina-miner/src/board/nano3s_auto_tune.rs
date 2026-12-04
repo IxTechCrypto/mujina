@@ -92,7 +92,7 @@ pub(crate) const NANO3S_ENVELOPE: TuneEnvelope = TuneEnvelope {
     quiet: CapLimits { temp_c: 70.0, power_w: 60.0 },
     efficient: CapLimits { temp_c: 80.0, power_w: 90.0 },
     balanced: CapLimits { temp_c: 90.0, power_w: 90.0 },
-    max_hash: CapLimits { temp_c: 92.0, power_w: 137.0 },
+    max_hash: CapLimits { temp_c: 94.0, power_w: 137.0 },
     target_temp_c: 92.0,
     target_hashrate_power_w: 137.0,
     target_power_headroom: 1.05,
@@ -183,7 +183,10 @@ pub(crate) fn envelope_from_cali(c: &[CaliMode; 3]) -> TuneEnvelope {
         quiet: CapLimits { temp_c: c[0].temp_c, power_w: c[0].power_w },
         efficient: CapLimits { temp_c: c[0].temp_c, power_w: c[1].power_w },
         balanced: CapLimits { temp_c: c[2].temp_c, power_w: c[1].power_w },
-        max_hash: CapLimits { temp_c: c[2].temp_c, power_w: c[2].power_w },
+        max_hash: CapLimits {
+            temp_c: (c[2].temp_c + 4.0).min((BACKSTOP_TEMP_C as f32) - FAN_FULL_OVER_CAP_C),
+            power_w: c[2].power_w,
+        },
         target_temp_c: c[2].temp_c,
         target_hashrate_power_w: c[2].power_w,
         ..NANO3S_ENVELOPE
@@ -409,7 +412,7 @@ pub(crate) enum TuneChoice {
 /// hard maximum (the PSU override and safety trip are clamped there, even on
 /// a bigger external supply such as a 200 W Mean Well); the live PSU ceiling
 /// still applies on top.
-pub(crate) const TARGET_POWER_RANGE_W: std::ops::RangeInclusive<f32> = 20.0..=140.0;
+pub(crate) const TARGET_POWER_RANGE_W: std::ops::RangeInclusive<f32> = 20.0..=160.0;
 pub(crate) const TARGET_HASHRATE_RANGE_THS: std::ops::RangeInclusive<f32> = 0.5..=12.0;
 
 pub(crate) fn valid_target(t: TuneTarget) -> bool {
@@ -523,14 +526,15 @@ pub(crate) const FAN_FULL_OVER_CAP_C: f32 = 3.0;
 pub(crate) const FAN_TARGET_BELOW_CAP_C: f32 = 5.0;
 const TEMP_PLAUSIBLE_MAX_C: f32 = 150.0;
 
-/// Default chip-temp fan target: Efficient 68 C, Quiet 65 C, MaxHash 75 C
-/// (reclaims ~12-14 W of CMOS leakage while staying safely above the < 60 C
-/// A3197S cold-silicon ITD cliff), Balanced cap - 2 C (capped at 90 C).
+/// Default chip-temp fan target: Efficient 68 C, Quiet 65 C, MaxHash 92 C
+/// (matches stock Canaan ~90 C average / ~93 C max die temp for A3197S ITD
+/// switching speed while staying under the 94 C cap / 97 C backstop),
+/// Balanced cap - 2 C (capped at 90 C).
 pub(crate) fn default_fan_target_c(profile: Option<TuneProfile>, cap: f32) -> f32 {
     match profile {
         Some(TuneProfile::Efficient) => 68.0,
         Some(TuneProfile::Quiet) => 65.0,
-        Some(TuneProfile::MaxHash) => 75.0f32.min(cap - 2.0),
+        Some(TuneProfile::MaxHash) => 92.0f32.min(cap - 2.0),
         _ => 90.0f32.min(cap - 2.0),
     }
 }
@@ -1517,7 +1521,7 @@ mod tests {
         assert_eq!((e.quiet.temp_c, e.quiet.power_w), (80.0, 62.0));
         assert_eq!((e.efficient.temp_c, e.efficient.power_w), (80.0, 95.0));
         assert_eq!((e.balanced.temp_c, e.balanced.power_w), (90.0, 95.0));
-        assert_eq!((e.max_hash.temp_c, e.max_hash.power_w), (90.0, 133.0));
+        assert_eq!((e.max_hash.temp_c, e.max_hash.power_w), (94.0, 133.0));
         // Hard limits and tuner behavior come from the constants.
         assert_eq!(e.max_voltage_mv, 3912);
         assert_eq!(e.forbidden_voltages_mv, &[3600]);
@@ -1674,7 +1678,7 @@ mod tests {
         for (p, want) in [
             (TuneProfile::Quiet, 65.0),
             (TuneProfile::Balanced, 88.0), // cap 90.0 - 2.0 = 88.0 (optimal 90C clamped by Balanced cap)
-            (TuneProfile::MaxHash, 75.0),  // 75 C reclaims leakage above <60 C ITD cliff
+            (TuneProfile::MaxHash, 92.0),  // 92 C temp_max (~90 C avg) matches stock ITD sweet spot under 94 C cap
         ] {
             let mut o = AutoTune::new();
             o.enable(p);
@@ -1939,7 +1943,7 @@ mod tests {
         assert_eq!(r.profile_change(), Some(Some(TuneChoice::Target(TuneTarget::Hashrate(6.0)))));
         for bad in [
             r#"{"axis":"power","value":5}"#,
-            r#"{"axis":"power","value":141}"#,
+            r#"{"axis":"power","value":161}"#,
             r#"{"axis":"hashrate","value":0}"#,
             r#"{"axis":"hashrate","value":40}"#,
         ] {
