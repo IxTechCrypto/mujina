@@ -27,7 +27,7 @@ const _: () = {
     assert!(LDO_EN == 13);
 };
 
-const I2C_TIMEOUT_TICKS: u32 = 50;
+const I2C_TIMEOUT_TICKS: u32 = 20;
 
 // TPS53647 PMBus & MFR command codes (matching mujina-miner/src/peripheral/tps53647.rs).
 const PMBUS_ON_OFF_CONFIG: u8 = 0x02;
@@ -66,13 +66,19 @@ const TMP451_REG_MFG_ID: u8 = 0xFE;
 // TMP1075 temperature register.
 const TMP1075_REG_TEMP: u8 = 0x00;
 
-// EMC2302 fan drive and tach registers.
+// EMC2302 fan drive, config, and tach registers.
+const EMC2302_REG_POLARITY: u8 = 0x2A;
+const EMC2302_REG_OUTPUT_CONFIG: u8 = 0x2B;
+const EMC2302_REG_BASE_F123: u8 = 0x2D;
 const EMC2302_FAN1_DRIVE: u8 = 0x30;
+const EMC2302_FAN1_CONFIG1: u8 = 0x32;
 const EMC2302_FAN2_DRIVE: u8 = 0x40;
+const EMC2302_FAN2_CONFIG1: u8 = 0x42;
 const EMC2302_FAN1_TACH_HI: u8 = 0x3E;
 const EMC2302_FAN1_TACH_LO: u8 = 0x3F;
 const EMC2302_FAN2_TACH_HI: u8 = 0x4E;
 const EMC2302_FAN2_TACH_LO: u8 = 0x4F;
+const EMC2302_REG_PRODUCT_ID: u8 = 0xFD;
 
 /// Decoded telemetry snapshot from the TPS53647 VR controller.
 #[derive(Debug, Clone, Copy, Default)]
@@ -279,11 +285,15 @@ impl<'d> NerdqxI2c<'d> {
         let vr_temp_c = decode_linear11(self.read_u16_le(ADDR_TPS53647, PMBUS_READ_TEMP1)?);
 
         let raw_d4 = self.read_u16_le(ADDR_TPS53647, MFR_VOUT_MEASURED).unwrap_or(0);
-        let cmd_vid = self
-            .read_u16_le(ADDR_TPS53647, PMBUS_VOUT_COMMAND)
-            .map(|w| w as u8)
-            .unwrap_or(0);
-        let vout_v = decode_tps53647_vout_measured(raw_d4, cmd_vid);
+        let vout_v = if (0.2..=2.0).contains(&((raw_d4 as f32) / 512.0)) {
+            (raw_d4 as f32) / 512.0
+        } else {
+            let cmd_vid = self
+                .read_u16_le(ADDR_TPS53647, PMBUS_VOUT_COMMAND)
+                .map(|w| w as u8)
+                .unwrap_or(0);
+            decode_tps53647_vout_measured(raw_d4, cmd_vid)
+        };
 
         Ok(Tps53647Telemetry {
             vin_v,
@@ -331,9 +341,12 @@ impl<'d> NerdqxI2c<'d> {
     /// the calibrated diode temperature, failing closed after 3 consecutive misses.
     pub fn step_temp_mux(&mut self) {
         if !self.tmp451_present {
-            let board_temps = self.read_board_temps();
-            let valid = board_temps.into_iter().flatten().find(|t| t.is_finite());
-            self.cached_temps = [valid; 4];
+            if self.tmux_step % 5 == 0 {
+                let board_temps = self.read_board_temps();
+                let valid = board_temps.into_iter().flatten().find(|t| t.is_finite());
+                self.cached_temps = [valid; 4];
+            }
+            self.tmux_step = (self.tmux_step + 1) % 5;
             return;
         }
 
@@ -389,6 +402,25 @@ impl<'d> NerdqxI2c<'d> {
         temps
     }
 
+    /// Initialize EMC2302 (`0x2E`) for push-pull 26 kHz direct PWM drive and 1x tach range.
+    pub fn init_emc2302(&mut self) -> Result<(), EspError> {
+        let prod_id = self.read_u8(ADDR_EMC2302, EMC2302_REG_PRODUCT_ID).unwrap_or(0);
+        self.write_u8(ADDR_EMC2302, EMC2302_REG_POLARITY, 0x00)?;
+        self.write_u8(ADDR_EMC2302, EMC2302_REG_OUTPUT_CONFIG, 0x03)?;
+        self.write_u8(ADDR_EMC2302, EMC2302_REG_BASE_F123, 0x00)?;
+        self.write_u8(ADDR_EMC2302, EMC2302_FAN1_CONFIG1, 0x08)?;
+        self.write_u8(ADDR_EMC2302, EMC2302_FAN2_CONFIG1, 0x08)?;
+        let pol = self.read_u8(ADDR_EMC2302, EMC2302_REG_POLARITY).unwrap_or(0xFF);
+        let out = self.read_u8(ADDR_EMC2302, EMC2302_REG_OUTPUT_CONFIG).unwrap_or(0xFF);
+        let base = self.read_u8(ADDR_EMC2302, EMC2302_REG_BASE_F123).unwrap_or(0xFF);
+        let c1 = self.read_u8(ADDR_EMC2302, EMC2302_FAN1_CONFIG1).unwrap_or(0xFF);
+        let c2 = self.read_u8(ADDR_EMC2302, EMC2302_FAN2_CONFIG1).unwrap_or(0xFF);
+        log::info!(
+            "EMC2302 initialized (prod_id={prod_id:#04x}, pol={pol:#04x}, out={out:#04x}, base={base:#04x}, cfg1={c1:#04x}/{c2:#04x})"
+        );
+        Ok(())
+    }
+
     /// Set EMC2302 (`0x2E`) PWM duty cycle (0..=100%) on both fan channels.
     pub fn set_fan_duty(&mut self, pct: u8) -> Result<(), EspError> {
         let drive = ((pct.min(100) as u16 * 255) / 100) as u8;
@@ -416,7 +448,7 @@ impl<'d> NerdqxI2c<'d> {
                 self.read_u8(ADDR_EMC2302, lo_reg),
             ) {
                 let count = ((hi as u16) << 5) | ((lo as u16) >> 3);
-                let rpm = if count == 0 || count >= 0x1FFF {
+                let rpm = if count == 0 || count >= 0x1FFE {
                     0
                 } else {
                     (3_932_160u32 / count as u32).min(u16::MAX as u32) as u16

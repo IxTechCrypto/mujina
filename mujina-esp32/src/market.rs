@@ -106,6 +106,8 @@ mod fetch {
                 // Start "due" so the first fetch happens as soon as the clock is set.
                 let mut since_height: u64 = HEIGHT_EVERY_S;
                 let mut since_price: u64 = PRICE_EVERY_S;
+                let mut height_backoff_s: u64 = 15;
+                let mut price_backoff_s: u64 = 15;
                 loop {
                     thread::sleep(Duration::from_secs(5));
                     let online = telemetry.lock().is_ok_and(|t| !t.is_ap_mode) && clock_is_set();
@@ -116,33 +118,36 @@ mod fetch {
                     since_price += 5;
                     let height_due = since_height >= HEIGHT_EVERY_S;
                     let price_due = since_price >= PRICE_EVERY_S;
-                    // Retry a failed fetch after ~15 s instead of waiting the full interval.
-                    if height_due {
-                        since_height = HEIGHT_EVERY_S - 15;
-                    }
-                    if price_due {
-                        since_price = PRICE_EVERY_S - 15;
-                    }
                     if height_due {
                         match http_get(HEIGHT_URL).as_deref().and_then(parse_height) {
                             Some(h) => {
                                 since_height = 0;
+                                height_backoff_s = 15;
                                 if let Ok(mut t) = telemetry.lock() {
                                     t.btc_height = Some(h);
                                 }
                             }
-                            None => log::warn!("market: block height fetch failed"),
+                            None => {
+                                since_height = HEIGHT_EVERY_S.saturating_sub(height_backoff_s);
+                                log::warn!("market: block height fetch failed (retry in {height_backoff_s}s)");
+                                height_backoff_s = (height_backoff_s * 2).min(300);
+                            }
                         }
                     }
                     if price_due {
                         match http_get(PRICE_URL).as_deref().and_then(parse_price_usd) {
                             Some(p) => {
                                 since_price = 0;
+                                price_backoff_s = 15;
                                 if let Ok(mut t) = telemetry.lock() {
                                     t.btc_price_usd = Some(p);
                                 }
                             }
-                            None => log::warn!("market: price fetch failed"),
+                            None => {
+                                since_price = PRICE_EVERY_S.saturating_sub(price_backoff_s);
+                                log::warn!("market: price fetch failed (retry in {price_backoff_s}s)");
+                                price_backoff_s = (price_backoff_s * 2).min(300);
+                            }
                         }
                     }
                 }

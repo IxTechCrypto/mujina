@@ -27,6 +27,7 @@ pub enum UiTheme {
     Cyberpunk,
     Minimal,
     Parasite,
+    Dune,
 }
 
 impl UiTheme {
@@ -37,6 +38,8 @@ impl UiTheme {
             Self::Minimal
         } else if trimmed.eq_ignore_ascii_case("parasite") {
             Self::Parasite
+        } else if trimmed.eq_ignore_ascii_case("dune") {
+            Self::Dune
         } else {
             Self::Cyberpunk
         }
@@ -48,6 +51,7 @@ impl UiTheme {
             Self::Cyberpunk => "cyberpunk",
             Self::Minimal => "minimal",
             Self::Parasite => "parasite",
+            Self::Dune => "dune",
         }
     }
 }
@@ -428,6 +432,9 @@ mod tests {
         assert_eq!(UiTheme::parse("apple"), UiTheme::Minimal);
         assert_eq!(UiTheme::parse("  APPLE "), UiTheme::Minimal);
         assert_eq!(UiTheme::parse("parasite"), UiTheme::Parasite);
+        assert_eq!(UiTheme::parse("dune"), UiTheme::Dune);
+        assert_eq!(UiTheme::parse("DUNE"), UiTheme::Dune);
+        assert_eq!(UiTheme::Dune.as_str(), "dune");
         assert_eq!(UiTheme::parse("PARASITE"), UiTheme::Parasite);
         assert_eq!(UiTheme::parse("unknown"), UiTheme::Cyberpunk);
         assert_eq!(UiTheme::parse(""), UiTheme::Cyberpunk);

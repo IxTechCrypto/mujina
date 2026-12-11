@@ -2,15 +2,17 @@
 //! Nano 3S-styled 320x170 RGB565 HUD renderer using 4x-supersampled templates,
 //! 8-bit anti-aliased TrueType bitmap fonts, and a Version 3-L QR renderer.
 
+use core::fmt::Write as _;
 use crate::hw_pins::{LCD_HEIGHT, LCD_WIDTH};
-use crate::lcd_driver::{fill_rect, rgb565};
+use crate::lcd_driver::{fill_rect, rgb565, DmaFramebuffer};
 use crate::hud_data::{
-    fmt_diff, fmt_hms, fmt_usd, fmt_utc_clock, pool_host, worker_name, HudData,
+    arc_y_bounds, blend_rgb565_be, fmt_diff, fmt_hms, fmt_usd, fmt_utc_clock, isqrt_u32,
+    pool_host, worker_name, HudData, StackStr,
 };
 use crate::market::{blocks_to_halving, fmt_thousands};
 use crate::lcd_hud::{
     CutoffDial, Rect, Screen, ScreenLayout, UiTheme, BOOT_SPLASH_LAYOUT, FOOTER_HEIGHT,
-    PAGE_HEIGHT, PAGE_Y,
+    HEADER_HEIGHT, PAGE_HEIGHT, PAGE_Y,
 };
 use crate::qr_code::QrMatrix;
 use crate::ui_assets::{
@@ -24,6 +26,60 @@ use crate::ui_fonts::{
 };
 
 const FRAME_LEN: usize = (LCD_WIDTH as usize) * (LCD_HEIGHT as usize);
+
+/// PSRAM cache of the active theme's HUD and QR backgrounds so per-frame copies
+/// read from 80 MHz octal PSRAM instead of 80 MHz DIO Flash.
+pub struct ThemeBgCache {
+    theme: Option<UiTheme>,
+    pub hud_bg: DmaFramebuffer,
+    pub qr_bg: DmaFramebuffer,
+}
+
+impl Default for ThemeBgCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ThemeBgCache {
+    pub fn new() -> Self {
+        Self {
+            theme: None,
+            hud_bg: DmaFramebuffer::new(FRAME_LEN, 0),
+            qr_bg: DmaFramebuffer::new(FRAME_LEN, 0),
+        }
+    }
+
+    pub fn ensure(&mut self, theme: UiTheme) {
+        if self.theme == Some(theme) {
+            return;
+        }
+        let st = theme_style(theme);
+        if theme == UiTheme::Dune {
+            let hud = self.hud_bg.as_mut_slice();
+            let qr = self.qr_bg.as_mut_slice();
+            let w = LCD_WIDTH as usize;
+            let h = LCD_HEIGHT as usize;
+            for y in 0..h {
+                // Arrakis dark-amber gradient: #160903 top -> #080402 mid -> #130702 bottom.
+                let (r, g, b) = if y < 24 {
+                    (22, 9, 3)
+                } else if y >= h - 10 {
+                    (19, 7, 2)
+                } else {
+                    (8, 4, 2)
+                };
+                let c = rgb565(r, g, b);
+                hud[y * w..(y + 1) * w].fill(c);
+                qr[y * w..(y + 1) * w].fill(c);
+            }
+        } else {
+            self.hud_bg.as_mut_slice().copy_from_slice(st.hud_bg);
+            self.qr_bg.as_mut_slice().copy_from_slice(st.qr_bg);
+        }
+        self.theme = Some(theme);
+    }
+}
 
 /// QR code payload mode shown on the Front Wi-Fi AP & QR screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +166,26 @@ fn theme_style(theme: UiTheme) -> ThemeStyle {
             card_bg: rgb565(255, 255, 255),
             card_line: rgb565(203, 213, 225),
         },
+        UiTheme::Dune => ThemeStyle {
+            splash_bg: &BG_SPLASH_CYBER,
+            hud_bg: &BG_HUD_CYBER,
+            qr_bg: &BG_QR_CYBER,
+            font_hero: &FONT_ORBITRON_22,
+            font_val: &FONT_ORBITRON_11,
+            font_sm: &FONT_SPACE_8,
+            font_ip: &FONT_ORBITRON_15,
+            accents: [rgb565(255, 208, 112), rgb565(255, 140, 36), rgb565(52, 194, 255), rgb565(255, 49, 26)],
+            text_primary: rgb565(255, 246, 230),
+            text_muted: rgb565(166, 133, 102),
+            primary: rgb565(255, 208, 112),
+            secondary: rgb565(255, 140, 36),
+            ok: rgb565(52, 194, 255),
+            warn: rgb565(255, 49, 26),
+            pill_bg: rgb565(28, 14, 7),
+            page_bg: rgb565(8, 4, 2),
+            card_bg: rgb565(18, 9, 4),
+            card_line: rgb565(110, 62, 22),
+        },
         UiTheme::Parasite => ThemeStyle {
             splash_bg: &BG_SPLASH_PARASITE,
             hud_bg: &BG_HUD_PARASITE,
@@ -133,33 +209,9 @@ fn theme_style(theme: UiTheme) -> ThemeStyle {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn blend_pixel(bg_be: u16, fg_be: u16, alpha: u8) -> u16 {
-    if alpha == 0 {
-        return bg_be;
-    }
-    if alpha == 255 {
-        return fg_be;
-    }
-    let a = alpha as u32;
-    let inv = 255 - a;
-    let bg = bg_be.swap_bytes();
-    let fg = fg_be.swap_bytes();
-
-    let br = ((bg >> 11) & 0x1F) as u32;
-    let bg_g = ((bg >> 5) & 0x3F) as u32;
-    let bb = (bg & 0x1F) as u32;
-
-    let fr = ((fg >> 11) & 0x1F) as u32;
-    let fg_g = ((fg >> 5) & 0x3F) as u32;
-    let fb_b = (fg & 0x1F) as u32;
-
-    let r = (fr * a + br * inv + 127) / 255;
-    let g = (fg_g * a + bg_g * inv + 127) / 255;
-    let b = (fb_b * a + bb * inv + 127) / 255;
-
-    let native = ((r as u16) << 11) | ((g as u16) << 5) | (b as u16);
-    native.swap_bytes()
+    blend_rgb565_be(bg_be, fg_be, alpha)
 }
 
 fn find_glyph(font: &UiFont, cp: u16) -> Option<&'static UiGlyph> {
@@ -186,6 +238,8 @@ pub fn measure_aa_text(text: &str, font: &UiFont) -> i32 {
 /// Draw anti-aliased 8-bit alpha text at top-left `(x, y)` over existing framebuffer pixels.
 pub fn draw_aa_text(fb: &mut [u16], x: i32, y: i32, text: &str, font: &UiFont, color_be: u16) {
     let mut pen_x = x;
+    let w_screen = LCD_WIDTH as i32;
+    let h_screen = LCD_HEIGHT as i32;
     for ch in text.chars() {
         let Some(g) = find_glyph(font, ch as u16) else {
             continue;
@@ -196,22 +250,21 @@ pub fn draw_aa_text(fb: &mut [u16], x: i32, y: i32, text: &str, font: &UiFont, c
         let gy0 = y + g.y_off as i32;
         let base_off = g.data_offset as usize;
 
-        for row in 0..gh {
-            let py = gy0 + row;
-            if py < 0 || py >= LCD_HEIGHT as i32 {
-                continue;
-            }
-            let fb_row = (py as usize) * (LCD_WIDTH as usize);
-            let src_row = base_off + (row as usize) * (gw as usize);
-            for col in 0..gw {
-                let px = gx0 + col;
-                if px < 0 || px >= LCD_WIDTH as i32 {
-                    continue;
-                }
-                let a = font.bitmap[src_row + col as usize];
-                if a > 4 {
-                    let idx = fb_row + px as usize;
-                    fb[idx] = blend_pixel(fb[idx], color_be, a);
+        let row_start = (-gy0).max(0);
+        let row_end = (h_screen - gy0).min(gh);
+        let col_start = (-gx0).max(0);
+        let col_end = (w_screen - gx0).min(gw);
+
+        if row_start < row_end && col_start < col_end {
+            for row in row_start..row_end {
+                let fb_row = ((gy0 + row) as usize) * (LCD_WIDTH as usize);
+                let src_row = base_off + (row as usize) * (gw as usize);
+                for col in col_start..col_end {
+                    let a = font.bitmap[src_row + col as usize];
+                    if a > 4 {
+                        let idx = fb_row + (gx0 + col) as usize;
+                        fb[idx] = if a >= 252 { color_be } else { blend_pixel(fb[idx], color_be, a) };
+                    }
                 }
             }
         }
@@ -230,6 +283,8 @@ pub fn draw_aa_text_scaled(
     scale: i32,
 ) {
     let mut pen_x = x;
+    let w_screen = LCD_WIDTH as i32;
+    let h_screen = LCD_HEIGHT as i32;
     for ch in text.chars() {
         let Some(g) = find_glyph(font, ch as u16) else {
             continue;
@@ -238,25 +293,37 @@ pub fn draw_aa_text_scaled(
         let gh = g.height as i32;
         let base_off = g.data_offset as usize;
         for row in 0..gh {
+            let py0 = y + (g.y_off as i32 + row) * scale;
+            let sy_start = (-py0).max(0);
+            let sy_end = (h_screen - py0).min(scale);
+            if sy_start >= sy_end {
+                continue;
+            }
+            let src_row = base_off + (row as usize) * (gw as usize);
             for col in 0..gw {
-                let a = font.bitmap[base_off + (row as usize) * (gw as usize) + col as usize];
+                let a = font.bitmap[src_row + col as usize];
                 if a <= 4 {
                     continue;
                 }
                 let px0 = pen_x + (g.x_off as i32 + col) * scale;
-                let py0 = y + (g.y_off as i32 + row) * scale;
-                for sy in 0..scale {
-                    let py = py0 + sy;
-                    if py < 0 || py >= LCD_HEIGHT as i32 {
-                        continue;
+                let sx_start = (-px0).max(0);
+                let sx_end = (w_screen - px0).min(scale);
+                if sx_start >= sx_end {
+                    continue;
+                }
+                if a >= 252 {
+                    for sy in sy_start..sy_end {
+                        let fb_row = ((py0 + sy) as usize) * (LCD_WIDTH as usize);
+                        fb[fb_row + (px0 + sx_start) as usize..fb_row + (px0 + sx_end) as usize]
+                            .fill(color_be);
                     }
-                    for sx in 0..scale {
-                        let px = px0 + sx;
-                        if px < 0 || px >= LCD_WIDTH as i32 {
-                            continue;
+                } else {
+                    for sy in sy_start..sy_end {
+                        let fb_row = ((py0 + sy) as usize) * (LCD_WIDTH as usize);
+                        for sx in sx_start..sx_end {
+                            let idx = fb_row + (px0 + sx) as usize;
+                            fb[idx] = blend_pixel(fb[idx], color_be, a);
                         }
-                        let idx = (py as usize) * (LCD_WIDTH as usize) + px as usize;
-                        fb[idx] = blend_pixel(fb[idx], color_be, a);
                     }
                 }
             }
@@ -329,8 +396,7 @@ fn draw_arc_segment(
 ) {
     let r_in2 = r_inner * r_inner;
     let r_out2 = r_outer * r_outer;
-    let y0 = (cy - r_outer).max(y_min);
-    let y1 = (cy + r_outer).min(LCD_HEIGHT as i32 - 1);
+    let (y0, y1) = arc_y_bounds(cy, r_inner, r_outer, start_deg, sweep_deg, y_min, LCD_HEIGHT as i32 - 1);
     let sweep = sweep_deg.clamp(0.0, 360.0);
     let full = sweep >= 359.5;
     // A sweep over 180 degrees is drawn as everything except the complementary (shorter) arc.
@@ -341,6 +407,10 @@ fn draw_arc_segment(
     };
     let (s0, c0) = a0.to_radians().sin_cos();
     let (s1, c1) = (a0 + span).to_radians().sin_cos();
+    let s0_i = (s0 * 16384.0) as i32;
+    let c0_i = (c0 * 16384.0) as i32;
+    let s1_i = (s1 * 16384.0) as i32;
+    let c1_i = (c1 * 16384.0) as i32;
     let w = LCD_WIDTH as i32;
     for y in y0..=y1 {
         let dy = y - cy;
@@ -348,8 +418,8 @@ fn draw_arc_segment(
         if dy2 > r_out2 {
             continue;
         }
-        let xo = ((r_out2 - dy2) as f32).sqrt() as i32;
-        let xi = if dy2 < r_in2 { ((r_in2 - dy2) as f32).sqrt() as i32 } else { 0 };
+        let xo = isqrt_u32((r_out2 - dy2) as u32) as i32;
+        let xi = if dy2 < r_in2 { isqrt_u32((r_in2 - dy2) as u32) as i32 } else { 0 };
         let base = (y as usize) * (LCD_WIDTH as usize);
         // Left and right spans of the ring on this row (a single span when the row misses the hole).
         for (lo, hi) in [(cx - xo, cx - xi), (cx + xi, cx + xo)] {
@@ -366,7 +436,7 @@ fn draw_arc_segment(
                 let inside = if full {
                     true
                 } else {
-                    let in_arc = c0 * dy as f32 - s0 * dx as f32 >= 0.0 && dx as f32 * s1 - dy as f32 * c1 >= 0.0;
+                    let in_arc = c0_i * dy - s0_i * dx >= 0 && dx * s1_i - dy * c1_i >= 0;
                     in_arc != invert
                 };
                 if inside {
@@ -446,21 +516,19 @@ fn draw_trace_pulses(fb: &mut [u16], st: &ThemeStyle, cx: i32, cy: i32, frame: u
             // Intensity falls off quadratically from the head to the end of the tail.
             let k = (TAIL - t) as u32 * 255 / TAIL as u32;
             let a = (k * (k + 255) / 2 / 255).min(255);
-            // Soft glow around the streak.
-            for gy in -1..=1 {
-                for gx in -1..=1 {
-                    if gx != 0 || gy != 0 {
-                        blend_at(fb, px + gx, py + gy, accent, a / 2);
-                    }
-                }
+            // Soft 4-neighbor glow around the streak.
+            let glow_a = a >> 1;
+            for (gx, gy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                blend_at(fb, px + gx, py + gy, accent, glow_a);
             }
-            // Bright core: accent that whitens toward the head.
-            for (ox, oy) in [(0, 0), (1, 0), (0, 1)] {
-                blend_at(fb, px + ox, py + oy, accent, a);
-                if t < 16 {
-                    blend_at(fb, px + ox, py + oy, st.text_primary, a * (16 - t as u32) / 16);
-                }
-            }
+            // Bright core: pre-blended accent -> text_primary toward the head.
+            let core_col = if t < 16 {
+                blend_pixel(accent, st.text_primary, ((16 - t) * 255 / 16) as u8)
+            } else {
+                accent
+            };
+            blend_at(fb, px, py, core_col, a);
+            blend_at(fb, px + 1, py, core_col, a);
         }
         // Head flare.
         if head <= total {
@@ -487,6 +555,7 @@ fn lap(i: usize, t: &mut std::time::Instant) {
 #[allow(clippy::too_many_arguments)]
 pub fn draw_main_hud(
     fb: &mut [u16],
+    bg_cache: &mut ThemeBgCache,
     hashrate_ghs: f32,
     chip_temp_c: Option<f32>,
     vr_temp_c: Option<f32>,
@@ -499,15 +568,21 @@ pub fn draw_main_hud(
     frame: u32,
     theme: UiTheme,
 ) {
+    bg_cache.ensure(theme);
     let st = theme_style(theme);
     let mut lap_t = std::time::Instant::now();
-    fb[..FRAME_LEN].copy_from_slice(st.hud_bg);
+    fb[..FRAME_LEN].copy_from_slice(bg_cache.hud_bg.as_slice());
     lap(0, &mut lap_t);
 
     // Header right: IP only (the SSID is on the QR screen), in the readable font.
-    let hdr_info = if is_ap_mode { format!("AP {ip}") } else { ip.to_string() };
+    let mut hdr_info: StackStr<32> = StackStr::new();
+    if is_ap_mode {
+        let _ = write!(hdr_info, "AP {ip}");
+    } else {
+        let _ = write!(hdr_info, "{ip}");
+    }
     let _ = wifi_ssid;
-    let iw = measure_aa_text(&hdr_info, st.font_ip);
+    let iw = measure_aa_text(hdr_info.as_str(), st.font_ip);
     let ix = (LCD_WIDTH as i32 - iw - 8).max(120);
     let hdr_col = if is_ap_mode {
         if theme == UiTheme::Parasite {
@@ -518,7 +593,7 @@ pub fn draw_main_hud(
     } else {
         st.text_primary
     };
-    draw_aa_text(fb, ix, 2, &hdr_info, st.font_ip, hdr_col);
+    draw_aa_text(fb, ix, 2, hdr_info.as_str(), st.font_ip, hdr_col);
     let _ = preset;
 
     lap(1, &mut lap_t);
@@ -544,15 +619,18 @@ pub fn draw_main_hud(
     lap(3, &mut lap_t);
 
     // Hero hashrate inside cutoff circle
-    let (hr_val, hr_unit) = if hashrate_ghs >= 1000.0 {
-        (format!("{:.2}", hashrate_ghs / 1000.0), "TH/S")
+    let mut hr_val: StackStr<16> = StackStr::new();
+    let hr_unit = if hashrate_ghs >= 1000.0 {
+        let _ = write!(hr_val, "{:.2}", hashrate_ghs / 1000.0);
+        "TH/S"
     } else {
-        (format!("{:.0}", hashrate_ghs.max(0.0)), "GH/S")
+        let _ = write!(hr_val, "{:.0}", hashrate_ghs.max(0.0));
+        "GH/S"
     };
-    let vw = measure_aa_text(&hr_val, st.font_hero) * 2;
+    let vw = measure_aa_text(hr_val.as_str(), st.font_hero) * 2;
     let vx = (cx - vw / 2).max(4);
     let vy = cy - 34;
-    draw_aa_text_scaled(fb, vx, vy, &hr_val, st.font_hero, st.text_primary, 2);
+    draw_aa_text_scaled(fb, vx, vy, hr_val.as_str(), st.font_hero, st.text_primary, 2);
     let uw = measure_aa_text(hr_unit, st.font_val);
     draw_aa_text(fb, (cx - uw / 2).max(6), cy + 20, hr_unit, st.font_val, st.primary);
 
@@ -563,47 +641,70 @@ pub fn draw_main_hud(
         _ => unreachable!(),
     };
 
-    let chip_str = chip_temp_c
-        .map(|t| format!("{t:.1}°C"))
-        .unwrap_or_else(|| "---".to_string());
+    let mut chip_str: StackStr<16> = StackStr::new();
+    match chip_temp_c {
+        Some(t) => {
+            let _ = write!(chip_str, "{t:.1}°");
+        }
+        None => {
+            let _ = chip_str.write_str("---");
+        }
+    }
     let chip_col = match chip_temp_c {
         Some(t) if t >= 75.0 => st.warn,
         Some(t) if t >= 65.0 => st.primary,
         _ => st.text_primary,
     };
 
-    let vr_str = vr_temp_c
-        .map(|t| format!("{t:.1}°C"))
-        .unwrap_or_else(|| "---".to_string());
+    let mut vr_str: StackStr<16> = StackStr::new();
+    match vr_temp_c {
+        Some(t) => {
+            let _ = write!(vr_str, "{t:.1}°");
+        }
+        None => {
+            let _ = vr_str.write_str("---");
+        }
+    }
     let vr_col = match vr_temp_c {
         Some(t) if t >= 95.0 => st.warn,
         _ => st.text_primary,
     };
 
-    let eff_str = eff_jth
-        .map(|e| format!("{e:.1}"))
-        .unwrap_or_else(|| "---".to_string());
+    let mut eff_str: StackStr<16> = StackStr::new();
+    match eff_jth {
+        Some(e) => {
+            let _ = write!(eff_str, "{e:.1}");
+        }
+        None => {
+            let _ = eff_str.write_str("---");
+        }
+    }
 
-    let fan_str = fan_rpm
-        .map(|r| format!("{r}"))
-        .unwrap_or_else(|| "---".to_string());
+    let mut fan_str: StackStr<16> = StackStr::new();
+    match fan_rpm {
+        Some(r) => {
+            let _ = write!(fan_str, "{r}");
+        }
+        None => {
+            let _ = fan_str.write_str("---");
+        }
+    }
 
-    let chip_str = chip_str.replace("°C", "°");
-    let vr_str = vr_str.replace("°C", "°");
     let entries = [
-        (cards[0], "CHIP", chip_str, chip_col),
-        (cards[1], "VR", vr_str, vr_col),
-        (cards[2], "J/TH", eff_str, st.text_primary),
-        (cards[3], "RPM", fan_str, st.text_primary),
+        (cards[0], "CHIP", chip_str.as_str(), chip_col),
+        (cards[1], "VR", vr_str.as_str(), vr_col),
+        (cards[2], "J/TH", eff_str.as_str(), st.text_primary),
+        (cards[3], "RPM", fan_str.as_str(), st.text_primary),
     ];
 
+    let bg_slice = bg_cache.hud_bg.as_slice();
     for (card, label, val, col) in entries {
         // Paint over the small label baked into the template with the card's own fill colour.
-        let sample = st.hud_bg[(card.y as usize + card.h as usize / 2) * (LCD_WIDTH as usize) + card.x as usize + 70];
+        let sample = bg_slice[(card.y as usize + card.h as usize / 2) * (LCD_WIDTH as usize) + card.x as usize + 70];
         fill_rect(fb, card.x as i32 + 4, card.y as i32 + 2, card.w as i32 - 6, card.h as i32 - 4, sample);
         draw_aa_text(fb, card.x as i32 + 9, card.y as i32 + (card.h as i32 - 13) / 2, label, st.font_val, st.text_muted);
-        let w = measure_aa_text(&val, st.font_hero);
-        draw_aa_text(fb, card.right() as i32 - w - 8, card.y as i32 + (card.h as i32 - 26) / 2, &val, st.font_hero, col);
+        let w = measure_aa_text(val, st.font_hero);
+        draw_aa_text(fb, card.right() as i32 - w - 8, card.y as i32 + (card.h as i32 - 26) / 2, val, st.font_hero, col);
     }
     lap(5, &mut lap_t);
 }
@@ -612,6 +713,7 @@ pub fn draw_main_hud(
 #[allow(clippy::too_many_arguments)]
 pub fn draw_ap_qr_screen(
     fb: &mut [u16],
+    bg_cache: &mut ThemeBgCache,
     qr: &QrMatrix,
     qr_mode: QrMode,
     wifi_ssid: &str,
@@ -621,8 +723,9 @@ pub fn draw_ap_qr_screen(
     vr_temp_c: Option<f32>,
     theme: UiTheme,
 ) {
+    bg_cache.ensure(theme);
     let st = theme_style(theme);
-    fb[..FRAME_LEN].copy_from_slice(st.qr_bg);
+    fb[..FRAME_LEN].copy_from_slice(bg_cache.qr_bg.as_slice());
 
     // Header badge on top-right
     let hdr_status = if is_ap_mode {
@@ -730,18 +833,24 @@ fn temp_text(t: Option<f32>) -> String {
     t.map_or_else(|| String::from("---"), |t| format!("{t:.1}°C"))
 }
 
-/// Start a data screen: themed header from the HUD template, flat page body, screen title.
-fn begin_page(fb: &mut [u16], st: &ThemeStyle, title: &str, frame: u32) {
-    fb[..FRAME_LEN].copy_from_slice(st.hud_bg);
-    fill_rect(fb, 0, PAGE_Y as i32, LCD_WIDTH as i32, PAGE_HEIGHT as i32, st.page_bg);
+/// Start a data screen: themed header from the PSRAM HUD template, flat page body.
+fn begin_page(fb: &mut [u16], bg_cache: &ThemeBgCache, st: &ThemeStyle, title: &str, frame: u32) {
+    let w = LCD_WIDTH as usize;
+    let hdr_end = (HEADER_HEIGHT as usize) * w;
+    let ftr_start = ((PAGE_Y + PAGE_HEIGHT) as usize) * w;
+    let bg = bg_cache.hud_bg.as_slice();
+    fb[..hdr_end].copy_from_slice(&bg[..hdr_end]);
+    fb[hdr_end..ftr_start].fill(st.page_bg);
+    fb[ftr_start..FRAME_LEN].copy_from_slice(&bg[ftr_start..FRAME_LEN]);
     // The screen title and the header activity ring are intentionally not drawn.
     let _ = (title, frame);
 }
 
 /// `ChipDieGrid`: 2x2 cards, one per BM1370, with a large die temperature and a load bar.
-pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
+pub fn draw_chip_grid(fb: &mut [u16], bg_cache: &mut ThemeBgCache, d: &HudData, frame: u32, theme: UiTheme) {
+    bg_cache.ensure(theme);
     let st = theme_style(theme);
-    begin_page(fb, &st, "CHIP DIES", frame);
+    begin_page(fb, bg_cache, &st, "CHIP DIES", frame);
     let (cards, bars) = match Screen::ChipDieGrid.layout() {
         ScreenLayout::ChipDieGrid { cards, load_bars } => (cards, load_bars),
         _ => unreachable!(),
@@ -768,9 +877,10 @@ pub fn draw_chip_grid(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
 }
 
 /// `TunerPsu`: left card is wall power against the PSU budget, right card is the auto-tuner.
-pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
+pub fn draw_tuner_psu(fb: &mut [u16], bg_cache: &mut ThemeBgCache, d: &HudData, frame: u32, theme: UiTheme) {
+    bg_cache.ensure(theme);
     let st = theme_style(theme);
-    begin_page(fb, &st, "POWER / TUNER", frame);
+    begin_page(fb, bg_cache, &st, "POWER / TUNER", frame);
     let (psu, bar, tuner) = match Screen::TunerPsu.layout() {
         ScreenLayout::TunerPsu { psu_card, power_bar, tuner_card } => (psu_card, power_bar, tuner_card),
         _ => unreachable!(),
@@ -819,9 +929,10 @@ pub fn draw_tuner_psu(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
 }
 
 /// `PoolShares`: accepted / rejected / best in large numbers, then pool and worker.
-pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
+pub fn draw_pool_shares(fb: &mut [u16], bg_cache: &mut ThemeBgCache, d: &HudData, frame: u32, theme: UiTheme) {
+    bg_cache.ensure(theme);
     let st = theme_style(theme);
-    begin_page(fb, &st, "POOL / SHARES", frame);
+    begin_page(fb, bg_cache, &st, "POOL / SHARES", frame);
     let (summary, rows) = match Screen::PoolShares.layout() {
         ScreenLayout::PoolShares { summary_bar, rows } => (summary_bar, rows),
         _ => unreachable!(),
@@ -862,9 +973,10 @@ pub fn draw_pool_shares(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme)
 
 /// `ClockBtc`: radar dial with a large UTC clock (uptime until SNTP sets the time),
 /// Bitcoin block height with halving countdown, and BTC/USD price.
-pub fn draw_clock(fb: &mut [u16], d: &HudData, frame: u32, theme: UiTheme) {
+pub fn draw_clock(fb: &mut [u16], bg_cache: &mut ThemeBgCache, d: &HudData, frame: u32, theme: UiTheme) {
+    bg_cache.ensure(theme);
     let st = theme_style(theme);
-    begin_page(fb, &st, "CLOCK / BTC", frame);
+    begin_page(fb, bg_cache, &st, "CLOCK / BTC", frame);
     let (clock, sec, left, right) = match Screen::ClockBtc.layout() {
         ScreenLayout::ClockBtc { clock_box, sec_bar, left_card, right_card } => {
             (clock_box, sec_bar, left_card, right_card)

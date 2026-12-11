@@ -21,6 +21,8 @@ pub mod market;
 pub mod net_web;
 pub mod power_cooling;
 pub mod qr_code;
+#[cfg(any(test, feature = "esp32s3"))]
+pub mod tuner_core;
 #[cfg(feature = "esp32s3")]
 pub mod ui_assets;
 #[cfg(feature = "esp32s3")]

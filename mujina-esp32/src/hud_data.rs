@@ -79,6 +79,125 @@ pub fn fmt_utc_clock(utc_s: u64) -> (String, String) {
     (format!("{:02}:{:02}", day / 3600, (day / 60) % 60), format!("{:02}", day % 60))
 }
 
+/// Fast 5-bit-alpha RGB565 big-endian blend using 32-bit `0x07E0_F81F` lane packing.
+/// Zero divisions, 2 multiplies.
+#[inline(always)]
+pub const fn blend_rgb565_be(bg_be: u16, fg_be: u16, alpha: u8) -> u16 {
+    let a = ((alpha as u32) + 4) >> 3;
+    if a == 0 {
+        return bg_be;
+    }
+    if a >= 32 {
+        return fg_be;
+    }
+    let bg = bg_be.swap_bytes() as u32;
+    let fg = fg_be.swap_bytes() as u32;
+    let bg32 = (bg | (bg << 16)) & 0x07E0_F81F;
+    let fg32 = (fg | (fg << 16)) & 0x07E0_F81F;
+    let res = ((fg32 * a + bg32 * (32 - a)) >> 5) & 0x07E0_F81F;
+    ((res | (res >> 16)) as u16).swap_bytes()
+}
+
+/// Fast integer square root for scanline arc spans without `f32::sqrt()`.
+#[inline]
+pub const fn isqrt_u32(n: u32) -> u32 {
+    if n < 2 {
+        return n;
+    }
+    let mut x = 1u32 << ((32 - n.leading_zeros()).div_ceil(2));
+    loop {
+        let next = (x + n / x) >> 1;
+        if next >= x {
+            return x;
+        }
+        x = next;
+    }
+}
+
+/// Compute tight `[y0, y1]` scanline bounds for an annular arc, clamped to `[y_min, y_max]`.
+pub fn arc_y_bounds(
+    cy: i32,
+    r_inner: i32,
+    r_outer: i32,
+    start_deg: f32,
+    sweep_deg: f32,
+    y_min: i32,
+    y_max: i32,
+) -> (i32, i32) {
+    let clamp_y0 = (cy - r_outer).max(y_min);
+    let clamp_y1 = (cy + r_outer).min(y_max);
+    let sweep = sweep_deg.clamp(0.0, 360.0);
+    if sweep >= 180.0 {
+        return (clamp_y0, clamp_y1);
+    }
+    let a0 = start_deg.rem_euclid(360.0);
+    let a1 = a0 + sweep;
+    let (s0, _) = a0.to_radians().sin_cos();
+    let (s1, _) = a1.to_radians().sin_cos();
+
+    let mut min_dy = (s0 * r_inner as f32)
+        .min(s0 * r_outer as f32)
+        .min(s1 * r_inner as f32)
+        .min(s1 * r_outer as f32);
+    let mut max_dy = (s0 * r_inner as f32)
+        .max(s0 * r_outer as f32)
+        .max(s1 * r_inner as f32)
+        .max(s1 * r_outer as f32);
+
+    // Check if +90 deg (bottom, +r_outer) or +270 deg (top, -r_outer) lies inside [a0, a1].
+    if (a0 <= 90.0 && a1 >= 90.0) || (a0 <= 450.0 && a1 >= 450.0) {
+        max_dy = r_outer as f32;
+    }
+    if (a0 <= 270.0 && a1 >= 270.0) || (a0 <= 630.0 && a1 >= 630.0) {
+        min_dy = -(r_outer as f32);
+    }
+
+    let y0 = (cy + (min_dy.floor() as i32) - 1).max(clamp_y0);
+    let y1 = (cy + (max_dy.ceil() as i32) + 1).min(clamp_y1);
+    (y0, y1)
+}
+
+/// Fixed-capacity stack-allocated string buffer implementing `core::fmt::Write`
+/// to avoid per-frame heap allocations in the HUD renderer.
+pub struct StackStr<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> Default for StackStr<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> StackStr<N> {
+    pub const fn new() -> Self {
+        Self { buf: [0; N], len: 0 }
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+}
+
+impl<const N: usize> core::fmt::Write for StackStr<N> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let avail = N.saturating_sub(self.len);
+        let bytes = s.as_bytes();
+        let mut take = bytes.len().min(avail);
+        while take > 0 && !s.is_char_boundary(take) {
+            take -= 1;
+        }
+        self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+        self.len += take;
+        Ok(())
+    }
+}
+
 /// `$97,412` for a USD price (`---` when unknown).
 pub fn fmt_usd(price: Option<f64>) -> String {
     price.map_or_else(|| String::from("---"), |p| format!("${}", crate::market::fmt_thousands(p.round() as u64)))
@@ -161,6 +280,50 @@ mod tests {
         assert!(network_difficulty(0x17034219) > 1.0e13);
         assert_eq!(network_difficulty(0), 0.0);
     }
+
+    #[test]
+    fn blend_isqrt_arc_bounds_and_stack_str() {
+        use core::fmt::Write;
+        // blend_rgb565_be: alpha 0 / 255 / 128 without channel bleed
+        let black = 0x0000u16;
+        let white = 0xFFFFu16;
+        let red_be = 0xF800u16.swap_bytes();
+        assert_eq!(blend_rgb565_be(black, white, 0), black);
+        assert_eq!(blend_rgb565_be(black, white, 255), white);
+        let mid = blend_rgb565_be(black, white, 128).swap_bytes();
+        assert_eq!((mid >> 11) & 0x1F, 15);
+        assert_eq!((mid >> 5) & 0x3F, 31);
+        assert_eq!(mid & 0x1F, 15);
+        let mid_red = blend_rgb565_be(black, red_be, 128).swap_bytes();
+        assert_eq!(mid_red & 0x07FF, 0); // zero green/blue bleed
+
+        // isqrt_u32
+        assert_eq!(isqrt_u32(0), 0);
+        assert_eq!(isqrt_u32(1), 1);
+        assert_eq!(isqrt_u32(99), 9);
+        assert_eq!(isqrt_u32(100), 10);
+        assert_eq!(isqrt_u32(10_000), 100);
+
+        // arc_y_bounds
+        let (y0, y1) = arc_y_bounds(100, 70, 80, 0.0, 20.0, 0, 169);
+        assert!(y0 >= 99 && y1 <= 130);
+        let (y0_bot, y1_bot) = arc_y_bounds(100, 70, 80, 80.0, 20.0, 0, 169);
+        assert_eq!(y1_bot, 169); // clamped at y_max, includes 90 deg bottom
+        assert!(y0_bot >= 165);
+        let (y0_top, _) = arc_y_bounds(100, 70, 80, 260.0, 20.0, 0, 169);
+        assert_eq!(y0_top, 20); // includes 270 deg top
+        let (y0_big, y1_big) = arc_y_bounds(100, 70, 80, 0.0, 200.0, 0, 169);
+        assert_eq!((y0_big, y1_big), (20, 169));
+
+        // StackStr formatting and truncation safety
+        let mut s: StackStr<8> = StackStr::new();
+        let _ = write!(s, "5.09 TH");
+        assert_eq!(s.as_str(), "5.09 TH");
+        let _ = write!(s, "EXTRA");
+        assert_eq!(s.as_str(), "5.09 THE");
+        s.clear();
+        assert_eq!(s.as_str(), "");
+    }
 }
 
 /// Display loop statistics, refreshed every ~10 s by the main loop and served by `GET /api/v0/display`.
@@ -182,3 +345,11 @@ pub static DISPLAY_STAGE_US: [std::sync::atomic::AtomicU32; 6] = [
     std::sync::atomic::AtomicU32::new(0),
     std::sync::atomic::AtomicU32::new(0),
 ];
+
+/// Minimum free stack remaining (bytes) for each firmware thread (`uxTaskGetStackHighWaterMark`).
+pub static STACK_HWM_APP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static STACK_HWM_LCD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static STACK_HWM_STRATUM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static STACK_HWM_HTTP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Monotonic heartbeat bumped by `lcd_ui` every loop iteration for stall detection.
+pub static LCD_HEARTBEAT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

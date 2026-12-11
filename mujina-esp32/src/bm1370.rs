@@ -106,7 +106,15 @@ impl ChainHashrateWindow {
     }
 
     pub fn reset(&mut self) {
-        *self = Self::new();
+        self.hit_buckets = [[0; HR_WINDOW_SECS]; 4];
+        self.err_buckets = [[0; HR_WINDOW_SECS]; 4];
+        self.cur_hits = [0; 4];
+        self.cur_errs = [0; 4];
+        self.cursor = 0;
+        self.filled = 0;
+        self.chip_ghs = [0.0; 4];
+        self.chip_err_pct = [0.0; 4];
+        self.board_err_pct = 0.0;
     }
 
     #[inline]
@@ -293,48 +301,12 @@ pub fn parse_chip_id_frame(frame: &[u8; 11]) -> Option<u8> {
     Some(frame[6])
 }
 
-/// Advance a shared 11-byte `0xAA 0x55` response-frame accumulator by one byte.
-#[cfg(feature = "esp32s3")]
-fn feed_rx_byte(rx_buf: &mut [u8; 11], rx_len: &mut usize, b: u8) -> Option<[u8; 11]> {
-    match *rx_len {
-        0 => {
-            if b == RESP_PREAMBLE[0] {
-                rx_buf[0] = b;
-                *rx_len = 1;
-            }
-            None
-        }
-        1 => {
-            if b == RESP_PREAMBLE[1] {
-                rx_buf[1] = b;
-                *rx_len = 2;
-            } else if b == RESP_PREAMBLE[0] {
-                rx_buf[0] = b;
-                *rx_len = 1;
-            } else {
-                *rx_len = 0;
-            }
-            None
-        }
-        n => {
-            rx_buf[n] = b;
-            *rx_len += 1;
-            if *rx_len == 11 {
-                *rx_len = 0;
-                Some(*rx_buf)
-            } else {
-                None
-            }
-        }
-    }
-}
-
 /// Parse an 11-byte BM1370 nonce response frame (`0xAA 0x55 ...`).
 pub fn parse_nonce_frame(frame: &[u8; 11]) -> Option<NonceHit> {
     if frame[0] != RESP_PREAMBLE[0] || frame[1] != RESP_PREAMBLE[1] {
         return None;
     }
-    if (frame[10] & 0x80) == 0 {
+    if (frame[10] & 0x80) == 0 || crc5(&frame[2..11]) != 0 {
         return None;
     }
     let nonce = u32::from_le_bytes([frame[2], frame[3], frame[4], frame[5]]);
@@ -407,7 +379,7 @@ mod esp32s3_driver {
     pub struct Bm1370Chain<'d> {
         uart: UartDriver<'d>,
         asic_rst: PinDriver<'d, AnyOutputPin, Output>,
-        rx_buf: [u8; 11],
+        rx_ring: [u8; 128],
         rx_len: usize,
     }
 
@@ -423,7 +395,11 @@ mod esp32s3_driver {
             debug_assert_eq!(UART1_RX, 18);
             debug_assert_eq!(ASIC_RST, 1);
 
-            let cfg = Config::new().baudrate(Hertz(BAUD_INIT));
+            let cfg = Config::new()
+                .baudrate(Hertz(BAUD_INIT))
+                .rx_fifo_size(2048)
+                .tx_fifo_size(512)
+                .queue_size(0);
             let uart = UartDriver::new(
                 uart1,
                 tx,
@@ -436,9 +412,20 @@ mod esp32s3_driver {
             Ok(Self {
                 uart,
                 asic_rst,
-                rx_buf: [0u8; 11],
+                rx_ring: [0u8; 128],
                 rx_len: 0,
             })
+        }
+
+        /// Reset the task WDT only when the current task is subscribed.
+        fn feed_wdt_if_subscribed() {
+            unsafe {
+                if esp_idf_svc::sys::esp_task_wdt_status(core::ptr::null_mut())
+                    == esp_idf_svc::sys::ESP_OK
+                {
+                    let _ = esp_idf_svc::sys::esp_task_wdt_reset();
+                }
+            }
         }
 
         /// Assert `ASIC_RST` low to halt hashing on safety cutoff.
@@ -456,23 +443,53 @@ mod esp32s3_driver {
             self.rx_len = 0;
         }
 
+        /// Refill `rx_ring` from UART1 RX FIFO and extract the next CRC5-valid 11-byte frame.
+        fn next_valid_frame(&mut self) -> Option<[u8; 11]> {
+            loop {
+                let mut i = 0usize;
+                while i + 11 <= self.rx_len {
+                    if self.rx_ring[i] == RESP_PREAMBLE[0]
+                        && self.rx_ring[i + 1] == RESP_PREAMBLE[1]
+                    {
+                        let mut frame = [0u8; 11];
+                        frame.copy_from_slice(&self.rx_ring[i..i + 11]);
+                        if crc5(&frame[2..11]) == 0 {
+                            let rem = self.rx_len - (i + 11);
+                            if rem > 0 {
+                                self.rx_ring.copy_within(i + 11..self.rx_len, 0);
+                            }
+                            self.rx_len = rem;
+                            return Some(frame);
+                        }
+                    }
+                    i += 1;
+                }
+                if i > 0 {
+                    let rem = self.rx_len - i;
+                    if rem > 0 {
+                        self.rx_ring.copy_within(i..self.rx_len, 0);
+                    }
+                    self.rx_len = rem;
+                }
+                let space = self.rx_ring.len() - self.rx_len;
+                if space == 0 {
+                    self.rx_len = 0;
+                    continue;
+                }
+                match self.uart.read(&mut self.rx_ring[self.rx_len..], 0) {
+                    Ok(n) if n > 0 => self.rx_len += n,
+                    _ => return None,
+                }
+            }
+        }
+
         fn count_chip_id_responses(&mut self, wait_ms: u32) -> u8 {
             let mut count = 0u8;
-            let mut byte = [0u8; 1];
             let slices = wait_ms.div_ceil(5);
             for _ in 0..slices {
-                loop {
-                    match self.uart.read(&mut byte, 0) {
-                        Ok(1) => {
-                            if let Some(frame) =
-                                feed_rx_byte(&mut self.rx_buf, &mut self.rx_len, byte[0])
-                            {
-                                if parse_chip_id_frame(&frame).is_some() {
-                                    count = count.saturating_add(1);
-                                }
-                            }
-                        }
-                        _ => break,
+                while let Some(frame) = self.next_valid_frame() {
+                    if parse_chip_id_frame(&frame).is_some() {
+                        count = count.saturating_add(1);
                     }
                 }
                 FreeRtos::delay_ms(5);
@@ -485,6 +502,7 @@ mod esp32s3_driver {
         /// the PLL to `freq_mhz`, and return the post-init detected chip count.
         pub fn reset_and_init(&mut self, freq_mhz: u16) -> Result<u8, EspError> {
             // Reset at 115200 baud.
+            let _ = self.uart.wait_tx_done(esp_idf_svc::hal::delay::BLOCK);
             self.uart.change_baudrate(Hertz(BAUD_INIT))?;
             self.asic_rst.set_low()?;
             FreeRtos::delay_ms(100);
@@ -545,12 +563,13 @@ mod esp32s3_driver {
 
             // Switch ASIC UART divider to 1 Mbps, then update ESP32 UART1 baud rate.
             self.write_all(&build_write_reg(true, 0, REG_FAST_UART_CFG, 0x1130_0200))?;
+            self.uart.wait_tx_done(esp_idf_svc::hal::delay::BLOCK)?;
             FreeRtos::delay_ms(10);
             self.uart.change_baudrate(Hertz(BAUD_OPERATIONAL))?;
             FreeRtos::delay_ms(10);
 
             // Ramp PLL frequency smoothly in 6.25 MHz steps to avoid TPS53647 voltage droop.
-            let target_f = freq_mhz.clamp(60, 800) as f32;
+            let target_f = freq_mhz.clamp(60, 825) as f32;
             let steps = crate::chip_tuner::ramp_len(target_f);
             for idx in 0..steps {
                 let step_mhz = crate::chip_tuner::ramp_freq(idx, target_f).round() as u16;
@@ -560,6 +579,9 @@ mod esp32s3_driver {
                     REG_PLL0_PARAM,
                     pll_reg_for_freq(step_mhz),
                 ))?;
+                if idx % 16 == 15 {
+                    Self::feed_wdt_if_subscribed();
+                }
                 FreeRtos::delay_ms(15);
             }
             FreeRtos::delay_ms(20);
@@ -592,6 +614,7 @@ mod esp32s3_driver {
             let to = to_mhz.clamp(56.25, 900.0);
             let step = crate::chip_tuner::PLL_STEP_MHZ;
             let mut cur = from;
+            let mut step_n = 0usize;
             if to >= from {
                 while cur + step < to {
                     cur += step;
@@ -601,6 +624,10 @@ mod esp32s3_driver {
                         REG_PLL0_PARAM,
                         pll_reg_for_freq(cur.round() as u16),
                     ))?;
+                    step_n += 1;
+                    if step_n % 16 == 0 {
+                        Self::feed_wdt_if_subscribed();
+                    }
                     FreeRtos::delay_ms(15);
                 }
             } else {
@@ -612,6 +639,10 @@ mod esp32s3_driver {
                         REG_PLL0_PARAM,
                         pll_reg_for_freq(cur.round() as u16),
                     ))?;
+                    step_n += 1;
+                    if step_n % 16 == 0 {
+                        Self::feed_wdt_if_subscribed();
+                    }
                     FreeRtos::delay_ms(15);
                 }
             }
@@ -653,21 +684,12 @@ mod esp32s3_driver {
 
         /// Non-blocking poll for a decoded `NonceHit` from UART1 RX.
         pub fn poll_nonce(&mut self) -> Option<NonceHit> {
-            let mut byte = [0u8; 1];
-            loop {
-                match self.uart.read(&mut byte, 0) {
-                    Ok(1) => {
-                        if let Some(frame) =
-                            feed_rx_byte(&mut self.rx_buf, &mut self.rx_len, byte[0])
-                        {
-                            if let Some(hit) = parse_nonce_frame(&frame) {
-                                return Some(hit);
-                            }
-                        }
-                    }
-                    _ => return None,
+            while let Some(frame) = self.next_valid_frame() {
+                if let Some(hit) = parse_nonce_frame(&frame) {
+                    return Some(hit);
                 }
             }
+            None
         }
 
         fn write_all(&mut self, data: &[u8]) -> Result<(), EspError> {
@@ -778,7 +800,9 @@ mod tests {
 
         let nonce = 0x8000_0042u32;
         let nb = nonce.to_le_bytes();
-        let frame = [0xAA, 0x55, nb[0], nb[1], nb[2], nb[3], 0x00, 0x07, 0x12, 0x34, 0x80];
+        let mut frame = [0xAA, 0x55, nb[0], nb[1], nb[2], nb[3], 0x00, 0x07, 0x12, 0x34, 0x80];
+        frame[10] |= crc5_bits(&frame[2..11], 67);
+        assert_eq!(crc5(&frame[2..11]), 0);
         let hit = parse_nonce_frame(&frame).expect("valid nonce frame");
         assert_eq!(
             hit,
@@ -789,6 +813,14 @@ mod tests {
                 chip_index: 2,
             }
         );
+        // Corrupt CRC-5 must be rejected.
+        let mut bad_crc = frame;
+        bad_crc[10] ^= 0x01;
+        assert_eq!(parse_nonce_frame(&bad_crc), None);
+        // Non-nonce response (bit 7 clear) must be rejected.
+        let mut non_nonce = frame;
+        non_nonce[10] &= 0x7F;
+        assert_eq!(parse_nonce_frame(&non_nonce), None);
     }
 
     #[test]
