@@ -380,6 +380,7 @@ pub struct LiveTelemetry {
     pub free_internal_kb: u32,
     pub min_internal_kb: u32,
     pub free_psram_kb: u32,
+    pub serial: Option<String>,
     pub tuner: EmbeddedTunerState,
 }
 
@@ -437,17 +438,37 @@ impl Default for LiveTelemetry {
             free_internal_kb: 0,
             min_internal_kb: 0,
             free_psram_kb: 0,
+            serial: None,
             tuner: EmbeddedTunerState::default(),
         }
     }
 }
 
+/// Read the factory-programmed ESP32-S3 base MAC from eFuse as a 12-char lowercase hex serial,
+/// or `None` on non-ESP targets / if the read fails.
+pub fn read_efuse_serial() -> Option<String> {
+    #[cfg(feature = "esp32s3")]
+    {
+        let mut mac = [0u8; 6];
+        let rc = unsafe { esp_idf_svc::sys::esp_efuse_mac_get_default(mac.as_mut_ptr()) };
+        if rc == esp_idf_svc::sys::ESP_OK && mac != [0u8; 6] {
+            return Some(format!(
+                "{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+            ));
+        }
+    }
+    None
+}
+
 /// Thread-safe handle to [`LiveTelemetry`].
 pub type SharedTelemetry = Arc<Mutex<LiveTelemetry>>;
 
-/// Create a new [`SharedTelemetry`] initialized with defaults.
+/// Create a new [`SharedTelemetry`] initialized with defaults and the factory eFuse serial (when on ESP32-S3).
 pub fn new_shared_telemetry() -> SharedTelemetry {
-    Arc::new(Mutex::new(LiveTelemetry::default()))
+    let mut t = LiveTelemetry::default();
+    t.serial = read_efuse_serial();
+    Arc::new(Mutex::new(t))
 }
 
 /// Connect to Wi-Fi in STA mode using `ssid`/`password`, or fall back to SoftAP
@@ -1112,12 +1133,51 @@ fn handle_http_client(
                 esp_idf_svc::hal::reset::restart();
             });
         }
+        ("GET", "/api/v0/health") => {
+            write_http_response(&mut stream, "200 OK", "text/plain; charset=utf-8", &[], b"OK");
+        }
         ("GET", "/data") => {
             let json = format_dashboard_data_json(&snap);
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("GET", "/api/v0/system") => {
             let json = format_system_json(&snap);
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/pools") => {
+            let cfg = load_config_nvs(nvs);
+            let json = format_pools_json(&snap, !cfg.pool_pass.is_empty());
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PUT", "/api/v0/pools") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let mut cfg = load_config_nvs(nvs);
+            let (host, port, user, pass) = match parse_pools_put(&body_str, &cfg) {
+                Ok(v) => v,
+                Err(msg) => {
+                    write_http_response(&mut stream, "400 Bad Request", "text/plain", &[], msg.as_bytes());
+                    return;
+                }
+            };
+            cfg.pool_host = host;
+            cfg.pool_port = port;
+            cfg.pool_user = user;
+            cfg.pool_pass = pass;
+            if let Err(e) = save_config_nvs(nvs, &cfg) {
+                let err = format!("{{\"error\":\"save failed: {e:?}\"}}");
+                write_http_response(&mut stream, "500 Internal Server Error", "application/json", &[], err.as_bytes());
+                return;
+            }
+            let full_url = format!("stratum+tcp://{}:{}", cfg.pool_host, cfg.pool_port);
+            let updated = if let Ok(mut guard) = telemetry.lock() {
+                guard.pool_url = full_url;
+                guard.pool_user = cfg.pool_user.clone();
+                guard.pool_dirty = true;
+                guard.clone()
+            } else {
+                snap
+            };
+            let json = format_pools_json(&updated, !cfg.pool_pass.is_empty());
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("GET", "/api/v0/pool") => {
@@ -1134,6 +1194,9 @@ fn handle_http_client(
         ("PATCH", "/api/v0/pool") | ("POST", "/api/v0/pool") => {
             let body_str = String::from_utf8_lossy(&body);
             let mut cfg = load_config_nvs(nvs);
+            let old_host = cfg.pool_host.clone();
+            let old_port = cfg.pool_port;
+            let old_user = cfg.pool_user.clone();
             if let Some(url) = extract_json_string_field(&body_str, "\"url\"") {
                 let Some((host, port)) = parse_stratum_url(&url, DEFAULT_POOL_PORT) else {
                     write_http_response(
@@ -1151,9 +1214,15 @@ fn handle_http_client(
             if let Some(user) = extract_json_string_field(&body_str, "\"user\"") {
                 cfg.pool_user = user.trim().to_owned();
             }
-            if let Some(pass) = extract_json_string_field(&body_str, "\"password\"") {
-                if !pass.is_empty() {
-                    cfg.pool_pass = pass;
+            match extract_json_string_field(&body_str, "\"password\"").filter(|s| !s.is_empty()) {
+                Some(pass) => cfg.pool_pass = pass,
+                None => {
+                    let same_target = cfg.pool_host.eq_ignore_ascii_case(&old_host)
+                        && cfg.pool_port == old_port
+                        && cfg.pool_user == old_user;
+                    if !same_target {
+                        cfg.pool_pass = String::from(DEFAULT_POOL_PASS);
+                    }
                 }
             }
             if let Err(e) = save_config_nvs(nvs, &cfg) {
@@ -1181,8 +1250,54 @@ fn handle_http_client(
                 b"{\"ok\":true,\"applied\":\"live\"}",
             );
         }
+        ("GET", "/api/v0/settings") => {
+            let cfg = load_config_nvs(nvs);
+            let url = format!("stratum+tcp://{}:{}", cfg.pool_host, cfg.pool_port);
+            let json = format_settings_json(&url, &cfg.pool_user, !cfg.pool_pass.is_empty());
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/settings") | ("POST", "/api/v0/settings") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let mut cfg = load_config_nvs(nvs);
+            if let Err(msg) = apply_settings_patch(&body_str, &mut cfg) {
+                let err = format!("{{\"error\":\"{msg}\"}}");
+                write_http_response(&mut stream, "400 Bad Request", "application/json", &[], err.as_bytes());
+                return;
+            }
+            if let Err(e) = save_config_nvs(nvs, &cfg) {
+                let err = format!("{{\"error\":\"save failed: {e:?}\"}}");
+                write_http_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    "application/json",
+                    &[],
+                    err.as_bytes(),
+                );
+                return;
+            }
+            let full_url = format!("stratum+tcp://{}:{}", cfg.pool_host, cfg.pool_port);
+            if let Ok(mut guard) = telemetry.lock() {
+                guard.pool_url = full_url.clone();
+                guard.pool_user = cfg.pool_user.clone();
+                guard.pool_dirty = true;
+            }
+            let json = format_settings_json(&full_url, &cfg.pool_user, !cfg.pool_pass.is_empty());
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
         ("GET", "/api/v0/miner") => {
             let json = format_miner_json(&snap);
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/boards") => {
+            let json = format!("[{}]", format_board_json(&snap));
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/boards/nerdqx") => {
+            let json = format_board_json(&snap);
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/sources") => {
+            let json = format!("[{}]", format_source_json(&snap));
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("GET", "/api/v0/boards/nerdqx/psu") => {
@@ -1323,9 +1438,7 @@ fn handle_http_client(
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("PATCH", "/api/v0/boards/nerdqx/pause")
-        | ("POST", "/api/v0/boards/nerdqx/pause")
-        | ("PATCH", "/api/v0/miner")
-        | ("POST", "/api/v0/miner") => {
+        | ("POST", "/api/v0/boards/nerdqx/pause") => {
             let body_str = String::from_utf8_lossy(&body);
             let Some(paused) = extract_json_bool_field(&body_str, "\"paused\"") else {
                 write_http_response(
@@ -1342,6 +1455,31 @@ fn handle_http_client(
                 guard.paused = paused;
             }
             let json = format!("{{\"ok\":true,\"paused\":{paused}}}");
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("PATCH", "/api/v0/miner")
+        | ("POST", "/api/v0/miner") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let Some(paused) = extract_json_bool_field(&body_str, "\"paused\"") else {
+                write_http_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    &[],
+                    b"{\"error\":\"missing paused boolean\"}",
+                );
+                return;
+            };
+            let updated_snap = if let Ok(mut guard) = telemetry.lock() {
+                guard.pause_dirty = Some(paused);
+                guard.paused = paused;
+                guard.clone()
+            } else {
+                let mut t = snap;
+                t.paused = paused;
+                t
+            };
+            let json = format_miner_json(&updated_snap);
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
         ("GET", "/api/v0/display") => {
@@ -1436,6 +1574,15 @@ fn handle_http_client(
                 std::thread::sleep(Duration::from_millis(500));
                 esp_idf_svc::hal::reset::restart();
             });
+        }
+        ("GET", path) if path.starts_with("/api/v0/sources/") => {
+            let want = &path["/api/v0/sources/".len()..];
+            if !want.is_empty() && want == source_slug(&snap.pool_url) {
+                let json = format_source_json(&snap);
+                write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+            } else {
+                write_http_response(&mut stream, "404 Not Found", "text/plain", &[], b"Not Found");
+            }
         }
         _ => {
             write_http_response(&mut stream, "404 Not Found", "text/plain", &[], b"Not Found");
@@ -1793,6 +1940,7 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
         .or_else(|| t.pool_url.strip_prefix("stratum+ssl://"))
         .unwrap_or(&t.pool_url);
     let fault_json = fmt_opt_json_str(t.fault_reason.as_deref());
+    let serial_json = fmt_opt_json_str(t.serial.as_deref());
 
     let mut s = String::with_capacity(1400);
     let _ = write!(
@@ -1806,7 +1954,7 @@ pub fn format_dashboard_data_json(t: &LiveTelemetry) -> String {
          \"boards_online\":1,\"avg_freq_mhz\":{:.0},\"avg_core_v\":{core_v:.3},\
          \"avg_asic_c\":{},\"avg_vr_c\":{},\"avg_fail_rate_pct\":{:.2},\"total_power_w\":{:.1},\
          \"efficiency_jth\":{},\"avg_fan_rpm\":{},\"series\":{series_s}}},\
-         \"boards\":[{{\"board_name\":\"nerdqx\",\"model\":\"NerdQX\",\"serial\":\"ESP32-S3R8\",\"chip_count\":{},\
+         \"boards\":[{{\"board_name\":\"nerdqx\",\"model\":\"NerdQX\",\"serial\":{serial_json},\"chip_count\":{},\
          \"hashrate_ghs\":{hr_ghs:.2},\"hashrate_ths\":{hr_ths:.3},\
          \"series\":{series_s},\"freq_mhz\":{:.0},\"core_v\":{core_v:.3},\
          \"core_w\":{:.1},\"core_a\":{core_a:.2},\"input_v\":{:.2},\"input_a\":{:.2},\"input_w\":{:.1},\
@@ -1978,45 +2126,368 @@ pub fn format_detail_json(t: &LiveTelemetry) -> String {
     )
 }
 
-pub fn format_miner_json(t: &LiveTelemetry) -> String {
-    let fault_json = fmt_opt_json_str(t.fault_reason.as_deref());
-    let mut s = String::with_capacity(480);
+fn ghs_to_hs(ghs: f32) -> u64 {
+    if !ghs.is_finite() || ghs <= 0.0 {
+        0
+    } else {
+        ((ghs as f64 * 1_000.0).round() as u64).saturating_mul(1_000_000)
+    }
+}
+
+fn fmt_whole_or_float(v: f64) -> String {
+    if !v.is_finite() {
+        return String::from("null");
+    }
+    if v.fract() == 0.0 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+/// Split a full Stratum user string on the first `.` into `(account, Option<worker_name>)`.
+pub fn split_pool_user(pool_user: &str) -> (&str, Option<&str>) {
+    let trimmed = pool_user.trim();
+    match trimmed.find('.') {
+        Some(dot) => {
+            let account = trimmed[..dot].trim();
+            let suffix = trimmed[dot + 1..].trim();
+            (account, (!suffix.is_empty()).then_some(suffix))
+        }
+        None => (trimmed, None),
+    }
+}
+
+/// Extract the worker suffix after the first `.` in a Stratum username (e.g. `bc1q....nerdqx1` -> `nerdqx1`).
+pub fn extract_worker_name(pool_user: &str) -> Option<&str> {
+    split_pool_user(pool_user).1
+}
+
+/// Derive a URL-friendly `SourceTelemetry.name` slug from a Stratum URL (or `"dummy"` when unconfigured).
+pub fn source_slug(pool_url: &str) -> String {
+    let trimmed = pool_url.trim();
+    if trimmed.is_empty() {
+        return String::from("dummy");
+    }
+    let bare = trimmed
+        .strip_prefix("stratum+tcp://")
+        .or_else(|| trimmed.strip_prefix("stratum+ssl://"))
+        .or_else(|| trimmed.strip_prefix("tcp://"))
+        .unwrap_or(trimmed);
+    let host = bare
+        .split('/')
+        .next()
+        .unwrap_or(bare)
+        .split(':')
+        .next()
+        .unwrap_or(bare)
+        .trim();
+    if host.is_empty() {
+        String::from("pool")
+    } else {
+        host.to_ascii_lowercase()
+    }
+}
+
+/// Format `GET /api/v0/pools` JSON conforming to canonical `PoolsResponse` (`hashrate_*` in H/s, `reject_reasons: []`).
+///
+/// Stopgap: `hashrate_10m` and `hashrate_1h` currently report the live sliding-window chain rate
+/// (`ChainHashrateWindow`) because separate 10m/1h per-pool share-rate accumulators are not yet tracked on ESP32.
+pub fn format_pools_json(t: &LiveTelemetry, password_set: bool) -> String {
+    let hr_hs = ghs_to_hs(t.hashrate_ghs);
+    let diff_json = if t.pool_diff.is_finite() && t.pool_diff > 0.0 {
+        fmt_whole_or_float(t.pool_diff)
+    } else {
+        String::from("null")
+    };
+    let state = if t.pool_connected { "connected" } else { "connecting" };
+    format!(
+        "{{\"pools\":[{{\"id\":1,\"url\":\"{}\",\"user\":\"{}\",\"password_set\":{password_set},\"weight\":100,\
+         \"connected\":{},\"difficulty\":{diff_json},\"accepted\":{},\"rejected\":{},\
+         \"reject_reasons\":[],\"hashrate_10m\":{hr_hs},\"hashrate_1h\":{hr_hs},\
+         \"shares_low_diff\":0,\"state\":\"{state}\"}}]}}",
+        json_escape(&t.pool_url),
+        json_escape(&t.pool_user),
+        t.pool_connected,
+        t.shares_accepted,
+        t.shares_rejected,
+    )
+}
+
+/// Parse `PUT /api/v0/pools` JSON body (v5.3.0 dashboard) into `(host, port, user, pass)`.
+///
+/// Per the canonical `PoolPut` contract, an omitted/empty `password` preserves the stored password
+/// ONLY when `url` (`host`/`port`) and `user` match `current`; changing pool or user resets to `"x"`.
+pub fn parse_pools_put(body: &str, current: &DeviceConfig) -> Result<(String, u16, String, String), &'static str> {
+    if body.contains("stratum+ssl://") {
+        return Err("stratum+ssl:// is not supported");
+    }
+    let idx = body.find("\"pools\"").ok_or("missing pools array")?;
+    let arr = &body[idx..];
+    let obj_start = arr.find('{').ok_or("empty pools array")?;
+    let obj_end = arr[obj_start..].find('}').ok_or("malformed pool object")?;
+    let obj = &arr[obj_start..=obj_start + obj_end];
+    let url = extract_json_string_field(obj, "\"url\"").ok_or("missing pool url")?;
+    let (host, port) = parse_stratum_url(&url, DEFAULT_POOL_PORT).ok_or("invalid pool url")?;
+    let user = extract_json_string_field(obj, "\"user\"").unwrap_or_default().trim().to_owned();
+    let same_target = host.eq_ignore_ascii_case(&current.pool_host)
+        && port == current.pool_port
+        && user == current.pool_user.trim();
+    let pass = match extract_json_string_field(obj, "\"password\"").filter(|s| !s.is_empty()) {
+        Some(p) => p,
+        None if same_target => current.pool_pass.clone(),
+        None => String::from(DEFAULT_POOL_PASS),
+    };
+    Ok((host, port, user, pass))
+}
+
+/// Format canonical `BoardTelemetry` (`GET /api/v0/boards/nerdqx`, `GET /api/v0/boards`, and `MinerTelemetry.boards[0]`).
+pub fn format_board_json(t: &LiveTelemetry) -> String {
+    let mut asic_hottest: Option<f32> = None;
+    for die in t.chip_temps_c.into_iter().flatten() {
+        if die.is_finite() && die > 0.0 {
+            asic_hottest = Some(asic_hottest.map_or(die, |m| m.max(die)));
+        }
+    }
+    if asic_hottest.is_none() && t.asic_temp_c.is_finite() && t.asic_temp_c > 0.0 {
+        asic_hottest = Some(t.asic_temp_c);
+    }
+    let vr_c = (t.vr_temp_c.is_finite() && t.vr_temp_c > 0.0).then_some(t.vr_temp_c);
+
+    let target_pct = if t.fan_auto {
+        String::from("null")
+    } else {
+        t.fan_manual_pct.to_string()
+    };
+
+    let fmt_opt_f32_2 = |v: Option<f32>| match v {
+        Some(x) if x.is_finite() => format!("{x:.2}"),
+        _ => String::from("null"),
+    };
+    let fmt_opt_f32_3 = |v: Option<f32>| match v {
+        Some(x) if x.is_finite() => format!("{x:.3}"),
+        _ => String::from("null"),
+    };
+
+    let vin = (t.vin_v.is_finite() && t.vin_v > 0.0).then_some(t.vin_v);
+    let iin = (t.iin_a.is_finite() && t.iin_a > 0.0).then_some(t.iin_a);
+    let pin = (t.pin_w.is_finite() && t.pin_w > 0.0).then_some(t.pin_w);
+    let vcore_v = (t.vcore_mv > 0).then(|| t.vcore_mv as f32 / 1000.0);
+    let iout = (t.iout_a.is_finite() && t.iout_a > 0.0).then_some(t.iout_a);
+    let core_w = vcore_v.zip(iout).map(|(v, i)| v * i);
+
+    let hr_hs = ghs_to_hs(t.hashrate_ghs);
+    let is_active = !t.paused && t.chip_count > 0;
+
+    let mut chips_s = String::from("[");
+    for i in 0..4 {
+        if i > 0 {
+            chips_s.push(',');
+        }
+        let _ = write!(
+            chips_s,
+            "{{\"index\":{i},\"hashrate\":{},\"temperature_c\":{}}}",
+            ghs_to_hs(t.chip_hashrates_ghs[i]),
+            fmt_opt_f32(t.chip_temps_c[i]),
+        );
+    }
+    chips_s.push(']');
+
+    let serial_json = fmt_opt_json_str(t.serial.as_deref());
+    let mut s = String::with_capacity(768);
     let _ = write!(
         s,
-        "{{\"board\":\"nerdqx\",\"chip_count\":{},\"pool_connected\":{},\"fault\":{fault_json},\
-         \"reset_reason\":\"{}\",\"free_internal_kb\":{},\"min_internal_kb\":{},\"free_psram_kb\":{},\
-         \"hashrate_ghs\":{:.2},\
-         \"chip_hashrates_ghs\":[{:.2},{:.2},{:.2},{:.2}],\
-         \"chip_temps_c\":[{},{},{},{}],\
-         \"vr_temp_c\":{:.1},\"vin_v\":{:.2},\"iin_a\":{:.2},\"iout_a\":{:.2},\"pin_w\":{:.1},\"vcore_mv\":{},\
-         \"fan_rpm\":[{},{}],\
-         \"psu_preset\":\"{}\",\"ip_addr\":\"{}\",\"shares_accepted\":{}}}",
+        "{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"serial\":{serial_json},\
+         \"chip_model\":\"BM1370\",\"chip_count\":{},\"frequency_mhz\":{:.1},\
+         \"fans\":[\
+         {{\"name\":\"M1\",\"rpm\":{},\"percent\":{},\"target_percent\":{target_pct},\"auto\":{}}},\
+         {{\"name\":\"M2\",\"rpm\":{},\"percent\":{},\"target_percent\":{target_pct},\"auto\":{}}}\
+         ],\
+         \"temperatures\":[\
+         {{\"name\":\"asic\",\"temperature_c\":{}}},\
+         {{\"name\":\"asic-0\",\"temperature_c\":{}}},\
+         {{\"name\":\"asic-1\",\"temperature_c\":{}}},\
+         {{\"name\":\"asic-2\",\"temperature_c\":{}}},\
+         {{\"name\":\"asic-3\",\"temperature_c\":{}}},\
+         {{\"name\":\"vr\",\"temperature_c\":{}}}\
+         ],\
+         \"powers\":[\
+         {{\"name\":\"input\",\"voltage_v\":{},\"current_a\":{},\"power_w\":{}}},\
+         {{\"name\":\"core\",\"voltage_v\":{},\"current_a\":{},\"power_w\":{}}}\
+         ],\
+         \"threads\":[{{\"name\":\"chain\",\"hashrate\":{hr_hs},\"is_active\":{is_active},\"chips\":{chips_s}}}],\
+         \"thread_count\":1,\"psu_limited\":true}}",
         t.chip_count,
-        t.pool_connected,
-        t.reset_reason,
-        t.free_internal_kb,
-        t.min_internal_kb,
-        t.free_psram_kb,
-        t.hashrate_ghs,
-        t.chip_hashrates_ghs[0],
-        t.chip_hashrates_ghs[1],
-        t.chip_hashrates_ghs[2],
-        t.chip_hashrates_ghs[3],
+        t.freq_mhz,
+        fmt_opt_u16(t.fan_rpm[0]),
+        t.fan_vr_pct,
+        t.fan_auto,
+        fmt_opt_u16(t.fan_rpm[1]),
+        t.fan_pct,
+        t.fan_auto,
+        fmt_opt_f32(asic_hottest),
         fmt_opt_f32(t.chip_temps_c[0]),
         fmt_opt_f32(t.chip_temps_c[1]),
         fmt_opt_f32(t.chip_temps_c[2]),
         fmt_opt_f32(t.chip_temps_c[3]),
-        t.vr_temp_c,
-        t.vin_v,
-        t.iin_a,
-        t.iout_a,
-        t.pin_w,
-        t.vcore_mv,
-        fmt_opt_u16(t.fan_rpm[0]),
-        fmt_opt_u16(t.fan_rpm[1]),
-        t.psu_preset,
-        t.ip_addr,
+        fmt_opt_f32(vr_c),
+        fmt_opt_f32_2(vin),
+        fmt_opt_f32_2(iin),
+        fmt_opt_f32(pin),
+        fmt_opt_f32_3(vcore_v),
+        fmt_opt_f32_2(iout),
+        fmt_opt_f32(core_w),
+    );
+    s
+}
+
+/// Format canonical `SourceTelemetry` (`GET /api/v0/sources`, `/api/v0/sources/{name}`, and `MinerTelemetry.sources[0]`).
+///
+/// Stopgap: `hashrate_10m` and `hashrate_1h` currently report the live sliding-window chain rate
+/// (`ChainHashrateWindow`) until separate 10m/1h share-rate accumulators are tracked on ESP32.
+pub fn format_source_json(t: &LiveTelemetry) -> String {
+    let url_trimmed = t.pool_url.trim();
+    if url_trimmed.is_empty() {
+        return String::from(
+            "{\"name\":\"dummy\",\"url\":null,\"difficulty\":null,\"connected\":false,\
+             \"weight\":100,\"accepted\":0,\"rejected\":0,\"reject_reasons\":[],\
+             \"hashrate_10m\":0,\"hashrate_1h\":0,\"shares_low_diff\":0}",
+        );
+    }
+    let slug = source_slug(url_trimmed);
+    let diff_json = if t.pool_diff.is_finite() && t.pool_diff > 0.0 {
+        fmt_whole_or_float(t.pool_diff)
+    } else {
+        String::from("null")
+    };
+    let hr_hs = ghs_to_hs(t.hashrate_ghs);
+    format!(
+        "{{\"name\":\"{}\",\"url\":\"{}\",\"difficulty\":{diff_json},\"connected\":{},\
+         \"weight\":100,\"accepted\":{},\"rejected\":{},\"reject_reasons\":[],\
+         \"hashrate_10m\":{hr_hs},\"hashrate_1h\":{hr_hs},\"shares_low_diff\":0}}",
+        json_escape(&slug),
+        json_escape(url_trimmed),
+        t.pool_connected,
         t.shares_accepted,
+        t.shares_rejected,
+    )
+}
+
+/// Format canonical `SettingsResponse` (`GET` / `PATCH /api/v0/settings`).
+///
+/// Per `PoolSettingsView`, `pool.user` carries the bare account WITHOUT the `.worker` suffix,
+/// while `worker_username` carries the full authorized string (`account.name` or `account`).
+pub fn format_settings_json(pool_url: &str, pool_user: &str, password_set: bool) -> String {
+    let url_trimmed = pool_url.trim();
+    let user_trimmed = pool_user.trim();
+    let (account, worker_opt) = split_pool_user(user_trimmed);
+    let name_prefix = match worker_opt {
+        Some(w) => format!("\"name\":\"{}\",", json_escape(w)),
+        None => String::new(),
+    };
+    if url_trimmed.is_empty() {
+        return format!("{{{name_prefix}\"restart_required\":false}}");
+    }
+    let full_worker = match (account.is_empty(), worker_opt) {
+        (true, _) => String::new(),
+        (false, Some(w)) => format!("{account}.{w}"),
+        (false, None) => account.to_owned(),
+    };
+    let worker_field = if full_worker.is_empty() {
+        String::new()
+    } else {
+        format!("\"worker_username\":\"{}\",", json_escape(&full_worker))
+    };
+    format!(
+        "{{{name_prefix}\"pool\":{{\"url\":\"{}\",\"user\":\"{}\",\"password_set\":{password_set}}},\
+         {worker_field}\"restart_required\":false}}",
+        json_escape(url_trimmed),
+        json_escape(account),
+    )
+}
+
+/// Parse canonical `SettingsPatch` (`PATCH /api/v0/settings`) into [`DeviceConfig`].
+///
+/// An omitted/empty `pool.password` keeps the stored password ONLY when `pool.url` (`host`/`port`)
+/// and bare account (`pool.user` before `.`) match the existing configuration; changing pool or
+/// account resets the password to `"x"`.
+pub fn apply_settings_patch(body: &str, cfg: &mut DeviceConfig) -> Result<(), &'static str> {
+    let (old_account_ref, old_worker_ref) = split_pool_user(&cfg.pool_user);
+    let old_account = old_account_ref.to_owned();
+    let mut next_account = old_account.clone();
+    let mut next_worker: Option<String> = old_worker_ref.map(str::to_owned);
+
+    let explicit_name = extract_json_string_field(body, "\"name\"");
+    if let Some(ref name_raw) = explicit_name {
+        let name = name_raw.trim();
+        next_worker = (!name.is_empty()).then(|| name.to_owned());
+    }
+
+    if let Some(pool_obj) = extract_json_object_slice(body, "\"pool\"") {
+        let url = extract_json_string_field(pool_obj, "\"url\"").ok_or("missing pool.url")?;
+        if url.contains("stratum+ssl://") {
+            return Err("stratum+ssl:// is not supported");
+        }
+        let (host, port) = parse_stratum_url(&url, DEFAULT_POOL_PORT).ok_or("invalid pool.url")?;
+        let raw_user = extract_json_string_field(pool_obj, "\"user\"").ok_or("missing pool.user")?;
+        let trimmed_user = raw_user.trim();
+        if trimmed_user.is_empty() {
+            return Err("pool user must not be empty");
+        }
+        let (acct, inline_worker) = split_pool_user(trimmed_user);
+        if acct.is_empty() {
+            return Err("pool user must not be empty");
+        }
+        next_account = acct.to_owned();
+        if explicit_name.is_none() && inline_worker.is_some() {
+            next_worker = inline_worker.map(str::to_owned);
+        }
+
+        let same_pool_and_account = host.eq_ignore_ascii_case(&cfg.pool_host)
+            && port == cfg.pool_port
+            && next_account == old_account;
+        cfg.pool_pass = match extract_json_string_field(pool_obj, "\"password\"").filter(|s| !s.is_empty()) {
+            Some(pass) => pass,
+            None if same_pool_and_account => cfg.pool_pass.clone(),
+            None => String::from(DEFAULT_POOL_PASS),
+        };
+        cfg.pool_host = host;
+        cfg.pool_port = port;
+    }
+
+    cfg.pool_user = if next_account.is_empty() {
+        String::new()
+    } else if let Some(w) = next_worker {
+        format!("{next_account}.{w}")
+    } else {
+        next_account
+    };
+    Ok(())
+}
+
+/// Format canonical `MinerTelemetry` (`GET` / `PATCH /api/v0/miner`), matching `mujina-miner/src/api_client/types.rs`.
+pub fn format_miner_json(t: &LiveTelemetry) -> String {
+    let name_prefix = match extract_worker_name(&t.pool_user) {
+        Some(w) => format!("\"name\":\"{}\",", json_escape(w)),
+        None => String::new(),
+    };
+    let best_share_field = if t.best_diff.is_finite() && t.best_diff > 0.0 {
+        format!("\"best_share\":{},", fmt_whole_or_float(t.best_diff))
+    } else {
+        String::new()
+    };
+    let board_json = format_board_json(t);
+    let source_json = format_source_json(t);
+    let hr_hs = ghs_to_hs(t.hashrate_ghs);
+
+    let mut s = String::with_capacity(board_json.len() + source_json.len() + 192);
+    let _ = write!(
+        s,
+        "{{{name_prefix}\"uptime_secs\":{},\"hashrate\":{hr_hs},\"shares_submitted\":{},\
+         {best_share_field}\"paused\":{},\"boards\":[{board_json}],\"sources\":[{source_json}]}}",
+        t.uptime_s,
+        t.shares_accepted,
+        t.paused,
     );
     s
 }
@@ -2859,8 +3330,12 @@ mod tests {
         assert!(sys.contains("\"pool_connected\":true"));
         assert!(sys.contains("/api/v0/boards/nerdqx/psu"));
         let miner = format_miner_json(&t);
-        assert!(miner.contains("\"iout_a\":72.50"));
-        assert!(miner.contains("\"chip_count\":4"));
+        assert!(miner.contains("\"hashrate\":4820500000000"));
+        assert!(miner.contains("\"boards\":[{"));
+        assert!(miner.contains("\"sources\":[{"));
+        assert!(miner.contains("\"name\":\"nerdqx\",\"model\":\"NerdQX\""));
+        assert!(miner.contains("\"chip_model\":\"BM1370\",\"chip_count\":4"));
+        assert!(miner.contains("\"current_a\":72.50"));
     }
 
     #[test]
@@ -3054,10 +3529,102 @@ mod tests {
         assert!(sys.contains("\"min_internal_kb\":140"));
         assert!(sys.contains("\"free_psram_kb\":7900"));
 
+        t.pool_user = String::from("bc1qtestaddress.mujina_nerdqx");
+        t.pool_url = String::from("stratum+tcp://ixtech-pool.xyz:3456");
+        t.pool_connected = true;
+        t.pool_diff = 4077.0;
+        t.best_diff = 5_100_000.0;
+        t.shares_accepted = 820;
+        t.shares_rejected = 12;
+        t.uptime_s = 2656;
+        t.hashrate_ghs = 4633.66;
+        t.chip_count = 4;
+        t.chip_temps_c = [Some(55.7), Some(46.1), Some(55.6), Some(46.7)];
+        t.chip_hashrates_ghs = [1256.58, 942.44, 1178.05, 1256.58];
+        t.vr_temp_c = 44.2;
+        t.vin_v = 12.50;
+        t.iin_a = 8.25;
+        t.iout_a = 77.62;
+        t.pin_w = 103.5;
+        t.vcore_mv = 1160;
+        t.freq_mhz = 800.0;
+        t.fan_rpm = [Some(5476), Some(0)];
+        t.fan_vr_pct = 96;
+        t.fan_pct = 25;
+
         let miner = format_miner_json(&t);
-        assert!(miner.contains("\"reset_reason\":\"task_wdt\""));
-        assert!(miner.contains("\"free_internal_kb\":180"));
-        assert!(miner.contains("\"min_internal_kb\":140"));
-        assert!(miner.contains("\"free_psram_kb\":7900"));
+        assert!(miner.contains("\"name\":\"mujina_nerdqx\""));
+        assert!(miner.contains("\"uptime_secs\":2656"));
+        assert!(miner.contains("\"hashrate\":4633660000000"));
+        assert!(miner.contains("\"shares_submitted\":820"));
+        assert!(miner.contains("\"best_share\":5100000"));
+        assert!(miner.contains("\"paused\":false"));
+        assert!(miner.contains("\"serial\":null"));
+        assert!(!miner.contains("ESP32-S3R8"));
+        assert!(miner.contains("\"temperatures\":[{\"name\":\"asic\",\"temperature_c\":55.7},{\"name\":\"asic-0\",\"temperature_c\":55.7}"));
+        assert!(miner.contains("{\"name\":\"vr\",\"temperature_c\":44.2}"));
+        assert!(miner.contains("{\"name\":\"input\",\"voltage_v\":12.50,\"current_a\":8.25,\"power_w\":103.5}"));
+        assert!(miner.contains("{\"name\":\"core\",\"voltage_v\":1.160,\"current_a\":77.62,\"power_w\":90.0}"));
+        assert!(miner.contains("\"sources\":[{\"name\":\"ixtech-pool.xyz\",\"url\":\"stratum+tcp://ixtech-pool.xyz:3456\",\"difficulty\":4077,\"connected\":true"));
+
+        t.serial = Some(String::from("348518aabbcc"));
+        assert!(format_board_json(&t).contains("\"serial\":\"348518aabbcc\""));
+
+        let pools_pw = format_pools_json(&t, true);
+        assert!(pools_pw.contains("\"password_set\":true"));
+        assert!(pools_pw.contains("\"hashrate_10m\":4633660000000"));
+        assert!(pools_pw.contains("\"reject_reasons\":[]"));
+        assert!(pools_pw.contains("\"difficulty\":4077"));
+        let pools_nopw = format_pools_json(&t, false);
+        assert!(pools_nopw.contains("\"password_set\":false"));
+
+        let mut cfg = DeviceConfig::default();
+        cfg.pool_host = String::from("old-pool.example");
+        cfg.pool_port = 3333;
+        cfg.pool_user = String::from("bc1qold.w1");
+        cfg.pool_pass = String::from("secret_token");
+
+        // Changing pool or account without specifying password MUST NOT carry over secret_token.
+        apply_settings_patch(
+            r#"{"name":"nerdqx_lab","pool":{"url":"stratum+tcp://ixtech-pool.xyz:3456","user":"bc1qabc"}}"#,
+            &mut cfg,
+        )
+        .unwrap();
+        assert_eq!(cfg.pool_host, "ixtech-pool.xyz");
+        assert_eq!(cfg.pool_port, 3456);
+        assert_eq!(cfg.pool_user, "bc1qabc.nerdqx_lab");
+        assert_eq!(cfg.pool_pass, "x");
+
+        // Same pool + same bare account keeps stored password when omitted (including worker rename).
+        cfg.pool_pass = String::from("ix_secret");
+        apply_settings_patch(
+            r#"{"name":"nerdqx_renamed","pool":{"url":"stratum+tcp://ixtech-pool.xyz:3456","user":"bc1qabc"}}"#,
+            &mut cfg,
+        )
+        .unwrap();
+        assert_eq!(cfg.pool_user, "bc1qabc.nerdqx_renamed");
+        assert_eq!(cfg.pool_pass, "ix_secret");
+
+        // PUT /api/v0/pools enforces the same password-retention rule.
+        let (_, _, _, kept_pass) = parse_pools_put(
+            r#"{"pools":[{"url":"stratum+tcp://ixtech-pool.xyz:3456","user":"bc1qabc.nerdqx_renamed","weight":100}]}"#,
+            &cfg,
+        )
+        .unwrap();
+        assert_eq!(kept_pass, "ix_secret");
+        let (_, _, _, reset_pass) = parse_pools_put(
+            r#"{"pools":[{"url":"stratum+tcp://solo.ckpool.org:3333","user":"bc1qabc.nerdqx_renamed","weight":100}]}"#,
+            &cfg,
+        )
+        .unwrap();
+        assert_eq!(reset_pass, "x");
+
+        // SettingsResponse: pool.user is bare account WITHOUT worker suffix; worker_username is full string.
+        let settings_json = format_settings_json("stratum+tcp://ixtech-pool.xyz:3456", &cfg.pool_user, true);
+        assert!(settings_json.contains("\"name\":\"nerdqx_renamed\""));
+        assert!(settings_json.contains("\"user\":\"bc1qabc\""));
+        assert!(!settings_json.contains("\"user\":\"bc1qabc.nerdqx_renamed\""));
+        assert!(settings_json.contains("\"worker_username\":\"bc1qabc.nerdqx_renamed\""));
+        assert!(settings_json.contains("\"restart_required\":false"));
     }
 }
