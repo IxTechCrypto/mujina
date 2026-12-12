@@ -1,9 +1,9 @@
 # Changelog
 
-## v5.3.0 (Unreleased)
-- **MaxHash `75 °C` Target, Power-Capped V/F Trade & Auto Stage 2 Per-Chip (`nano3s_auto_tune.rs`, `nano3s_tuner_core.rs`, `nano3s.rs`)**:
-  - Set `MaxHash` default fan target to `75 °C` (reclaiming ~12–14 W of CMOS leakage while staying above the `< 60 °C` A3197S ITD cliff) and added ITD-guarded, loop-free power-capped V/F trade.
-  - Defaulted Stage 2 `ChipTuner` (`chip_tune`) to `on` on profile/target switches (while still zeroing old offsets to `[0; 12]`), matching the dashboard UI.
+## v5.3.0 (2026-12-12)
+- **MaxHash Envelope, `160 W` High-Voltage Unlock, Power-Capped V/F Trade & Auto Stage 2 Per-Chip (`nano3s_auto_tune.rs`, `nano3s_tuner_core.rs`, `nano3s.rs`, `dashboard.html`)**:
+  - Raised `MaxHash` default fan target to `92 °C` (`94 °C` thermal cap), unlocked up to `160 W` PSU ceiling when input bus voltage is `>= 26 V` (with `> 140 W` UI warning), and added ITD-guarded, loop-free power-capped V/F trade.
+  - Defaulted Stage 2 `ChipTuner` (`chip_tune`) to `on` on profile/target switches (while zeroing old offsets to `[0; 12]`), matching the dashboard UI.
 - **Self-Healing `/mntapp` OTA & `ipc6.log` Cap (`nano3s.rs`, `mujina_display_startup.sh`, `rtos_core/src/main.c`)**:
   - Reclaims `/mntapp` UBIFS space (in-place `ipc6.log` truncation `> 512 KiB`, legacy flash log cleanup while preserving the `/sharefs/biglog` symlink) before staging companion binaries so existing field units do not hit split-brain `ENOSPC` upgrades.
   - Removed broken K230 `sharefs` `ftruncate()` spam in `rtos_core` and added Linux-side in-place `> 1 MiB` `ipc6.log` truncation at boot and in the 5-minute log watchdog.
@@ -12,6 +12,8 @@
   - `GET`/`PUT /api/v0/pools` applies pool changes live in-process without rebooting (`GET`/`PATCH /api/v0/pool` remains Pool 1; existing `pool.conf` migrates to Pool 1 at 100%).
   - Eliminated AB-BA share-submission deadlock between `nano3s-worker` and `scheduler` under low-difficulty pools (`try_send` + bounded nonce drain + 256-slot share/command channels).
   - Full multi-pool UI in `dashboard.html` and `/pool`: popular pool preset selector (AtlasPool, CKPool, Parasite, Public Pool, Ocean, Braiins), independent manual `%` inputs with mobile numeric keypad (`inputmode="numeric"`), one-click **Split Evenly**, auto-filled Worker from Pool 1, auto `stratum+tcp://` prefixing, **Reset** unsaved edits, and live per-pool `10m`/`1h` hashrate, shares, difficulty, and weight badges on the main dashboard.
+- **Canonical `/api/v0/*` REST API Alignment (`mujina-esp32/src/net_web.rs`)**:
+  - Aligned `mujina-esp32` to the canonical Mujina `/api/v0/*` state tree (`MinerTelemetry`, `BoardTelemetry`, `SourceTelemetry`, `SettingsResponse`/`SettingsPatch`, `GET /api/v0/health`, and H/s `PoolsResponse`) and synced embedded `dashboard.html.gz`.
 - **Dune (Arrakis) Theme (`dashboard.html`, `pool.html`, `info.html`, `led.html`, `tuning.html`, `firmware.html`, `nano3s_ui`)**:
   - Added Dune (Arrakis) theme across all web pages and the 240×240 circular Nano 3S LCD (Dune Rise bitmap fonts, Fremen raccoon mascot, chamfered cards, and mobile responsive telemetry).
 - **Canaan A3197S RTOS SDK Hardening (`rtos_core`)**:
