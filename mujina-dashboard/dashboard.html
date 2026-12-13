@@ -3136,7 +3136,11 @@ function drawHeroSparkline(series) {
 }
 
 function shortPoolUrl(u) {
-  return String(u || '—').replace(/^stratum\+tcp:\/\//i, '');
+  const s = String(u || '—');
+  // Stratum V2 URLs end in the pool's authority key; show host:port and the protocol.
+  const v2 = s.match(/^stratum2\+tcp:\/\/([^\/]+)/i);
+  if (v2) return v2[1] + ' [SV2]';
+  return s.replace(/^stratum\+tcp:\/\//i, '');
 }
 function renderPoolTarget(el, d, pools) {
   if (!el) return;
@@ -3147,7 +3151,7 @@ function renderPoolTarget(el, d, pools) {
       const wrap = mk('div', 'pool-list');
       const item = mk('div', 'pool-item');
       const left = mk('div', 'pool-item-left');
-      const urlEl = mk('span', 'pool-item-url', p0.url || p0.name || '—');
+      const urlEl = mk('span', 'pool-item-url', /^stratum2\+tcp:/i.test(p0.url || '') ? shortPoolUrl(p0.url) : (p0.url || p0.name || '—'));
       urlEl.title = p0.url || p0.name || '';
       left.append(mk('span', 'pool-dot' + (p0.connected ? ' on' : '')), urlEl);
       item.appendChild(left);
