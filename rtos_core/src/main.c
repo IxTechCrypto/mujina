@@ -1831,6 +1831,31 @@ static int64_t monotonic_ms(void)
 	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* IPC_MSG_SET_VOLTAGE_RAW: live core-rail change. Called from
+ * stage6_worker() either before or after the PLL ramp, see the V/F
+ * ordering note there. */
+static void stage6_apply_voltage_raw(struct stage6_ctx *ctx, int32_t target_mv)
+{
+	struct ipc_set_voltage volt_req;
+	/* Sized to K_IPCMSG_MAX_CONTENT_LEN -- see the rbuf comment
+	 * near stage5_worker()'s HELLO/STATUS reply above for why a
+	 * fixed size smaller than the real wire ceiling keeps
+	 * needing to grow. */
+	uint8_t rbuf[K_IPCMSG_MAX_CONTENT_LEN];
+	uint16_t reply_len = 0;
+	int32_t ret_val = 0;
+	int rc2;
+
+	volt_req.target_mv = target_mv;
+	rc2 = ipc_link_send_sync(ctx->ipc_id, IPC_MSG_SET_VOLTAGE, &volt_req, sizeof(volt_req),
+		rbuf, sizeof(rbuf), &reply_len, &ret_val, 5000);
+	fprintf(ctx->fp, "applied SET_VOLTAGE_RAW(%dmV) send_sync rc=%d ret_val=%d "
+		"reply_len=%u (debug override)\n",
+		volt_req.target_mv, rc2, ret_val, (unsigned)reply_len);
+	fflush(ctx->fp);
+	ctx->last_applied_voltage_mv = (uint32_t)volt_req.target_mv;
+}
+
 static void *stage6_worker(void *arg)
 {
 	struct stage6_ctx *ctx = arg;
@@ -1973,6 +1998,18 @@ static void *stage6_worker(void *arg)
 		 * asic_ramp_pll_freq() ramps gradually from the last applied
 		 * frequency (or the 100MHz bring-up default). domain_interval
 		 * is derived from pll_freq[1]-pll_freq[0]. */
+		/* Canaan's V/F order (vf_step_toward in the A3197S SDK): raise
+		 * the rail before the clock goes up, lower the clock before the
+		 * rail comes down. Running the new clock on the old, lower rail
+		 * starves the chips for the length of the ramp. A raise that
+		 * arrives together with a new mode goes first; a drop is left
+		 * for the voltage block after the ramp. */
+		if (have_new_voltage_raw && have_new_mode &&
+		    voltage_raw_copy > (int32_t)ctx->last_applied_voltage_mv) {
+			stage6_apply_voltage_raw(ctx, voltage_raw_copy);
+			have_new_voltage_raw = 0;
+		}
+
 		if (have_new_mode) {
 			int32_t interval = (int32_t)pll_copy[1] - (int32_t)pll_copy[0];
 
@@ -2023,27 +2060,11 @@ static void *stage6_worker(void *arg)
 			fflush(ctx->fp);
 		}
 
-		/* Live voltage tuning, applied at runtime via IPC_MSG_SET_VOLTAGE_RAW. */
-		if (have_new_voltage_raw) {
-			struct ipc_set_voltage volt_req;
-			/* Sized to K_IPCMSG_MAX_CONTENT_LEN -- see the rbuf comment
-			 * near stage5_worker()'s HELLO/STATUS reply above for why a
-			 * fixed size smaller than the real wire ceiling keeps
-			 * needing to grow. */
-			uint8_t rbuf[K_IPCMSG_MAX_CONTENT_LEN];
-			uint16_t reply_len = 0;
-			int32_t ret_val = 0;
-			int rc2;
-
-			volt_req.target_mv = voltage_raw_copy;
-			rc2 = ipc_link_send_sync(ctx->ipc_id, IPC_MSG_SET_VOLTAGE, &volt_req, sizeof(volt_req),
-				rbuf, sizeof(rbuf), &reply_len, &ret_val, 5000);
-			fprintf(ctx->fp, "applied SET_VOLTAGE_RAW(%dmV) send_sync rc=%d ret_val=%d "
-				"reply_len=%u (debug override)\n",
-				volt_req.target_mv, rc2, ret_val, (unsigned)reply_len);
-			fflush(ctx->fp);
-			ctx->last_applied_voltage_mv = (uint32_t)volt_req.target_mv;
-		}
+		/* Live voltage tuning, applied at runtime via IPC_MSG_SET_VOLTAGE_RAW.
+		 * A rail raise that came with a new mode was already applied
+		 * before the ramp above. */
+		if (have_new_voltage_raw)
+			stage6_apply_voltage_raw(ctx, voltage_raw_copy);
 
 		/* Debug override, see IPC_MSG_RESET_SPDLOG_RAW. Same two
 		 * writes a3197s_configure_regs() makes once at init, re-issued
