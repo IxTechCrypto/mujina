@@ -36,9 +36,9 @@ mod client;
 mod error;
 
 pub use client::constants;
+#[cfg(test)]
+pub(crate) use client::submit_message;
 pub use client::{
     ClientCommand, ClientEvent, ClientOutcome, PoolConfig, ShareSubmission, StratumV2Client,
 };
-#[cfg(test)]
-pub(crate) use client::submit_message;
 pub use error::{StratumV2Error, StratumV2Result};
