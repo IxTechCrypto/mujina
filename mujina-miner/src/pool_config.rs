@@ -177,7 +177,9 @@ pub fn pool_url_error(url: &str) -> Option<&'static str> {
         };
     }
     if url.starts_with("stratum+ssl://") {
-        return Some("stratum+ssl:// is not supported; use stratum+tcp:// or stratum2+tcp://host:port/<key>");
+        return Some(
+            "stratum+ssl:// is not supported; use stratum+tcp:// or stratum2+tcp://host:port/<key>",
+        );
     }
     match url.strip_prefix("stratum+tcp://") {
         Some(host) if !host.is_empty() => None,
