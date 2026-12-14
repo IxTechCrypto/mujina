@@ -77,17 +77,17 @@ fn read_ui_theme() -> String {
 }
 
 fn toggle_page() {
-    let current = fs::read_to_string(PAGE_FILE).unwrap_or_else(|_| "mujina-logo".to_owned());
+    let current = fs::read_to_string(PAGE_FILE).unwrap_or_else(|_| "ixlogo".to_owned());
     let theme = read_ui_theme();
     let next = match current.trim() {
+        "ixlogo" => "mujina-logo",
         "mujina-logo" => "nano3s",
         "nano3s" => "nano3s-tuner",
         "nano3s-tuner" => "ip",
-        "ip" => if theme == "parasite" { "parasite-logo" } else { "ixlogo" },
-        "parasite-logo" => "ixlogo",
-        "ixlogo" => "plasma",
-        "plasma" => "mujina-logo",
-        _ => "mujina-logo",
+        "ip" => if theme == "parasite" { "parasite-logo" } else { "plasma" },
+        "parasite-logo" => "plasma",
+        "plasma" => "ixlogo",
+        _ => "ixlogo",
     };
     if let Err(e) = fs::write(PAGE_FILE, format!("{next}\n")) {
         eprintln!("fb_button: write {PAGE_FILE} failed: {e}");

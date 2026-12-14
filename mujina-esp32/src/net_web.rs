@@ -138,8 +138,8 @@ pub const FALLBACK_AP_SSID: &str = "Mujina-NerdQX";
 
 #[cfg(feature = "esp32s3")]
 const NVS_NAMESPACE: &str = "mujina";
-const DEFAULT_POOL_HOST: &str = "parasite.wtf";
-const DEFAULT_POOL_PORT: u16 = 42069;
+const DEFAULT_POOL_HOST: &str = "ixtech-pool.xyz";
+const DEFAULT_POOL_PORT: u16 = 3456;
 const DEFAULT_POOL_PASS: &str = "x";
 const DEFAULT_UI_THEME: &str = "cyberpunk";
 const AP_MODE_IP: &str = "192.168.71.1";
@@ -203,7 +203,7 @@ fn nvs_get_string(nvs: &EspNvs<NvsDefault>, key: &str) -> Option<String> {
 }
 
 /// Load [`DeviceConfig`] from the `"mujina"` NVS namespace, applying defaults
-/// for unset pool fields (`parasite.wtf:42069`, password `"x"`) and UI theme (`"cyberpunk"`).
+/// for unset pool fields (`ixtech-pool.xyz:3456`, password `"x"`) and UI theme (`"cyberpunk"`).
 #[cfg(feature = "esp32s3")]
 pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
     let default_cfg = DeviceConfig::default();
@@ -3323,7 +3323,7 @@ mod tests {
         assert!(data.contains("\"core_a\":72.50"));
         assert!(data.contains("\"input_a\":7.05"));
         assert!(data.contains("\"shares\":0"));
-        assert!(data.contains("\"pool_url\":\"stratum+tcp://parasite.wtf:42069\""));
+        assert!(data.contains("\"pool_url\":\"stratum+tcp://ixtech-pool.xyz:3456\""));
         let sys = format_system_json(&t);
         assert!(sys.contains("\"apply\":\"live\""));
         assert!(sys.contains("\"chip_count\":4"));

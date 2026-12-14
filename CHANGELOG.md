@@ -1,5 +1,14 @@
 # Changelog
 
+## v5.3.1 (2026-12-13)
+- **IxTech-First Circular LCD Boot & Button Cycle (`deploy/mujina_display_startup.sh`, `nano3s_ui/c_driver/driver.c`, `fb_hijack/src/fb_button.rs`, `nano3s.rs`)**:
+  - Updated the Avalon Nano 3S 240×240 circular LCD to boot directly onto the animated `ixlogo` (`ixtech.xyz`) screen and placed `ixlogo` first in the front-panel button cycle (`ixlogo` → `mujina-logo` → `nano3s` → `nano3s-tuner` → `ip` → `[parasite-logo]` → `plasma` → `ixlogo`).
+- **IxTech Pool Factory Default & Empty-Worker Guard (`build_v5_release.py`, `deploy/mujina_display_startup.sh`, `mujina-esp32/src/net_web.rs`, `dashboard.html`, `pool.html`)**:
+  - Set `IxTech Pool` (`stratum+tcp://ixtech-pool.xyz:3456`) as the out-of-the-box factory default pool across Nano 3S sanitized release configs, startup fallback, `+ ADD POOL` presets, and `mujina-esp32` embedded builds.
+  - Added client-side validation in `dashboard.html` and `/pool` rejecting pool saves with an empty worker/wallet address.
+- **IxTech Web Flasher & Ecosystem Branding (`dashboard.html`, `pool.html`, `info.html`, `led.html`, `tuning.html`, `firmware.html`, `README.md`)**:
+  - Added `BY IXTECH` badges and footer navigation links to `https://ixtech.xyz/`, `https://flash.ixtech.xyz/`, and `https://stats.ixtech-pool.xyz/`.
+
 ## v5.3.0 (2026-12-12)
 - **MaxHash Envelope, `160 W` High-Voltage Unlock, Power-Capped V/F Trade & Auto Stage 2 Per-Chip (`nano3s_auto_tune.rs`, `nano3s_tuner_core.rs`, `nano3s.rs`, `dashboard.html`)**:
   - Raised `MaxHash` default fan target to `92 °C` (`94 °C` thermal cap), unlocked up to `160 W` PSU ceiling when input bus voltage is `>= 26 V` (with `> 140 W` UI warning), and added ITD-guarded, loop-free power-capped V/F trade.

@@ -393,11 +393,18 @@
     <span class="sum" id="weightSum">weights 0 / 100</span>
   </div>
   <div class="msg" id="poolMsg"></div>
+  <div style="margin-top:14px;text-align:center;font-size:11px;color:var(--dim);letter-spacing:.04em">
+    Built by <a href="https://ixtech.xyz/?utm_source=mujina&amp;utm_medium=pool_footer" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">IxTech</a> ·
+    <a href="https://flash.ixtech.xyz/" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">Web Flasher</a> ·
+    <a href="https://stats.ixtech-pool.xyz/?utm_source=mujina&amp;utm_medium=pool_footer" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">IxTech Pool</a> ·
+    <a href="https://github.com/IxTechCrypto/mujina" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">GitHub</a>
+  </div>
 </div>
 
 <script>
 function $(id) { return document.getElementById(id); }
 const POOL_PRESETS = [
+  { label: 'IxTech Pool (ixtech-pool.xyz:3456)', url: 'stratum+tcp://ixtech-pool.xyz:3456', pass: 'x' },
   { label: 'AtlasPool Solo (solo.atlaspool.io:3333)', url: 'stratum+tcp://solo.atlaspool.io:3333', pass: 'x' },
   { label: 'CKPool Solo (solo.ckpool.org:3333)', url: 'stratum+tcp://solo.ckpool.org:3333', pass: 'x' },
   { label: 'Parasite Pool (parasite.wtf:42069)', url: 'stratum+tcp://parasite.wtf:42069', pass: 'x' },
@@ -424,7 +431,7 @@ function gh(h) {
 }
 
 function blank() {
-  return { url: '', user: '', password: '', weight: 0, password_set: false,
+  return { url: 'stratum+tcp://ixtech-pool.xyz:3456', user: '', password: '', weight: 0, password_set: false,
     connected: false, difficulty: null, accepted: 0, rejected: 0, hashrate_10m: 0, hashrate_1h: 0, reject_reasons: [] };
 }
 
@@ -631,6 +638,11 @@ async function loadPools(first) {
 async function savePools() {
   if (sumWeights() !== 100) {
     $('poolMsg').textContent = 'weights must sum to 100';
+    $('poolMsg').className = 'msg err';
+    return;
+  }
+  if (pools.some(p => p.user.trim() === '')) {
+    $('poolMsg').textContent = 'worker / wallet address is required for every pool';
     $('poolMsg').className = 'msg err';
     return;
   }

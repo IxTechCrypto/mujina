@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>MUJINA // FLEET MONITOR</title>
+  <title>MUJINA BY IXTECH // FLEET MONITOR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Jura:wght@400;600;700&family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
   <link href="https://fonts.cdnfonts.com/css/dune-rise" rel="stylesheet">
@@ -1634,6 +1634,7 @@
       <div class="tagline" id="tagline">booting…</div>
     </div>
     <div style="display:flex;align-items:center;gap:12px">
+      <a href="https://ixtech.xyz/?utm_source=mujina&amp;utm_medium=dashboard_header" target="_blank" rel="noopener" style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--cyan);border:1px solid var(--line);padding:4px 9px;border-radius:999px;text-decoration:none;white-space:nowrap">BY IXTECH</a>
       <span class="modebadge" id="modeBadge" style="display:none"></span>
     </div>
   </div>
@@ -2234,6 +2235,12 @@
     <span id="statusleft"><span class="dot off"></span>connecting…</span>
     <span id="statusuptime">—</span>
     <span id="statuspath">—</span>
+  </div>
+  <div style="margin-top:10px;text-align:center;font-size:11px;color:var(--dim);letter-spacing:.04em">
+    Built by <a href="https://ixtech.xyz/?utm_source=mujina&amp;utm_medium=dashboard_footer" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">IxTech</a> ·
+    <a href="https://flash.ixtech.xyz/" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">Web Flasher</a> ·
+    <a href="https://stats.ixtech-pool.xyz/?utm_source=mujina&amp;utm_medium=dashboard_footer" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">IxTech Pool</a> ·
+    <a href="https://github.com/IxTechCrypto/mujina" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">GitHub</a>
   </div>
 </div>
 
@@ -3828,6 +3835,7 @@ async function applyPsuProfile() {
 
 // ---- Pool (Multi-Pool) ----
 const MP_PRESETS = [
+  { label: 'IxTech Pool (ixtech-pool.xyz:3456)', url: 'stratum+tcp://ixtech-pool.xyz:3456', pass: 'x' },
   { label: 'AtlasPool Solo (solo.atlaspool.io:3333)', url: 'stratum+tcp://solo.atlaspool.io:3333', pass: 'x' },
   { label: 'CKPool Solo (solo.ckpool.org:3333)', url: 'stratum+tcp://solo.ckpool.org:3333', pass: 'x' },
   { label: 'Parasite Pool (parasite.wtf:42069)', url: 'stratum+tcp://parasite.wtf:42069', pass: 'x' },
@@ -3847,7 +3855,7 @@ function mpPresetOptions(curUrl) {
 let mpPools = [];
 let mpEditing = false;
 function mpBlank() {
-  return { url: '', user: '', password: '', weight: 0, password_set: false, connected: false, difficulty: null, accepted: 0, rejected: 0, hashrate_10m: 0, hashrate_1h: 0, reject_reasons: [] };
+  return { url: 'stratum+tcp://ixtech-pool.xyz:3456', user: '', password: '', weight: 0, password_set: false, connected: false, difficulty: null, accepted: 0, rejected: 0, hashrate_10m: 0, hashrate_1h: 0, reject_reasons: [] };
 }
 function mpReasonText(list) {
   if (!list || !list.length) return '';
@@ -4043,6 +4051,7 @@ async function loadPool() {
 }
 async function savePool() {
   if (mpSum() !== 100) { setMsg('poolMsg', 'weights must sum to 100'); return; }
+  if (mpPools.some(p => p.user.trim() === '')) { setMsg('poolMsg', 'worker / wallet address is required for every pool'); return; }
   const body = {
     pools: mpPools.map(p => {
       p.url = mpNormUrl(p.url);

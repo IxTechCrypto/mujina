@@ -15,7 +15,7 @@ def run_cmd(cmd, cwd=None):
         raise RuntimeError(f"Command failed: {cmd}")
     return res.stdout
 
-print("=== MUJINA FIRMWARE RELEASE BUILD (v5.3.0) ===")
+print("=== MUJINA FIRMWARE RELEASE BUILD (v5.3.1) ===")
 print("[1] Updating staged binaries for data and app partitions...")
 
 WORKSPACE_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -99,14 +99,14 @@ for df in donor_files:
         os.remove(df)
         print(f"  [P1] Stripped donor artifact: {os.path.basename(df)}")
 
-# [P1] Sanitize pool configs to clean default placeholder (replacing donor wallet)
+# [P1] Sanitize pool configs to clean IxTech Pool default placeholder (replacing donor wallet)
 pool_path = os.path.join(data_stage, "userconfig", "pool.conf")
 with open(pool_path, "w") as f:
-    f.write("url=stratum+tcp://pool.256foundation.org:3333\nuser=YOUR_WALLET.YOUR_WORKER\n")
+    f.write("url=stratum+tcp://ixtech-pool.xyz:3456\nuser=YOUR_WALLET.YOUR_WORKER\n")
 
 cgminer_path = os.path.join(data_stage, "userconfig", "cgminer.conf")
 with open(cgminer_path, "w") as f:
-    f.write("""{\n  "pools": {\n    "pool0": {\n      "url": "stratum+tcp://pool.256foundation.org:3333",\n      "user": "YOUR_WALLET.YOUR_WORKER",\n      "pass": "x"\n    }\n  },\n  "standard": "--lowmem --real-quiet"\n}\n""")
+    f.write("""{\n  "pools": {\n    "pool0": {\n      "url": "stratum+tcp://ixtech-pool.xyz:3456",\n      "user": "YOUR_WALLET.YOUR_WORKER",\n      "pass": "x"\n    }\n  },\n  "standard": "--lowmem --real-quiet"\n}\n""")
 
 wpa_path = os.path.join(data_stage, "userconfig", "wpa_supplicant.conf")
 with open(wpa_path, "w") as f:
@@ -300,7 +300,7 @@ print(f"kdimg SHA-256: {kdimg_sha256}")
 print(f"app   SHA-256: {app_sha256}")
 print(f"data  SHA-256: {data_sha256}")
 
-VERSION = "v5.3.0"
+VERSION = "v5.3.1"
 
 for dl_dir in ["/mnt/c/Users/grant/Downloads", "/mnt/d/downloads"]:
     if os.path.isdir(dl_dir):

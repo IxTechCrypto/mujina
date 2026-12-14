@@ -2580,7 +2580,7 @@ pub(crate) fn write_display_command(
         if parsed != UiTheme::Parasite {
             let cur_page = std::fs::read_to_string(FB_PAGE_PATH).unwrap_or_default();
             if cur_page.trim() == "parasite-logo" {
-                atomic_write_file(std::path::Path::new(FB_PAGE_PATH), "mujina-logo\n")
+                atomic_write_file(std::path::Path::new(FB_PAGE_PATH), "ixlogo\n")
                     .map_err(DisplayError::Io)?;
             }
         }
@@ -2594,24 +2594,24 @@ pub(crate) fn write_display_command(
             .map_err(DisplayError::Io)?;
     }
     let active_page = std::fs::read_to_string(FB_PAGE_PATH)
-        .unwrap_or_else(|_| "mujina-logo".to_string())
+        .unwrap_or_else(|_| "ixlogo".to_string())
         .trim()
         .to_string();
     Ok(crate::api_client::types::DisplayState {
         theme: current.as_str().to_string(),
-        page: if active_page.is_empty() { "mujina-logo".to_string() } else { active_page },
+        page: if active_page.is_empty() { "ixlogo".to_string() } else { active_page },
     })
 }
 
 pub(crate) fn get_display_state() -> crate::api_client::types::DisplayState {
     let current = *UI_THEME.lock().unwrap_or_else(|e| e.into_inner());
     let active_page = std::fs::read_to_string(FB_PAGE_PATH)
-        .unwrap_or_else(|_| "mujina-logo".to_string())
+        .unwrap_or_else(|_| "ixlogo".to_string())
         .trim()
         .to_string();
     crate::api_client::types::DisplayState {
         theme: current.as_str().to_string(),
-        page: if active_page.is_empty() { "mujina-logo".to_string() } else { active_page },
+        page: if active_page.is_empty() { "ixlogo".to_string() } else { active_page },
     }
 }
 

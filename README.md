@@ -6,6 +6,11 @@ Open-source Bitcoin mining firmware.
 
 This repository ([`IxTechCrypto/mujina`](https://github.com/IxTechCrypto/mujina)) is an active, production-hardened fork of [256foundation/mujina](https://github.com/256foundation/mujina) engineered for enterprise stability, native Windows USB CDC-ACM support, multi-chip ASIC bring-up, real-time fleet telemetry, and automated fan/frequency autotuning.
 
+> **Official IxTech Ecosystem:**
+> - **Official Web Flasher:** [`https://flash.ixtech.xyz/`](https://flash.ixtech.xyz/) *(Avalon Nano 3S WebUSB + BLE Wi-Fi, NerdQX Embedded, Bitaxe/NerdQAxe++ Hosted Mode & Stock Miners)*
+> - **IxTech Hardware & Support:** [`https://ixtech.xyz/`](https://ixtech.xyz/)
+> - **IxTech Pool (SV1 / SV2):** [`https://stats.ixtech-pool.xyz`](https://stats.ixtech-pool.xyz) *(`stratum+tcp://ixtech-pool.xyz:3456` / `stratum2+tcp://ixtech-pool.xyz:3457`)*
+
 ### 🚀 Major Improvements & Features in this Fork
 
 * **🪟 Native Windows Transport & CDC-ACM Hardening**:

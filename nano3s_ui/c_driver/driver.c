@@ -2005,8 +2005,8 @@ static page_t parse_page(const char *s) {
     if (strcmp(s, "plasma") == 0) return PG_PLASMA;
     if (strcmp(s, "wifi-setup") == 0) return PG_WIFI_SETUP;
     if (strcmp(s, "doom") == 0) return PG_DOOM;
-    /* Diagnostics (nano3s-diag) removed; unrecognized names default to Splash */
-    return PG_SPLASH;
+    /* Diagnostics (nano3s-diag) removed; unrecognized names default to IxTech Logo */
+    return PG_IXLOGO;
 }
 
 static void run_event_loop(void) {
@@ -2022,7 +2022,7 @@ static void run_event_loop(void) {
         lv_tick_inc(now - last_tick);
         last_tick = now;
 
-        char page[64] = "mujina-logo";
+        char page[64] = "ixlogo";
         FILE *pf = fopen(PAGE_FILE, "r");
         if (pf) {
             if (fgets(page, sizeof(page), pf)) {
@@ -2040,7 +2040,7 @@ static void run_event_loop(void) {
         ui_theme_t theme = cached_theme;
         page_t pg = parse_page(page);
         if (pg == PG_PARASITE && theme != THEME_PARASITE) {
-            pg = PG_SPLASH;
+            pg = PG_IXLOGO;
         }
         int page_changed = strcmp(page, last_page) != 0;
         int theme_changed = (theme != last_theme);
@@ -2163,7 +2163,7 @@ int nano3s_ui_run(void) {
     lv_disp_drv_register(&disp_drv);
 
     build_screens();
-    refresh_splash_themed(read_ui_theme(), now_ms());
+    refresh_ixlogo(now_ms());
 
     run_event_loop();
     return 0;
