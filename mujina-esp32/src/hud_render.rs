@@ -455,7 +455,7 @@ pub fn draw_boot_splash(fb: &mut [u16], frame: u32, total_frames: u32, theme: Ui
     let st = theme_style(theme);
     fb[..FRAME_LEN].copy_from_slice(st.splash_bg);
 
-    let brand = "BY IXTECH // IXTECH.XYZ";
+    let brand = "ixOS // BY IXTECH";
     let bw = measure_aa_text(brand, st.font_sm);
     draw_aa_text(fb, (LCD_WIDTH as i32 - bw) / 2, 126, brand, st.font_sm, st.text_muted);
 

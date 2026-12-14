@@ -1,8 +1,8 @@
 [package]
 name = "mujina-esp32"
-version = "0.1.0"
+version = "6.0.0"
 edition = "2021"
-description = "NerdQX (ESP32-S3R8) standalone embedded firmware: portable pins, power, tuner, HUD logic"
+description = "ixOS Embedded — standalone Rust Bitcoin mining firmware for NerdQX (ESP32-S3)"
 publish = false
 
 # Standalone: not part of the parent mujina workspace.

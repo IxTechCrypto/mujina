@@ -74,7 +74,7 @@ mod fetch {
             .request(
                 embedded_svc::http::Method::Get,
                 url,
-                &[("Accept", "application/json, text/plain"), ("User-Agent", "mujina-esp32")],
+                &[("Accept", "application/json, text/plain"), ("User-Agent", concat!("ixos-nerdqx/", env!("CARGO_PKG_VERSION")))],
             )
             .ok()?;
         let mut response = request.submit().ok()?;

@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn finder_and_alignment_patterns_intact() {
-        let qr = QrMatrix::encode(b"WIFI:T:nopass;S:Mujina-NerdQX;;");
+        let qr = QrMatrix::encode(b"WIFI:T:nopass;S:ixOS-NerdQX;;");
         // Top-left 7x7 finder corners and center
         assert!(qr.get(0, 0));
         assert!(qr.get(3, 3));

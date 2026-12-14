@@ -59,7 +59,7 @@ const MAX_NONCES_PER_TICK: usize = 64;
 const WORK_ROTATE_INTERVAL_S: u64 = 2;
 const AUTOTUNE_INTERVAL_S: u64 = 15;
 const MAX_TUNER_EVENTS: usize = 16;
-const STRATUM_USER_AGENT: &str = "mujina-ixtech-esp32/5.3.1";
+const STRATUM_USER_AGENT: &str = concat!("ixos-nerdqx/", env!("CARGO_PKG_VERSION"));
 
 fn stack_hwm_bytes() -> u32 {
     unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) }
@@ -801,8 +801,8 @@ fn app_main() {
     let reset_reason = reset_reason_name(unsafe { esp_idf_svc::sys::esp_reset_reason() } as u32);
     let (init_int_kb, init_min_kb, init_psram_kb) = read_heap_kb();
     log::info!(
-        "mujina-esp32 starting on NerdQX (ESP32-S3) reset_reason={reset_reason} \
-         heap_internal={init_int_kb}KiB (min={init_min_kb}KiB) psram={init_psram_kb}KiB"
+        concat!("ixOS Embedded v", env!("CARGO_PKG_VERSION"), " starting on NerdQX (ESP32-S3) reset_reason={reset_reason} \
+         heap_internal={init_int_kb}KiB (min={init_min_kb}KiB) psram={init_psram_kb}KiB")
     );
 
     let peripherals = Peripherals::take().expect("failed to take ESP32-S3 peripherals");

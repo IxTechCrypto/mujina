@@ -45,7 +45,7 @@ static AUTH_JS: &[u8] = b"/* embedded */\n";
 #[cfg(feature = "esp32s3")]
 static LED_HTML: &str = r##"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MUJINA BY IXTECH // DISPLAY</title>
+<title>ixOS // DISPLAY</title>
 <style>
 :root{--cyan:#00f0ff;--bg:#05060c;--panel:#0a0f1c;--line:#14243a;--ink:#d6f7ff;--dim:#4a6a86;--green:#1bff9c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:monospace}
@@ -67,7 +67,7 @@ body.theme-dune{--bg:#080402;--panel:rgba(18,9,4,.86);--line:rgba(255,168,60,.26
 body.theme-dune .menubtn,body.theme-dune select,body.theme-dune .btn{background:rgba(24,12,6,.88);color:#fff6e6;border-color:rgba(255,168,60,.3)}
 body.theme-dune .menubtn.on,body.theme-dune .btn:hover{border-color:#ffd070;background:rgba(255,140,36,.24)}
 </style></head><body><script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite','dune'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script><div class="wrap">
-<div class="top"><h1>// MUJINA DISPLAY</h1><span style="color:var(--dim)">NerdQX ST7789 LCD</span></div>
+<div class="top"><h1>// ixOS DISPLAY</h1><span style="color:var(--dim)">NerdQX ST7789 LCD</span></div>
 <div class="menubar"><a class="menubtn" href="/dashboard">Dashboard</a><a class="menubtn on" href="/led">LED / Display</a><a class="menubtn" href="/info">Info</a></div>
 <div class="card">
 <p style="margin-top:0;color:var(--dim);font-size:13px">NerdQX drives a 320&times;170 LilyGO ST7789 front LCD instead of external WS2812 LEDs. Theme changes sync both the LCD and web dashboard.</p>
@@ -88,7 +88,7 @@ document.getElementById('save').onclick=async()=>{
 #[cfg(feature = "esp32s3")]
 static INFO_HTML: &str = r##"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MUJINA BY IXTECH // INFO</title>
+<title>ixOS // INFO</title>
 <style>
 :root{--cyan:#00f0ff;--amber:#ffb000;--green:#1bff9c;--red:#ff3860;--bg:#05060c;--panel:#0a0f1c;--line:#14243a;--dim:#4a6a86;--ink:#d6f7ff}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:monospace;font-variant-numeric:tabular-nums}
@@ -112,7 +112,7 @@ body.theme-dune{--bg:#080402;--panel:rgba(18,9,4,.86);--line:rgba(255,168,60,.26
 body.theme-dune .menubtn{background:rgba(24,12,6,.88);color:#fff6e6;border-color:rgba(255,168,60,.3)}
 body.theme-dune .menubtn.on{border-color:#ffd070;background:rgba(255,140,36,.24)}
 </style></head><body><script>(function(){var t='cyberpunk';try{t=localStorage.getItem('mujina-theme')||t;}catch(e){}if(t==='apple')t='minimal';if(['cyberpunk','minimal','parasite','dune'].indexOf(t)<0)t='cyberpunk';document.body.className='theme-'+t;})();</script><div class="wrap">
-<div class="top"><h1>// MUJINA INFO</h1><span id="conn" style="color:var(--dim)">connecting...</span></div>
+<div class="top"><h1>// ixOS INFO</h1><span id="conn" style="color:var(--dim)">connecting...</span></div>
 <div class="menubar"><a class="menubtn" href="/dashboard">Dashboard</a><a class="menubtn" href="/led">LED / Display</a><a class="menubtn on" href="/info">Info</a></div>
 <div id="body">loading...</div></div><script>
 const f1=v=>v==null?'--':(+v).toFixed(1),f2=v=>v==null?'--':(+v).toFixed(2);
@@ -151,7 +151,7 @@ tick();setInterval(tick,2000);
 </script></body></html>"##;
 
 /// Default fallback SoftAP SSID when no Wi-Fi credentials are configured.
-pub const FALLBACK_AP_SSID: &str = "Mujina-NerdQX";
+pub const FALLBACK_AP_SSID: &str = "ixOS-NerdQX";
 
 #[cfg(feature = "esp32s3")]
 const NVS_NAMESPACE: &str = "mujina";
@@ -1251,7 +1251,7 @@ fn handle_http_client(
             let ok_html = format!(
                 "<!doctype html><html><head><meta charset=\"utf-8\">\
                  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-                 <title>Mujina NerdQX</title></head>\
+                 <title>ixOS NerdQX</title></head>\
                  <body style=\"font-family:sans-serif;background:#0a0e14;color:#e2e8f0;padding:24px\">\
                  <h2 style=\"color:#38bdf8\">Wi-Fi Saved!</h2>\
                  <p>Connecting NerdQX to <strong>{}</strong> and rebooting...</p>\
@@ -1817,7 +1817,7 @@ pub fn render_setup_html(cfg: &DeviceConfig) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>Mujina NerdQX by IxTech — Wi-Fi Setup</title>\
+         <title>ixOS NerdQX by IxTech — Wi-Fi Setup</title>\
          <style>\
          body{{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0a0e14;color:#e2e8f0;margin:0;padding:18px}}\
          .card{{max-width:420px;margin:0 auto;background:#111827;border:1px solid #1f2937;border-radius:10px;padding:18px}}\
@@ -1828,7 +1828,7 @@ pub fn render_setup_html(cfg: &DeviceConfig) -> String {
          .row{{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:#94a3b8}}\
          button{{margin-top:16px;width:100%;padding:12px;background:#0284c7;color:#fff;border:0;border-radius:6px;font-size:16px;font-weight:bold;cursor:pointer}}\
          </style></head><body><div class=\"card\">\
-         <h2>Mujina NerdQX by IxTech</h2>\
+         <h2>ixOS NerdQX by IxTech</h2>\
          <p>Enter your Wi-Fi network credentials below. After connecting, open the IP shown on the NerdQX screen to configure your pool.</p>\
          <form method=\"POST\" action=\"/api/v0/setup\" enctype=\"application/x-www-form-urlencoded\">\
          <label for=\"wifi_ssid\">Wi-Fi Network (SSID)</label>\
@@ -2077,21 +2077,23 @@ pub fn parse_pools_put(body: &str, current: &DeviceConfig) -> Result<(String, u1
 
 pub fn format_system_json(t: &LiveTelemetry) -> String {
     format!(
-        "{{\"api\":1,\"mode\":\"embedded\",\"platform\":\"ESP32-S3\",\
-         \"pool_connected\":{},\"chip_count\":{},\
-         \"reset_reason\":\"{}\",\"free_internal_kb\":{},\"min_internal_kb\":{},\"free_psram_kb\":{},\
-         \"device\":{{\"model\":\"NerdQX\",\"can_reboot\":true,\"can_restart_miner\":true}},\
-         \"firmware\":{{\"name\":\"mujina-esp32\",\"version\":\"5.3.1\"}},\
-         \"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},\
-         \"power\":{{\"shared_rail\":true,\"ceiling_w\":null,\"psu_contract_w\":{:.1}}},\
-         \"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"family\":\"nerdqx\",\"chips\":{},\"chip_count\":{},\
-         \"limits\":{{\"freq_mhz\":[{},{}],\"core_mv\":[{},{}],\"die_target_c\":[58,63],\
-         \"fan_min_pct\":{{\"vr\":{},\"asic\":{}}}}},\"profiles\":{},\
-         \"caps\":{{\"chip_grid\":\"per_chip\",\"temps\":[\"asic\",\"vr\"],\
-         \"fan\":\"board\",\"fan_curve\":true,\
-         \"tuner\":\"/api/v0/boards/nerdqx/autotune\",\
-         \"manual_tuning\":\"/api/v0/boards/nerdqx/tuning\",\
-         \"psu\":\"/api/v0/boards/nerdqx/psu\"}}}}]}}",
+        concat!(
+            "{{\"api\":1,\"mode\":\"embedded\",\"platform\":\"ESP32-S3\",",
+            "\"pool_connected\":{},\"chip_count\":{},",
+            "\"reset_reason\":\"{}\",\"free_internal_kb\":{},\"min_internal_kb\":{},\"free_psram_kb\":{},",
+            "\"device\":{{\"model\":\"NerdQX\",\"can_reboot\":true,\"can_restart_miner\":true}},",
+            "\"firmware\":{{\"name\":\"ixos-nerdqx\",\"version\":\"", env!("CARGO_PKG_VERSION"), "\"}},",
+            "\"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},",
+            "\"power\":{{\"shared_rail\":true,\"ceiling_w\":null,\"psu_contract_w\":{:.1}}},",
+            "\"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"family\":\"nerdqx\",\"chips\":{},\"chip_count\":{},",
+            "\"limits\":{{\"freq_mhz\":[{},{}],\"core_mv\":[{},{}],\"die_target_c\":[58,63],",
+            "\"fan_min_pct\":{{\"vr\":{},\"asic\":{}}}}},\"profiles\":{},",
+            "\"caps\":{{\"chip_grid\":\"per_chip\",\"temps\":[\"asic\",\"vr\"],",
+            "\"fan\":\"board\",\"fan_curve\":true,",
+            "\"tuner\":\"/api/v0/boards/nerdqx/autotune\",",
+            "\"manual_tuning\":\"/api/v0/boards/nerdqx/tuning\",",
+            "\"psu\":\"/api/v0/boards/nerdqx/psu\"}}}}]}}"
+        ),
         t.pool_connected,
         t.chip_count,
         t.reset_reason,
