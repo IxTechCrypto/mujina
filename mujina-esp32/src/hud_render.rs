@@ -455,6 +455,10 @@ pub fn draw_boot_splash(fb: &mut [u16], frame: u32, total_frames: u32, theme: Ui
     let st = theme_style(theme);
     fb[..FRAME_LEN].copy_from_slice(st.splash_bg);
 
+    let brand = "BY IXTECH // IXTECH.XYZ";
+    let bw = measure_aa_text(brand, st.font_sm);
+    draw_aa_text(fb, (LCD_WIDTH as i32 - bw) / 2, 126, brand, st.font_sm, st.text_muted);
+
     let pb = BOOT_SPLASH_LAYOUT.progress_bar;
     let bar_y = (pb.y + 8).min(LCD_HEIGHT - 12);
     fill_rect(fb, pb.x as i32, bar_y as i32, pb.w as i32, pb.h as i32, st.text_muted);

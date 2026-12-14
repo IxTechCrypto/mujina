@@ -45,7 +45,7 @@ static AUTH_JS: &[u8] = b"/* embedded */\n";
 #[cfg(feature = "esp32s3")]
 static LED_HTML: &str = r##"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MUJINA // DISPLAY</title>
+<title>MUJINA BY IXTECH // DISPLAY</title>
 <style>
 :root{--cyan:#00f0ff;--bg:#05060c;--panel:#0a0f1c;--line:#14243a;--ink:#d6f7ff;--dim:#4a6a86;--green:#1bff9c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:monospace}
@@ -74,7 +74,7 @@ body.theme-dune .menubtn.on,body.theme-dune .btn:hover{border-color:#ffd070;back
 <div class="row"><label for="t">LCD &amp; Dashboard Theme</label><select id="t"><option value="cyberpunk">Cyberpunk Neon</option><option value="minimal">Minimal</option><option value="parasite">Parasite Retro B&amp;W</option><option value="dune">Dune (Arrakis)</option></select></div>
 <div class="row" style="justify-content:flex-end"><button class="btn" id="save">Apply Theme</button></div>
 <div class="msg" id="m"></div>
-</div></div><script>
+</div><div style="margin-top:12px;text-align:center;font-size:11px;color:var(--dim)">Built by <a href="https://ixtech.xyz/" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">IxTech</a> &middot; <a href="https://flash.ixtech.xyz/" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">Web Flasher</a> &middot; <a href="https://stats.ixtech-pool.xyz" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">IxTech Pool</a></div></div><script>
 const t=document.getElementById('t'),m=document.getElementById('m');
 fetch('/api/v0/display').then(r=>r.json()).then(d=>{if(d&&d.theme){t.value=d.theme;document.body.className='theme-'+d.theme;}}).catch(()=>{});
 document.getElementById('save').onclick=async()=>{
@@ -88,7 +88,7 @@ document.getElementById('save').onclick=async()=>{
 #[cfg(feature = "esp32s3")]
 static INFO_HTML: &str = r##"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MUJINA // INFO</title>
+<title>MUJINA BY IXTECH // INFO</title>
 <style>
 :root{--cyan:#00f0ff;--amber:#ffb000;--green:#1bff9c;--red:#ff3860;--bg:#05060c;--panel:#0a0f1c;--line:#14243a;--dim:#4a6a86;--ink:#d6f7ff}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:monospace;font-variant-numeric:tabular-nums}
@@ -155,8 +155,8 @@ pub const FALLBACK_AP_SSID: &str = "Mujina-NerdQX";
 
 #[cfg(feature = "esp32s3")]
 const NVS_NAMESPACE: &str = "mujina";
-const DEFAULT_POOL_HOST: &str = "parasite.wtf";
-const DEFAULT_POOL_PORT: u16 = 42069;
+const DEFAULT_POOL_HOST: &str = "ixtech-pool.xyz";
+const DEFAULT_POOL_PORT: u16 = 3456;
 const DEFAULT_POOL_PASS: &str = "x";
 const DEFAULT_UI_THEME: &str = "cyberpunk";
 const DEFAULT_PSU_PRESET: &str = "1B";
@@ -225,7 +225,7 @@ fn nvs_get_string(nvs: &EspNvs<NvsDefault>, key: &str) -> Option<String> {
 }
 
 /// Load [`DeviceConfig`] from the `"mujina"` NVS namespace, applying defaults
-/// for unset pool fields (`parasite.wtf:42069`, password `"x"`) and UI theme (`"cyberpunk"`).
+/// for unset pool fields (`ixtech-pool.xyz:3456`, password `"x"`) and UI theme (`"cyberpunk"`).
 #[cfg(feature = "esp32s3")]
 pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
     let default_cfg = DeviceConfig::default();
@@ -1817,7 +1817,7 @@ pub fn render_setup_html(cfg: &DeviceConfig) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>Mujina NerdQX Wi-Fi Setup</title>\
+         <title>Mujina NerdQX by IxTech — Wi-Fi Setup</title>\
          <style>\
          body{{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0a0e14;color:#e2e8f0;margin:0;padding:18px}}\
          .card{{max-width:420px;margin:0 auto;background:#111827;border:1px solid #1f2937;border-radius:10px;padding:18px}}\
@@ -1828,7 +1828,7 @@ pub fn render_setup_html(cfg: &DeviceConfig) -> String {
          .row{{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:#94a3b8}}\
          button{{margin-top:16px;width:100%;padding:12px;background:#0284c7;color:#fff;border:0;border-radius:6px;font-size:16px;font-weight:bold;cursor:pointer}}\
          </style></head><body><div class=\"card\">\
-         <h2>Mujina NerdQX Wi-Fi</h2>\
+         <h2>Mujina NerdQX by IxTech</h2>\
          <p>Enter your Wi-Fi network credentials below. After connecting, open the IP shown on the NerdQX screen to configure your pool.</p>\
          <form method=\"POST\" action=\"/api/v0/setup\" enctype=\"application/x-www-form-urlencoded\">\
          <label for=\"wifi_ssid\">Wi-Fi Network (SSID)</label>\
@@ -2081,7 +2081,7 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
          \"pool_connected\":{},\"chip_count\":{},\
          \"reset_reason\":\"{}\",\"free_internal_kb\":{},\"min_internal_kb\":{},\"free_psram_kb\":{},\
          \"device\":{{\"model\":\"NerdQX\",\"can_reboot\":true,\"can_restart_miner\":true}},\
-         \"firmware\":{{\"name\":\"mujina-esp32\",\"version\":\"5.3.0\"}},\
+         \"firmware\":{{\"name\":\"mujina-esp32\",\"version\":\"5.3.1\"}},\
          \"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},\
          \"power\":{{\"shared_rail\":true,\"ceiling_w\":null,\"psu_contract_w\":{:.1}}},\
          \"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"family\":\"nerdqx\",\"chips\":{},\"chip_count\":{},\
@@ -3532,7 +3532,7 @@ mod tests {
         assert!(data.contains("\"core_a\":72.50"));
         assert!(data.contains("\"input_a\":7.05"));
         assert!(data.contains("\"shares\":0"));
-        assert!(data.contains("\"pool_url\":\"stratum+tcp://parasite.wtf:42069\""));
+        assert!(data.contains("\"pool_url\":\"stratum+tcp://ixtech-pool.xyz:3456\""));
         let sys = format_system_json(&t);
         assert!(sys.contains("\"apply\":\"live\""));
         assert!(sys.contains("\"chip_count\":4"));

@@ -59,7 +59,7 @@ const MAX_NONCES_PER_TICK: usize = 64;
 const WORK_ROTATE_INTERVAL_S: u64 = 2;
 const AUTOTUNE_INTERVAL_S: u64 = 15;
 const MAX_TUNER_EVENTS: usize = 16;
-const STRATUM_USER_AGENT: &str = "mujina-esp32/0.1";
+const STRATUM_USER_AGENT: &str = "mujina-ixtech-esp32/5.3.1";
 
 fn stack_hwm_bytes() -> u32 {
     unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) }
