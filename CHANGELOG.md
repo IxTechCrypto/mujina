@@ -1,5 +1,11 @@
 # Changelog
 
+## v6.0.0 (2026-12-14) — ixOS Rebrand
+- **ixOS Distribution Rebrand (`256foundation/mujina#150` Alignment):**
+  - Rebranded IxTech's Mujina-based home miner firmware distribution as **ixOS** (`v6.0.0`), keeping `mujina-minerd` under the hood with full 256 Foundation and `aadhi1014/nano-mujina` attribution.
+  - Updated `mujina-miner` (`Cargo.toml`, `/api/v0/system` `distribution: "ixOS"`), `dashboard.html` and all embedded web pages (`firmware`, `info`, `led`, `pool`, `tuning`), `nano3s_ui` LCD header, and `build_v5_release.py` (`ixos-nano3s-v6.0.0-*` artifacts).
+  - Preserved canonical `/api/v0/*` REST contract, `mujina-minerd` / `MJBUNDL1` OTA compatibility, and `localStorage` keys for zero-breakage v5 → v6 upgrades.
+
 ## v5.3.1 (2026-12-13)
 - **IxTech-First Circular LCD Boot & Button Cycle (`deploy/mujina_display_startup.sh`, `nano3s_ui/c_driver/driver.c`, `fb_hijack/src/fb_button.rs`, `nano3s.rs`)**:
   - Updated the Avalon Nano 3S 240×240 circular LCD to boot directly onto the animated `ixlogo` (`ixtech.xyz`) screen and placed `ixlogo` first in the front-panel button cycle (`ixlogo` → `mujina-logo` → `nano3s` → `nano3s-tuner` → `ip` → `[parasite-logo]` → `plasma` → `ixlogo`).

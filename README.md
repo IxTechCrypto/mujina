@@ -1,10 +1,18 @@
-# mujina-miner
+# ixOS
 
-Open-source Bitcoin mining firmware.
+**ixOS — a Mujina-based open-source firmware for home Bitcoin miners (by IxTech).**
 
-## ⚡ IxTech Distribution — Repository Updates & Windows Bring-Up
+## ⚡ ixOS Distribution — Relationship to Mujina
 
-This repository ([`IxTechCrypto/mujina`](https://github.com/IxTechCrypto/mujina)) is an active, production-hardened fork of [256foundation/mujina](https://github.com/256foundation/mujina) engineered for enterprise stability, native Windows USB CDC-ACM support, multi-chip ASIC bring-up, real-time fleet telemetry, and automated fan/frequency autotuning.
+This repository ([`IxTechCrypto/mujina`](https://github.com/IxTechCrypto/mujina)) is an active, production-hardened fork and **Mujina distribution** built on [256foundation/mujina](https://github.com/256foundation/mujina) (`mujina-minerd`), engineered for native Windows USB CDC-ACM support, multi-chip ASIC bring-up, real-time fleet telemetry, and automated fan/frequency autotuning.
+
+In accordance with [256foundation/mujina Discussion #150](https://github.com/256foundation/mujina/discussions/150):
+
+| Target | Branding | Under the Hood | Upstream Relationship |
+|---|---|---|---|
+| **Avalon Nano 3S** | **ixOS** | K230 Linux + `mujina-minerd` fork | **Mujina distribution** (*Powered by Mujina*) |
+| **Host (Windows / Linux / RPi)** + Bitaxe / NerdQAxe++ (`bitaxe-raw`) | **ixOS Host** | `mujina-minerd` fork | **Mujina distribution / fork** (*Powered by Mujina*) |
+| **NerdQX Standalone (ESP32-S3)** | **ixOS Embedded** | Standalone Rust MCU firmware | **Standalone Rust MCU** (*Mujina-compatible `/api/v0/*` API*) |
 
 > **Official IxTech Ecosystem:**
 > - **Official Web Flasher:** [`https://flash.ixtech.xyz/`](https://flash.ixtech.xyz/) *(Avalon Nano 3S WebUSB + BLE Wi-Fi, NerdQX Embedded, Bitaxe/NerdQAxe++ Hosted Mode & Stock Miners)*

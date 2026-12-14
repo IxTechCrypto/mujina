@@ -15,7 +15,7 @@ def run_cmd(cmd, cwd=None):
         raise RuntimeError(f"Command failed: {cmd}")
     return res.stdout
 
-print("=== MUJINA FIRMWARE RELEASE BUILD (v5.3.1) ===")
+print("=== ixOS FIRMWARE RELEASE BUILD (v6.0.0) ===")
 print("[1] Updating staged binaries for data and app partitions...")
 
 WORKSPACE_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -300,15 +300,15 @@ print(f"kdimg SHA-256: {kdimg_sha256}")
 print(f"app   SHA-256: {app_sha256}")
 print(f"data  SHA-256: {data_sha256}")
 
-VERSION = "v5.3.1"
+VERSION = "v6.0.0"
 
 for dl_dir in ["/mnt/c/Users/grant/Downloads", "/mnt/d/downloads"]:
     if os.path.isdir(dl_dir):
         # Version-explicit filenames
-        shutil.copy2(out_kdimg, os.path.join(dl_dir, f"nano-mujina-{VERSION}-release.kdimg"))
+        shutil.copy2(out_kdimg, os.path.join(dl_dir, f"ixos-nano3s-{VERSION}-release.kdimg"))
         shutil.copy2(v5_app_img, os.path.join(dl_dir, f"{VERSION}_app_release.img"))
         shutil.copy2(v5_data_img, os.path.join(dl_dir, f"{VERSION}_data_release.img"))
-        shutil.copy2(bundle_bin, os.path.join(dl_dir, f"nano-mujina-{VERSION}-bundle.bin"))
+        shutil.copy2(bundle_bin, os.path.join(dl_dir, f"ixos-nano3s-{VERSION}-bundle.bin"))
         # Unversioned aliases for backward compatibility with tooling
         shutil.copy2(out_kdimg, os.path.join(dl_dir, "nano-mujina-v5-release.kdimg"))
         shutil.copy2(v5_app_img, os.path.join(dl_dir, "v5_app_release.img"))
@@ -324,7 +324,7 @@ for dl_dir in ["/mnt/c/Users/grant/Downloads", "/mnt/d/downloads"]:
 torii_dir = "/mnt/d/github/torii"
 if os.path.isdir(torii_dir):
     shutil.copy2(bundle_bin, os.path.join(torii_dir, "bundle.bin"))
-    shutil.copy2(bundle_bin, os.path.join(torii_dir, f"nano-mujina-{VERSION}-bundle.bin"))
+    shutil.copy2(bundle_bin, os.path.join(torii_dir, f"ixos-nano3s-{VERSION}-bundle.bin"))
     print(f"Copied bundle to {torii_dir}")
 
 print("[+] Build complete successfully!")

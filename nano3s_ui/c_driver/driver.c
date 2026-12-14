@@ -787,7 +787,7 @@ static void refresh_splash_themed(ui_theme_t theme, uint32_t ms) {
         ui_fill_circle(119.5f + 92.0f * cosf(orb), 119.5f + 92.0f * sinf(orb), 3.0f, COL_DUNE_IBAD, 255);
         ui_fill_circle(119.5f - 92.0f * cosf(orb), 119.5f - 92.0f * sinf(orb), 2.4f, COL_DUNE_SOLAR, 220);
         draw_fremen_icon(fremen_icon_104, FREMEN_ICON_104_W, FREMEN_ICON_104_H, 120, 46);
-        draw_text_centered(&font_dune_18, 120, 158, "MUJINA", COL_DUNE_SOLAR);
+        draw_text_centered(&font_dune_18, 120, 158, "ixOS", COL_DUNE_SOLAR);
     } else if (theme == THEME_PARASITE) {
         memcpy(ui_fb, bg_splash_parasite, sizeof(ui_fb));
         float rot_ticks = fmodf(t * 20.0f, 360.0f);

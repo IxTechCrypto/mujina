@@ -82,6 +82,7 @@ pub(crate) fn build_system(i: &SystemInfo) -> Value {
         "platform": i.platform,
         "firmware": {
             "name": "mujina-minerd",
+            "distribution": "ixOS",
             "version": if i.version.starts_with('v') { i.version.to_string() } else { format!("v{}", i.version) },
             "build": i.build,
             "update": i.update,

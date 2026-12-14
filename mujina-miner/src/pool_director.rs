@@ -211,7 +211,7 @@ async fn spawn_stratum(
         url: pool_url.clone(),
         username: entry.user.clone(),
         password: entry.pass.clone(),
-        user_agent: "mujina-miner/0.1.0-alpha".to_string(),
+        user_agent: concat!("ixOS/", env!("CARGO_PKG_VERSION"), " (mujina-minerd)").to_string(),
     };
 
     // The forced-rate wrapper is a single-pool test hook. It stays on

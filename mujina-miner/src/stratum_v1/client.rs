@@ -34,7 +34,7 @@ impl Default for PoolConfig {
             url: String::new(),
             username: String::new(),
             password: String::new(),
-            user_agent: "mujina-miner/0.1.0-alpha".to_string(),
+            user_agent: concat!("ixOS/", env!("CARGO_PKG_VERSION"), " (mujina-minerd)").to_string(),
         }
     }
 }
