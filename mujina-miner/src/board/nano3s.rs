@@ -3076,15 +3076,17 @@ fn reapply_chain_tuning(
     chip_offset_mhz: &[i16; CHIP_COUNT],
     why: &str,
 ) {
-    let rc = unsafe { nano3s_ipc_set_mode(pll_freq.as_ptr(), 0) };
-    if rc != 0 {
-        eprintln!("[nano3s] {why}: nano3s_ipc_set_mode failed -- chain may stay at cold bring-up clock");
-    }
+    // Rail before clock (Canaan's V/F order): the re-enum left the chips at
+    // the bring-up clock, so this is always a clock raise.
     if let Some(mv) = voltage_mv {
         let rc = unsafe { nano3s_ipc_set_voltage_raw(mv) };
         if rc != 0 {
             eprintln!("[nano3s] {why}: nano3s_ipc_set_voltage_raw failed");
         }
+    }
+    let rc = unsafe { nano3s_ipc_set_mode(pll_freq.as_ptr(), 0) };
+    if rc != 0 {
+        eprintln!("[nano3s] {why}: nano3s_ipc_set_mode failed -- chain may stay at cold bring-up clock");
     }
     if chip_offset_mhz.iter().any(|o| *o != 0) {
         let rc = unsafe { nano3s_ipc_set_chip_pll_offset(chip_offset_mhz.as_ptr()) };
@@ -3202,15 +3204,17 @@ fn run_worker(
         // IPC_MSG_SET_MODE -- to the persisted frequency if one was saved,
         // otherwise the hardcoded LOW-mode-ish default. Fire-and-forget --
         // rtos_core applies the gradual ramp on its own worker thread.
-        let rc = unsafe { nano3s_ipc_set_mode(startup_pll_freq.as_ptr(), 0) };
-        if rc != 0 {
-            eprintln!("[nano3s] nano3s_ipc_set_mode failed -- chain will stay at cold bring-up clock");
-        }
+        // Rail before clock (Canaan's V/F order): the chain climbs from the
+        // bring-up clock, so the persisted rail goes first.
         if let Some(mv) = startup_voltage_mv {
             let rc = unsafe { nano3s_ipc_set_voltage_raw(mv as i32) };
             if rc != 0 {
                 eprintln!("[nano3s] startup nano3s_ipc_set_voltage_raw failed");
             }
+        }
+        let rc = unsafe { nano3s_ipc_set_mode(startup_pll_freq.as_ptr(), 0) };
+        if rc != 0 {
+            eprintln!("[nano3s] nano3s_ipc_set_mode failed -- chain will stay at cold bring-up clock");
         }
         // Only when non-zero: older rtos_core builds abort on this message.
         if chip_offset_mhz.iter().any(|o| *o != 0) {
