@@ -493,7 +493,7 @@ function render() {
     const card = document.createElement('div');
     card.className = 'card pool';
     const live = p.connected ? 'on' : 'off';
-    const state = p.connected ? 'connected' : 'down';
+    const state = esc(p.state || (p.connected ? 'connected' : 'down'));
     card.innerHTML =
       '<div class="pool-hdr">' +
         '<h3>Pool ' + (i + 1) + ' <span class="dot ' + live + '"></span> ' + state +

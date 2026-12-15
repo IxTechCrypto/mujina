@@ -295,6 +295,8 @@ pub struct StratumV2Client {
     event_tx: mpsc::Sender<ClientEvent>,
     command_rx: mpsc::Receiver<ClientCommand>,
     shutdown: CancellationToken,
+    channel_id: Option<u32>,
+    group_channel_id: Option<u32>,
 }
 
 impl StratumV2Client {
@@ -312,7 +314,13 @@ impl StratumV2Client {
             event_tx,
             command_rx,
             shutdown,
+            channel_id: None,
+            group_channel_id: None,
         }
+    }
+
+    fn accepts_channel_id(&self, id: u32) -> bool {
+        self.channel_id == Some(id) || self.group_channel_id == Some(id)
     }
 
     /// Connects to the pool and runs the full protocol lifecycle.
@@ -394,7 +402,7 @@ impl StratumV2Client {
     /// `Err(ReconnectDuringSetup)` carrying the endpoint it names, so the
     /// caller can tear down and reconnect there.
     async fn negotiate_session(
-        &self,
+        &mut self,
         reader_rx: &mut mpsc::Receiver<ReaderMessage>,
         mut write_half: NoiseTcpWriteHalf,
     ) -> StratumV2Result<NoiseTcpWriteHalf> {
@@ -502,6 +510,8 @@ impl StratumV2Client {
                     )));
                 }
 
+                self.channel_id = Some(msg.channel_id);
+                self.group_channel_id = Some(msg.group_channel_id);
                 let event = ClientEvent::try_from(msg)?;
                 debug!(host = %self.config.host, ?event, "OpenExtendedMiningChannel accepted");
                 self.emit(event).await?;
@@ -692,6 +702,15 @@ impl StratumV2Client {
                 Ok(ControlFlow::Continue(()))
             }
             AnyMessageOwned::Mining(MiningOwned::CloseChannel(msg)) => {
+                if !self.accepts_channel_id(msg.channel_id) {
+                    warn!(
+                        expected = ?self.channel_id,
+                        group = ?self.group_channel_id,
+                        got = msg.channel_id,
+                        "CloseChannel channel_id mismatch; ignoring"
+                    );
+                    return Ok(ControlFlow::Continue(()));
+                }
                 info!(channel_id = msg.channel_id, "CloseChannel");
                 self.emit(ClientEvent::from(msg)).await?;
                 Ok(ControlFlow::Break(ClientOutcome::ChannelClosed))
@@ -924,6 +943,50 @@ async fn recv_one(rx: &mut mpsc::Receiver<ReaderMessage>) -> StratumV2Result<Any
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn close_channel_filters_by_channel_or_group_id() {
+        let (event_tx, _event_rx) = mpsc::channel(8);
+        let (_cmd_tx, cmd_rx) = mpsc::channel(8);
+        let mut client = StratumV2Client::new(
+            PoolConfig {
+                host: "pool.example.com".into(),
+                port: 3336,
+                authority_key: "9bDuixKmZqAJnrmP746n8zU1wyAQRrus7th9dxnkPg6RzQvCnan"
+                    .parse()
+                    .unwrap(),
+                user_identity: "worker".into(),
+                vendor: "ixOS".into(),
+                hardware_version: "unknown".into(),
+                firmware: "ixOS/6.0.0".into(),
+                device_id: String::new(),
+                nominal_hash_rate: HashRate::default(),
+            },
+            event_tx,
+            cmd_rx,
+            CancellationToken::new(),
+        );
+        client.channel_id = Some(42);
+        client.group_channel_id = Some(7);
+
+        let unrelated = AnyMessageOwned::Mining(MiningOwned::CloseChannel(CloseChannelOwned {
+            channel_id: 99,
+            reason_code: "other".as_bytes().try_into().unwrap(),
+        }));
+        assert!(matches!(
+            client.handle_message(unrelated).await.unwrap(),
+            ControlFlow::Continue(())
+        ));
+
+        let matching = AnyMessageOwned::Mining(MiningOwned::CloseChannel(CloseChannelOwned {
+            channel_id: 42,
+            reason_code: "done".as_bytes().try_into().unwrap(),
+        }));
+        assert!(matches!(
+            client.handle_message(matching).await.unwrap(),
+            ControlFlow::Break(ClientOutcome::ChannelClosed)
+        ));
+    }
 
     fn make_config() -> PoolConfig {
         PoolConfig {

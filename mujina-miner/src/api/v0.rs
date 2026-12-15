@@ -2031,15 +2031,19 @@ fn pool1_response() -> PoolConfigResponse {
     }
 }
 
-fn pool_link_state(weight: u16, connected: bool, failed: bool) -> &'static str {
+fn pool_link_state(weight: u16, connected: bool, last_error: Option<&str>) -> String {
     if connected {
-        "connected"
+        "connected".to_string()
+    } else if let Some(err) = last_error
+        && err.starts_with("stopped:")
+    {
+        err.to_string()
     } else if weight == 0 {
-        "standby"
-    } else if failed {
-        "down"
+        "standby".to_string()
+    } else if last_error.is_some() {
+        "down".to_string()
     } else {
-        "connecting"
+        "connecting".to_string()
     }
 }
 
@@ -2077,9 +2081,8 @@ async fn get_pools(State(state): State<SharedState>) -> Json<PoolsResponse> {
                 state: pool_link_state(
                     pool.weight,
                     connected,
-                    live.and_then(|s| s.last_error.as_ref()).is_some(),
-                )
-                .to_string(),
+                    live.and_then(|s| s.last_error.as_deref()),
+                ),
                 last_error: live.and_then(|s| s.last_error.clone()),
                 protocol: if sv2 { "sv2" } else { "sv1" }.to_string(),
                 encrypted: sv2,

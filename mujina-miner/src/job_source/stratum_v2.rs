@@ -33,6 +33,7 @@ use stratum_apps::stratum_core::channels_sv2::client::error::ExtendedChannelErro
 use stratum_apps::stratum_core::channels_sv2::client::extended::{ExtendedChannel, ExtendedJob};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::stratum_v2::{
@@ -102,6 +103,8 @@ pub struct SourceConfig {
     pub firmware: String,
     /// Device identifier reported to the pool.
     pub device_id: String,
+    /// Optional live hardware model watch channel (populated by backplane).
+    pub hardware_rx: Option<watch::Receiver<String>>,
 }
 
 /// Why [`StratumV2Source::serve_events`] stopped serving a connection.
@@ -253,7 +256,34 @@ impl StratumV2Source {
                 ConnectOutcome::Shutdown => return Ok(()),
                 ConnectOutcome::Fatal(e) => {
                     error!(error = %e, "Fatal pool error, not reconnecting");
+                    // Keep event_tx alive until shutdown so the scheduler
+                    // retains this source entry and /api/v0/pools continues to
+                    // report `stopped: <reason>` rather than dropping the slot.
+                    loop {
+                        tokio::select! {
+                            _ = self.shutdown.cancelled() => break,
+                            cmd = self.command_rx.recv() => {
+                                if cmd.is_none() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     return Err(e);
+                }
+                ConnectOutcome::Rejected => {
+                    reconnect.cap_backoff();
+                    if reconnect
+                        .wait_after_disconnect(
+                            &self.event_tx,
+                            &mut self.command_rx,
+                            &self.shutdown,
+                            &mut self.nominal_hash_rate,
+                        )
+                        .await
+                    {
+                        return Ok(());
+                    }
                 }
                 ConnectOutcome::Disconnected => {
                     if reconnect
@@ -347,8 +377,22 @@ impl StratumV2Source {
             }
             Ok(Err(e)) => {
                 if e.is_fatal() {
+                    let _ = self.event_tx.send(SourceEvent::ClearJobs).await;
+                    let _ = self
+                        .event_tx
+                        .send(SourceEvent::LinkError(Some(format!("stopped: {e}"))))
+                        .await;
                     ConnectOutcome::Fatal(e.into())
+                } else if e.is_pool_rejection() {
+                    let _ = self
+                        .event_tx
+                        .try_send(SourceEvent::LinkError(Some(e.to_string())));
+                    warn!(error = %e, "Pool rejected SV2 setup/channel; retrying at backoff cap");
+                    ConnectOutcome::Rejected
                 } else {
+                    let _ = self
+                        .event_tx
+                        .try_send(SourceEvent::LinkError(Some(e.to_string())));
                     warn!(error = %e, "Disconnected from pool");
                     ConnectOutcome::Disconnected
                 }
@@ -447,6 +491,7 @@ impl StratumV2Source {
                 // Same path as V1 mining.set_difficulty: the scheduler
                 // drops shares below this until a later SetTarget.
                 self.emit_pool_difficulty(target).await?;
+                let _ = self.event_tx.try_send(SourceEvent::LinkError(None));
             }
 
             ClientEvent::SetTarget { channel_id, target } => {
@@ -827,13 +872,19 @@ impl StratumV2Source {
     /// Builds the client's configuration for the configured pool, carrying
     /// the current hash rate.
     fn client_config(&self) -> PoolConfig {
+        let hardware_version = self
+            .config
+            .hardware_rx
+            .as_ref()
+            .map(|rx| rx.borrow().clone())
+            .unwrap_or_else(|| self.config.hardware_version.clone());
         PoolConfig {
             host: self.config.host.clone(),
             port: self.config.port,
             authority_key: self.config.authority_key,
             user_identity: self.config.user.clone(),
             vendor: self.config.vendor.clone(),
-            hardware_version: self.config.hardware_version.clone(),
+            hardware_version,
             firmware: self.config.firmware.clone(),
             device_id: self.config.device_id.clone(),
             nominal_hash_rate: self.nominal_hash_rate,
@@ -923,6 +974,7 @@ mod tests {
             hardware_version: "unknown".to_string(),
             firmware: "mujina-miner/test".to_string(),
             device_id: String::new(),
+            hardware_rx: None,
         };
 
         let (command_tx, command_rx) = mpsc::channel(10);
@@ -1237,9 +1289,15 @@ mod tests {
             })
             .await
             .expect("SetTarget is handled");
-        let event = event_rx
-            .try_recv()
-            .expect("SetTarget must emit PoolDifficulty");
+        let event = loop {
+            match event_rx
+                .try_recv()
+                .expect("SetTarget must emit PoolDifficulty")
+            {
+                SourceEvent::LinkError(None) => continue,
+                other => break other,
+            }
+        };
         let SourceEvent::PoolDifficulty(updated) = event else {
             panic!("expected PoolDifficulty on SetTarget, got {event:?}");
         };

@@ -1,6 +1,10 @@
 # Changelog
 
 ## v6.0.0 (2026-12-14) — ixOS Rebrand
+- **Stratum V2 Extended-Channel Multi-Pool Support (`IxTechCrypto/mujina#4`, `karpuzmining`, `256foundation/mujina` #65 & #125):**
+  - Added Noise_NX encrypted, authority-key-authenticated Stratum V2 (`stratum2+tcp://host:port/<authority_key>`) alongside Stratum V1 in the live multi-pool scheduler, with Base58Check validation on `PUT /api/v0/pools`, NTP clock-sync floor, `[SV2]` dashboard/pool badges, and protocol-neutral extranonce handling.
+- **Canaan A3197S V/F Sequencing Fix (`IxTechCrypto/mujina#5`, `karpuzmining`):**
+  - Fixed V/F ramp ordering in both Core 1 (`rtos_core/src/main.c`) and Core 0 (`mujina-miner/src/board/nano3s.rs`) so core-rail voltage raises always precede PLL clock increases and clock decreases always precede rail drops (correcting the premature `v5.3.0` note).
 - **ixOS Distribution Rebrand (`256foundation/mujina#150` Alignment):**
   - Rebranded IxTech's Mujina-based home miner firmware distribution as **ixOS** (`v6.0.0`), keeping `mujina-minerd` under the hood with full 256 Foundation and `aadhi1014/nano-mujina` attribution.
   - Updated `mujina-miner` (`Cargo.toml`, `/api/v0/system` `distribution: "ixOS"`), `dashboard.html` and all embedded web pages (`firmware`, `info`, `led`, `pool`, `tuning`), `nano3s_ui` LCD header, and `build_v5_release.py` (`ixos-nano3s-v6.0.0-*` artifacts).

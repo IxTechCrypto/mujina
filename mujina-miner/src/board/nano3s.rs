@@ -3087,6 +3087,43 @@ fn write_live_status(ipc_ok: bool, current_job_id: Option<u32>, shares_found: u3
     }
 }
 
+/// Orders a batch of [`AutoTuneCmd`]s according to Canaan's V/F rule:
+/// when both `SetMode` and `SetVoltage(mv)` are present, place `SetVoltage`
+/// before `SetMode` if raising the rail (or if the prior rail is unknown),
+/// and `SetMode` before `SetVoltage` otherwise (lowering or equal rail).
+/// Preserves the relative order of all other commands.
+fn order_vf_cmds(cmds: Vec<AutoTuneCmd>, last_mv: Option<i32>) -> Vec<AutoTuneCmd> {
+    let volt_mv = cmds.iter().find_map(|c| match c {
+        AutoTuneCmd::SetVoltage(mv) => Some(*mv),
+        _ => None,
+    });
+    let has_mode = cmds.iter().any(|c| matches!(c, AutoTuneCmd::SetMode(_)));
+    let (Some(mv), true) = (volt_mv, has_mode) else {
+        return cmds;
+    };
+    let voltage_first = last_mv.map(|cur| mv > cur).unwrap_or(true);
+    let mut modes = Vec::new();
+    let mut volts = Vec::new();
+    let mut others = Vec::new();
+    for c in cmds {
+        match c {
+            AutoTuneCmd::SetMode(_) => modes.push(c),
+            AutoTuneCmd::SetVoltage(_) => volts.push(c),
+            _ => others.push(c),
+        }
+    }
+    let mut out = Vec::with_capacity(modes.len() + volts.len() + others.len());
+    if voltage_first {
+        out.extend(volts);
+        out.extend(modes);
+    } else {
+        out.extend(modes);
+        out.extend(volts);
+    }
+    out.extend(others);
+    out
+}
+
 /// Re-applies the last commanded PLL frequency, voltage, and non-zero per-chip
 /// offsets after a chain re-enum (which resets chips to the ~100 MHz bring-up clock).
 fn reapply_chain_tuning(
@@ -3569,7 +3606,20 @@ fn run_worker(
                             last_target_memory = Some((mt, mem));
                             let target_freqs = auto_tune::domain_freqs(mem.best.frequency_mhz);
                             let target_mv = mem.best.core_voltage_mv as i32;
-                            if last_applied_pll_freq != target_freqs {
+                            let raise_volt = last_applied_voltage_mv.map(|cur| target_mv > cur).unwrap_or(true);
+                            let mut volt_raise_failed = false;
+                            if raise_volt && last_applied_voltage_mv != Some(target_mv) {
+                                let rc = unsafe { nano3s_ipc_set_voltage_raw(target_mv) };
+                                if rc != 0 {
+                                    eprintln!("[nano3s] auto-tune: re-enable nano3s_ipc_set_voltage_raw failed");
+                                    volt_raise_failed = true;
+                                } else {
+                                    last_applied_voltage_mv = Some(target_mv);
+                                    persist_tuning_set(None, Some(mem.best.core_voltage_mv as u32), None, None);
+                                    eprintln!("[nano3s] auto-tune: re-enable restored voltage {target_mv} mV");
+                                }
+                            }
+                            if !volt_raise_failed && last_applied_pll_freq != target_freqs {
                                 let rc = unsafe { nano3s_ipc_set_mode(target_freqs.as_ptr(), 0) };
                                 if rc != 0 {
                                     eprintln!("[nano3s] auto-tune: re-enable nano3s_ipc_set_mode failed");
@@ -3581,7 +3631,7 @@ fn run_worker(
                                     eprintln!("[nano3s] auto-tune: re-enable restored clock {target_freqs:?}");
                                 }
                             }
-                            if last_applied_voltage_mv != Some(target_mv) {
+                            if !raise_volt && last_applied_voltage_mv != Some(target_mv) {
                                 let rc = unsafe { nano3s_ipc_set_voltage_raw(target_mv) };
                                 if rc != 0 {
                                     eprintln!("[nano3s] auto-tune: re-enable nano3s_ipc_set_voltage_raw failed");
@@ -3639,41 +3689,73 @@ fn run_worker(
                 if fields.len() != 7 {
                     eprintln!("[nano3s] malformed tune directive (want 7 fields): {s}");
                 } else {
-                    if !fields[0].is_empty() {
+                    let parsed_freq: Option<[u32; 4]> = if !fields[0].is_empty() {
                         match fields[0..4].iter().map(|f| f.parse::<u32>()).collect::<Result<Vec<u32>, _>>() {
-                            Ok(freq) => {
-                                let rc = unsafe { nano3s_ipc_set_mode(freq.as_ptr(), 0) };
-                                if rc != 0 {
-                                    eprintln!("[nano3s] tuning: nano3s_ipc_set_mode failed");
-                                } else {
-                                    last_applied_pll_freq = [freq[0], freq[1], freq[2], freq[3]];
-                                    // A dashboard/API-commanded frequency
-                                    // is the new ceiling the temp-target
-                                    // throttle recovers back up to -- see
-                                    // temp_throttle_base_freq's doc comment.
-                                    temp_throttle_base_freq = last_applied_pll_freq;
-                                    // Same for the PSU ceiling, or a stale one
-                                    // clamps the new clock at any power (it
-                                    // pulled 348 MHz back to 258 at 62 W).
-                                    psu_ceiling_freq = last_applied_pll_freq;
-                                    eprintln!("[nano3s] tuning: SET_MODE pll_freq={freq:?} (via dashboard/API)");
-                                }
+                            Ok(f) => Some([f[0], f[1], f[2], f[3]]),
+                            Err(_) => {
+                                eprintln!("[nano3s] malformed tune frequency fields: {s}");
+                                None
                             }
-                            Err(_) => eprintln!("[nano3s] malformed tune frequency fields: {s}"),
+                        }
+                    } else {
+                        None
+                    };
+                    let parsed_mv: Option<i32> = if !fields[4].is_empty() {
+                        match fields[4].parse::<i32>() {
+                            Ok(mv) => Some(mv),
+                            Err(_) => {
+                                eprintln!("[nano3s] malformed tune voltage field: {s}");
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let voltage_first = parsed_mv
+                        .map(|v| last_applied_voltage_mv.map(|cur| v > cur).unwrap_or(true))
+                        .unwrap_or(false);
+                    let mut volt_raise_failed = false;
+                    if voltage_first && let Some(mv) = parsed_mv {
+                        let rc = unsafe { nano3s_ipc_set_voltage_raw(mv) };
+                        if rc != 0 {
+                            eprintln!("[nano3s] tuning: nano3s_ipc_set_voltage_raw failed");
+                            volt_raise_failed = true;
+                        } else {
+                            last_applied_voltage_mv = Some(mv);
+                            eprintln!("[nano3s] tuning: SET_VOLTAGE_RAW target_mv={mv} (via dashboard/API)");
                         }
                     }
-                    if !fields[4].is_empty() {
-                        match fields[4].parse::<i32>() {
-                            Ok(mv) => {
-                                let rc = unsafe { nano3s_ipc_set_voltage_raw(mv) };
-                                if rc != 0 {
-                                    eprintln!("[nano3s] tuning: nano3s_ipc_set_voltage_raw failed");
-                                } else {
-                                    last_applied_voltage_mv = Some(mv);
-                                    eprintln!("[nano3s] tuning: SET_VOLTAGE_RAW target_mv={mv} (via dashboard/API)");
-                                }
+                    if let Some(freq) = parsed_freq {
+                        let raises_clock = freq.iter().copied().max().unwrap_or(0)
+                            > last_applied_pll_freq.iter().copied().max().unwrap_or(0);
+                        if volt_raise_failed && raises_clock {
+                            eprintln!("[nano3s] tuning: holding SET_MODE because pre-ramp SET_VOLTAGE_RAW failed");
+                        } else {
+                            let rc = unsafe { nano3s_ipc_set_mode(freq.as_ptr(), 0) };
+                            if rc != 0 {
+                                eprintln!("[nano3s] tuning: nano3s_ipc_set_mode failed");
+                            } else {
+                                last_applied_pll_freq = freq;
+                                // A dashboard/API-commanded frequency
+                                // is the new ceiling the temp-target
+                                // throttle recovers back up to -- see
+                                // temp_throttle_base_freq's doc comment.
+                                temp_throttle_base_freq = last_applied_pll_freq;
+                                // Same for the PSU ceiling, or a stale one
+                                // clamps the new clock at any power (it
+                                // pulled 348 MHz back to 258 at 62 W).
+                                psu_ceiling_freq = last_applied_pll_freq;
+                                eprintln!("[nano3s] tuning: SET_MODE pll_freq={freq:?} (via dashboard/API)");
                             }
-                            Err(_) => eprintln!("[nano3s] malformed tune voltage field: {s}"),
+                        }
+                    }
+                    if !voltage_first && let Some(mv) = parsed_mv {
+                        let rc = unsafe { nano3s_ipc_set_voltage_raw(mv) };
+                        if rc != 0 {
+                            eprintln!("[nano3s] tuning: nano3s_ipc_set_voltage_raw failed");
+                        } else {
+                            last_applied_voltage_mv = Some(mv);
+                            eprintln!("[nano3s] tuning: SET_VOLTAGE_RAW target_mv={mv} (via dashboard/API)");
                         }
                     }
                     if !fields[5].is_empty() {
@@ -4446,9 +4528,14 @@ fn run_worker(
                     sync_manual_fan_with_tuner(&mut auto_tuner);
                     let fan_temp = Some(st.temp_max).filter(|t| *t > 0.0);
                     cmds.extend(auto_tuner.fan_tick(fan_temp));
-                    for cmd in cmds {
+                    let mut voltage_raise_failed = false;
+                    for cmd in order_vf_cmds(cmds, last_applied_voltage_mv) {
                         match cmd {
                             AutoTuneCmd::SetMode(f) => {
+                                if voltage_raise_failed {
+                                    eprintln!("[nano3s] auto-tune: holding SET_MODE because pre-ramp SET_VOLTAGE_RAW failed");
+                                    continue;
+                                }
                                 let rc = unsafe { nano3s_ipc_set_mode(f.as_ptr(), 0) };
                                 if rc != 0 {
                                     eprintln!("[nano3s] auto-tune: nano3s_ipc_set_mode failed");
@@ -4463,9 +4550,13 @@ fn run_worker(
                                 }
                             }
                             AutoTuneCmd::SetVoltage(mv) => {
+                                let is_raise = last_applied_voltage_mv.map(|cur| mv > cur).unwrap_or(true);
                                 let rc = unsafe { nano3s_ipc_set_voltage_raw(mv) };
                                 if rc != 0 {
                                     eprintln!("[nano3s] auto-tune: nano3s_ipc_set_voltage_raw failed");
+                                    if is_raise {
+                                        voltage_raise_failed = true;
+                                    }
                                 } else {
                                     eprintln!("[nano3s] auto-tune: SET_VOLTAGE_RAW target_mv={mv}");
                                     last_applied_voltage_mv = Some(mv);
@@ -4751,6 +4842,48 @@ fn run_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn order_vf_cmds_respects_vf_direction() {
+        let f = [300, 300, 300, 300];
+        // Raise: voltage before mode
+        let out = order_vf_cmds(
+            vec![AutoTuneCmd::SetMode(f), AutoTuneCmd::SetVoltage(780), AutoTuneCmd::Fan("auto")],
+            Some(750),
+        );
+        assert!(matches!(out[0], AutoTuneCmd::SetVoltage(780)));
+        assert!(matches!(out[1], AutoTuneCmd::SetMode(_)));
+        assert!(matches!(out[2], AutoTuneCmd::Fan("auto")));
+
+        // Unknown prior rail: voltage before mode
+        let out = order_vf_cmds(
+            vec![AutoTuneCmd::SetMode(f), AutoTuneCmd::SetVoltage(750)],
+            None,
+        );
+        assert!(matches!(out[0], AutoTuneCmd::SetVoltage(750)));
+        assert!(matches!(out[1], AutoTuneCmd::SetMode(_)));
+
+        // Drop: mode before voltage
+        let out = order_vf_cmds(
+            vec![AutoTuneCmd::SetVoltage(720), AutoTuneCmd::SetMode(f)],
+            Some(750),
+        );
+        assert!(matches!(out[0], AutoTuneCmd::SetMode(_)));
+        assert!(matches!(out[1], AutoTuneCmd::SetVoltage(720)));
+
+        // Equal: mode before voltage
+        let out = order_vf_cmds(
+            vec![AutoTuneCmd::SetVoltage(750), AutoTuneCmd::SetMode(f)],
+            Some(750),
+        );
+        assert!(matches!(out[0], AutoTuneCmd::SetMode(_)));
+        assert!(matches!(out[1], AutoTuneCmd::SetVoltage(750)));
+
+        // Single command: unchanged
+        let out = order_vf_cmds(vec![AutoTuneCmd::SetVoltage(750)], Some(700));
+        assert_eq!(out.len(), 1);
+        assert!(matches!(out[0], AutoTuneCmd::SetVoltage(750)));
+    }
 
     #[test]
     fn dynamic_extranonce2_coinbase_and_share_construction() {

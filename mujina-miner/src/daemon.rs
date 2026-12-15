@@ -87,8 +87,17 @@ impl Daemon {
         // registrations here, the API server collects and serves them.
         let (board_reg_tx, board_reg_rx) = mpsc::channel(10);
 
+        // Active board model name for Stratum V2 SetupConnection identity.
+        let default_hw = if cfg!(feature = "nano3s") {
+            "Avalon Nano 3S".to_string()
+        } else {
+            format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+        };
+        let (hardware_tx, hardware_rx) = watch::channel(default_hw);
+
         // Create and start backplane
-        let mut backplane = Backplane::new(transport_rxs, thread_tx, board_reg_tx);
+        let mut backplane =
+            Backplane::new(transport_rxs, thread_tx, board_reg_tx).with_hardware_tx(hardware_tx);
         self.tracker.spawn({
             let shutdown = self.shutdown.clone();
             async move {
@@ -124,6 +133,7 @@ impl Daemon {
             source_reg_tx.clone(),
             scheduler_cmd_tx.clone(),
             pools,
+            hardware_rx,
         ));
 
         // Start the scheduler

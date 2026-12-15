@@ -59,6 +59,8 @@ pub struct Backplane {
     scheduler_tx: mpsc::Sender<ThreadRegistration>,
     /// Channel to forward board registrations to the API server
     board_reg_tx: mpsc::Sender<BoardRegistration>,
+    /// Optional watch sender notified with each registered board's model name
+    hardware_tx: Option<tokio::sync::watch::Sender<String>>,
 }
 
 impl Backplane {
@@ -75,7 +77,14 @@ impl Backplane {
             event_rxs,
             scheduler_tx,
             board_reg_tx,
+            hardware_tx: None,
         }
+    }
+
+    /// Attach a watch sender that receives each registered board's model name.
+    pub fn with_hardware_tx(mut self, tx: tokio::sync::watch::Sender<String>) -> Self {
+        self.hardware_tx = Some(tx);
+        self
     }
 
     /// Run the backplane event loop.
@@ -163,6 +172,9 @@ impl Backplane {
             shutdown,
         } = conn;
 
+        if let Some(tx) = &self.hardware_tx {
+            let _ = tx.send(info.model.clone());
+        }
         let registration = BoardRegistration { telemetry_rx };
         if let Err(e) = self.board_reg_tx.send(registration).await {
             error!(

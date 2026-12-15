@@ -30,6 +30,8 @@ pub(super) enum ConnectOutcome {
     Shutdown,
     /// Connection lost; caller should retry after back-off.
     Disconnected,
+    /// Pool explicitly rejected setup or channel open; retry at back-off cap.
+    Rejected,
     /// Unrecoverable error (e.g. auth failure, bad config); stop retrying.
     Fatal(anyhow::Error),
 }
@@ -77,6 +79,13 @@ impl Reconnect {
 
     /// Records that a connection attempt is starting.
     pub(super) fn attempt(&mut self) {
+        self.connected_at = Instant::now();
+    }
+
+    /// Pins the back-off to its maximum delay so the next wait_after_disconnect
+    /// sleeps at the cap (used after explicit pool rejections).
+    pub(super) fn cap_backoff(&mut self) {
+        self.backoff.current = self.backoff.max;
         self.connected_at = Instant::now();
     }
 

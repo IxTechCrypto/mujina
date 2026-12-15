@@ -6,7 +6,7 @@
 //! and password are unchanged keeps its stratum session; only its weight
 //! is updated. Anything else is stopped and started.
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::api::commands::SchedulerCommand;
@@ -94,6 +94,7 @@ pub async fn run(
     source_reg_tx: mpsc::Sender<SourceRegistration>,
     scheduler_cmd_tx: mpsc::Sender<SchedulerCommand>,
     initial: Vec<PoolEntry>,
+    hardware_rx: watch::Receiver<String>,
 ) {
     let mut live: Vec<LivePool> = Vec::new();
     let mut dummy: Option<CancellationToken> = None;
@@ -110,6 +111,7 @@ pub async fn run(
         &mut dummy,
         &mut next_id,
         &initial,
+        &hardware_rx,
     )
     .await;
 
@@ -125,6 +127,7 @@ pub async fn run(
                     &mut dummy,
                     &mut next_id,
                     &next,
+                    &hardware_rx,
                 )
                 .await;
             }
@@ -149,6 +152,7 @@ async fn apply(
     dummy: &mut Option<CancellationToken>,
     next_id: &mut u64,
     next: &[PoolEntry],
+    hardware_rx: &watch::Receiver<String>,
 ) {
     if next.is_empty() {
         for pool in live.drain(..) {
@@ -187,7 +191,8 @@ async fn apply(
                 let name = format!("pool-{next_id}");
                 *next_id += 1;
                 info!(pool = %name, url = %entry.url, weight = entry.weight, "Starting pool");
-                let cancel = spawn_stratum(shutdown, source_reg_tx, entry, &name, index).await;
+                let cancel =
+                    spawn_stratum(shutdown, source_reg_tx, entry, &name, index, hardware_rx).await;
                 live.push(LivePool {
                     key: PoolKey::from_entry(entry),
                     name,
@@ -204,6 +209,7 @@ async fn spawn_stratum(
     entry: &PoolEntry,
     name: &str,
     index: usize,
+    hardware_rx: &watch::Receiver<String>,
 ) -> CancellationToken {
     let cancel = shutdown.child_token();
     let (event_tx, event_rx) = mpsc::channel::<SourceEvent>(100);
@@ -228,10 +234,11 @@ async fn spawn_stratum(
                         port,
                         authority_key,
                         user: entry.user.clone(),
-                        vendor: "mujina".to_string(),
-                        hardware_version: "avalon-nano3s".to_string(),
-                        firmware: format!("mujina-miner/{}", env!("CARGO_PKG_VERSION")),
+                        vendor: "ixOS".to_string(),
+                        hardware_version: hardware_rx.borrow().clone(),
+                        firmware: format!("ixOS/{} (mujina-minerd)", env!("CARGO_PKG_VERSION")),
                         device_id: String::new(),
+                        hardware_rx: Some(hardware_rx.clone()),
                     },
                     cmd_rx,
                     event_tx,
@@ -452,7 +459,7 @@ mod tests {
         let initial = vec![entry("stratum+tcp://a.example:3333", 100)];
         let director = shutdown.clone();
         let task = tokio::spawn(async move {
-            run(director, reload_rx, reg_tx, cmd_tx, initial).await;
+            run(director, reload_rx, reg_tx, cmd_tx, initial, watch::channel("test-board".to_string()).1).await;
         });
 
         let first = reg_rx.recv().await.expect("A registered");
@@ -500,7 +507,7 @@ mod tests {
 
         let director = shutdown.clone();
         let task = tokio::spawn(async move {
-            run(director, reload_rx, reg_tx, cmd_tx, initial).await;
+            run(director, reload_rx, reg_tx, cmd_tx, initial, watch::channel("test-board".to_string()).1).await;
         });
 
         let mut first = reg_rx.recv().await.expect("first pool registered");
@@ -556,7 +563,7 @@ mod tests {
         ];
         let director = shutdown.clone();
         let task = tokio::spawn(async move {
-            run(director, reload_rx, reg_tx, cmd_tx, initial).await;
+            run(director, reload_rx, reg_tx, cmd_tx, initial, watch::channel("test-board".to_string()).1).await;
         });
         // Neither source connects: both wait for a hash rate first.
         let first = reg_rx.recv().await.expect("sv2 pool registered");
@@ -578,6 +585,7 @@ mod tests {
             &entry("stratum2+tcp://sv2.example:3336/notakey", 100),
             "pool-0",
             0,
+            &watch::channel("test-board".to_string()).1,
         )
         .await;
         assert!(token.is_cancelled());

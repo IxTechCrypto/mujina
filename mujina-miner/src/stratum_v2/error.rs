@@ -100,19 +100,27 @@ pub enum StratumV2Error {
 impl StratumV2Error {
     /// Returns `true` if the error is unrecoverable and should not be retried.
     ///
-    /// Explicit pool rejections, a required fixed version, and an
-    /// out-of-range extranonce allocation are fatal: none of them fixes
-    /// itself without a configuration change, and a pool answers a retry the
-    /// same way it answered the first attempt.  Everything else (network
-    /// errors, handshake failures, timeouts, DNS failures) may resolve on
-    /// retry or reconnect.
+    /// A required fixed version or an out-of-range extranonce allocation are
+    /// fatal: neither fixes itself without a firmware/protocol change.
+    /// Explicit pool rejections (`SetupRejected`, `OpenChannelRejected`) are
+    /// retried at the back-off cap via [`Self::is_pool_rejection`], and
+    /// everything else (network errors, handshake failures, timeouts, DNS
+    /// failures) is transient.
     pub fn is_fatal(&self) -> bool {
         matches!(
             self,
-            StratumV2Error::SetupRejected(_)
-                | StratumV2Error::OpenChannelRejected(_)
-                | StratumV2Error::ExtranonceSizeMismatch
-                | StratumV2Error::FixedVersionRequired
+            StratumV2Error::ExtranonceSizeMismatch | StratumV2Error::FixedVersionRequired
+        )
+    }
+
+    /// Returns `true` if the pool explicitly rejected setup or channel open.
+    ///
+    /// Retried at the maximum reconnect back-off rather than permanently
+    /// stopping the slot.
+    pub fn is_pool_rejection(&self) -> bool {
+        matches!(
+            self,
+            StratumV2Error::SetupRejected(_) | StratumV2Error::OpenChannelRejected(_)
         )
     }
 }
@@ -137,3 +145,27 @@ impl From<ExtranoncePrefixError> for StratumV2Error {
 
 /// Convenient Result type for Stratum V2 operations.
 pub type StratumV2Result<T> = Result<T, StratumV2Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fatal_vs_pool_rejection_classification() {
+        let setup_rej = StratumV2Error::SetupRejected("bad".into());
+        assert!(!setup_rej.is_fatal());
+        assert!(setup_rej.is_pool_rejection());
+
+        let open_rej = StratumV2Error::OpenChannelRejected("bad user".into());
+        assert!(!open_rej.is_fatal());
+        assert!(open_rej.is_pool_rejection());
+
+        let fixed = StratumV2Error::FixedVersionRequired;
+        assert!(fixed.is_fatal());
+        assert!(!fixed.is_pool_rejection());
+
+        let en_size = StratumV2Error::ExtranonceSizeMismatch;
+        assert!(en_size.is_fatal());
+        assert!(!en_size.is_pool_rejection());
+    }
+}

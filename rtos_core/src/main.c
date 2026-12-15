@@ -1833,8 +1833,8 @@ static int64_t monotonic_ms(void)
 
 /* IPC_MSG_SET_VOLTAGE_RAW: live core-rail change. Called from
  * stage6_worker() either before or after the PLL ramp, see the V/F
- * ordering note there. */
-static void stage6_apply_voltage_raw(struct stage6_ctx *ctx, int32_t target_mv)
+ * ordering note there. Returns ipc_link_send_sync rc (0 on success). */
+static int stage6_apply_voltage_raw(struct stage6_ctx *ctx, int32_t target_mv)
 {
 	struct ipc_set_voltage volt_req;
 	/* Sized to K_IPCMSG_MAX_CONTENT_LEN -- see the rbuf comment
@@ -1853,7 +1853,11 @@ static void stage6_apply_voltage_raw(struct stage6_ctx *ctx, int32_t target_mv)
 		"reply_len=%u (debug override)\n",
 		volt_req.target_mv, rc2, ret_val, (unsigned)reply_len);
 	fflush(ctx->fp);
-	ctx->last_applied_voltage_mv = (uint32_t)volt_req.target_mv;
+	if (rc2 == 0 && ret_val == 0) {
+		ctx->last_applied_voltage_mv = (uint32_t)volt_req.target_mv;
+		return 0;
+	}
+	return (rc2 != 0) ? rc2 : (int)ret_val;
 }
 
 static void *stage6_worker(void *arg)
@@ -2006,8 +2010,15 @@ static void *stage6_worker(void *arg)
 		 * for the voltage block after the ramp. */
 		if (have_new_voltage_raw && have_new_mode &&
 		    voltage_raw_copy > (int32_t)ctx->last_applied_voltage_mv) {
-			stage6_apply_voltage_raw(ctx, voltage_raw_copy);
+			int vrc = stage6_apply_voltage_raw(ctx, voltage_raw_copy);
 			have_new_voltage_raw = 0;
+			if (vrc != 0) {
+				fprintf(ctx->fp,
+					"dropping SET_MODE ramp because pre-ramp SET_VOLTAGE_RAW(%dmV) failed rc=%d\n",
+					voltage_raw_copy, vrc);
+				fflush(ctx->fp);
+				have_new_mode = 0;
+			}
 		}
 
 		if (have_new_mode) {
