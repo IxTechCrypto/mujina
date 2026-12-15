@@ -19,6 +19,8 @@ pub mod lcd_hud;
 pub mod market;
 #[cfg(any(test, feature = "esp32s3"))]
 pub mod net_web;
+#[cfg(any(test, feature = "esp32s3"))]
+pub mod ota;
 pub mod power_cooling;
 pub mod qr_code;
 #[cfg(any(test, feature = "esp32s3"))]

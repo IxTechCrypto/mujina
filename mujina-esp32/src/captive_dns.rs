@@ -67,7 +67,10 @@ pub struct ParsedHttpHead {
     pub path: String,
     pub query: String,
     pub host: String,
+    pub content_type: String,
     pub content_length: usize,
+    pub has_content_length: bool,
+    pub expect_continue: bool,
     pub body_offset: usize,
 }
 
@@ -87,15 +90,27 @@ pub fn parse_http_head(buf: &[u8]) -> Option<ParsedHttpHead> {
     };
 
     let mut host = String::new();
+    let mut content_type = String::new();
     let mut content_length = 0usize;
+    let mut has_content_length = false;
+    let mut expect_continue = false;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim();
             let val = v.trim();
             if key.eq_ignore_ascii_case("host") {
                 host = val.to_ascii_lowercase();
+            } else if key.eq_ignore_ascii_case("content-type") {
+                content_type = val.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
             } else if key.eq_ignore_ascii_case("content-length") {
-                content_length = val.parse().unwrap_or(0);
+                if let Ok(len) = val.parse::<usize>() {
+                    content_length = len;
+                    has_content_length = true;
+                }
+            } else if key.eq_ignore_ascii_case("expect")
+                && val.eq_ignore_ascii_case("100-continue")
+            {
+                expect_continue = true;
             }
         }
     }
@@ -105,7 +120,10 @@ pub fn parse_http_head(buf: &[u8]) -> Option<ParsedHttpHead> {
         path,
         query,
         host,
+        content_type,
         content_length,
+        has_content_length,
+        expect_continue,
         body_offset: hdr_end + 4,
     })
 }
@@ -176,6 +194,29 @@ mod tests {
         assert_eq!(parsed.query, "src=portal");
         assert_eq!(parsed.host, "192.168.71.1");
         assert_eq!(parsed.content_length, 42);
+        assert!(parsed.has_content_length);
+        assert!(!parsed.expect_continue);
         assert_eq!(&raw.as_bytes()[parsed.body_offset..], b"wifi_ssid=MyNet");
+    }
+
+    #[test]
+    fn parses_expect_continue_and_missing_or_invalid_content_length() {
+        let with_continue = b"POST /api/v0/firmware/ota HTTP/1.1\r\nHost: 192.168.4.40\r\nContent-Type: application/octet-stream\r\nExpect: 100-Continue\r\nContent-Length: 1024\r\n\r\n";
+        let p1 = parse_http_head(with_continue).expect("valid");
+        assert!(p1.has_content_length);
+        assert_eq!(p1.content_length, 1024);
+        assert_eq!(p1.content_type, "application/octet-stream");
+        assert!(p1.expect_continue);
+
+        let no_len = b"POST /api/v0/firmware/ota HTTP/1.1\r\nHost: 192.168.4.40\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n";
+        let p2 = parse_http_head(no_len).expect("valid");
+        assert!(!p2.has_content_length);
+        assert_eq!(p2.content_length, 0);
+        assert_eq!(p2.content_type, "text/plain");
+        assert!(!p2.expect_continue);
+
+        let bad_len = b"POST /api/v0/firmware/ota HTTP/1.1\r\nContent-Length: abc\r\n\r\n";
+        let p3 = parse_http_head(bad_len).expect("valid");
+        assert!(!p3.has_content_length);
     }
 }

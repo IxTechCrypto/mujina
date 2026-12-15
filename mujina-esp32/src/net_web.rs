@@ -717,7 +717,7 @@ const MAX_HTTP_HEADER_BYTES: usize = 8192;
 const MAX_HTTP_BODY_BYTES: usize = 4096;
 
 #[cfg(feature = "esp32s3")]
-fn read_http_request(stream: &mut TcpStream) -> Option<(ParsedHttpHead, Vec<u8>)> {
+fn read_http_head(stream: &mut TcpStream) -> Option<(ParsedHttpHead, Vec<u8>)> {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -737,8 +737,18 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(ParsedHttpHead, Vec<u8>)
         }
     };
 
+    let initial_body = buf[head.body_offset..].to_vec();
+    Some((head, initial_body))
+}
+
+#[cfg(feature = "esp32s3")]
+fn read_http_body(
+    stream: &mut TcpStream,
+    head: &ParsedHttpHead,
+    mut body: Vec<u8>,
+) -> Vec<u8> {
     let want_body = head.content_length.min(MAX_HTTP_BODY_BYTES);
-    let mut body = buf[head.body_offset..].to_vec();
+    let mut chunk = [0u8; 512];
     while body.len() < want_body {
         let need = want_body - body.len();
         let to_read = need.min(chunk.len());
@@ -750,8 +760,135 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(ParsedHttpHead, Vec<u8>)
     if body.len() > want_body {
         body.truncate(want_body);
     }
+    body
+}
 
-    Some((head, body))
+#[cfg(feature = "esp32s3")]
+fn write_ota_error(stream: &mut TcpStream, status: &str, msg: &str) {
+    let json = format!("{{\"error\":\"{}\"}}", json_escape(msg));
+    write_http_response(stream, status, "application/json", &[], json.as_bytes());
+}
+
+fn is_valid_ota_content_type(content_type: &str) -> bool {
+    content_type == "application/octet-stream"
+}
+
+#[cfg(feature = "esp32s3")]
+fn handle_ota_upload(stream: &mut TcpStream, head: &ParsedHttpHead, initial_body: &[u8]) {
+    use crate::ota::{EspOtaSink, OtaError, OtaLockGuard, OtaStreamValidator};
+
+    if !is_valid_ota_content_type(&head.content_type) {
+        write_ota_error(
+            stream,
+            "415 Unsupported Media Type",
+            "Content-Type must be application/octet-stream",
+        );
+        return;
+    }
+
+    if !head.has_content_length || head.content_length == 0 {
+        write_ota_error(stream, "411 Length Required", "Content-Length required");
+        return;
+    }
+
+    let mut lock_guard = match OtaLockGuard::try_acquire() {
+        Ok(g) => g,
+        Err(e) => {
+            write_ota_error(stream, e.http_status(), e.message());
+            return;
+        }
+    };
+
+    let (mut sink, max_part_bytes) = match EspOtaSink::new() {
+        Ok(v) => v,
+        Err(e) => {
+            write_ota_error(stream, e.http_status(), e.message());
+            return;
+        }
+    };
+
+    let mut validator = match OtaStreamValidator::new(head.content_length, max_part_bytes) {
+        Ok(v) => v,
+        Err(e) => {
+            write_ota_error(stream, e.http_status(), e.message());
+            return;
+        }
+    };
+
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+
+    if head.expect_continue {
+        if stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err() || stream.flush().is_err() {
+            return;
+        }
+    }
+
+    let init_take = initial_body.len().min(head.content_length);
+    if let Err(e) = validator.push(&initial_body[..init_take], &mut sink) {
+        log::warn!("NerdQX OTA header/stream rejected: {}", e.message());
+        write_ota_error(stream, e.http_status(), e.message());
+        return;
+    }
+
+    let mut received = init_take;
+    let mut chunk = vec![0u8; 4096];
+    while received < head.content_length {
+        let want = (head.content_length - received).min(chunk.len());
+        match stream.read(&mut chunk[..want]) {
+            Ok(0) => {
+                let err = OtaError::IoError(format!(
+                    "upload truncated ({received} of {} bytes)",
+                    head.content_length
+                ));
+                log::warn!("NerdQX OTA truncated: {}", err.message());
+                write_ota_error(stream, err.http_status(), err.message());
+                return;
+            }
+            Ok(n) => {
+                received += n;
+                if let Err(e) = validator.push(&chunk[..n], &mut sink) {
+                    log::warn!("NerdQX OTA stream error: {}", e.message());
+                    write_ota_error(stream, e.http_status(), e.message());
+                    return;
+                }
+            }
+            Err(e) => {
+                let err = OtaError::IoError(format!("socket read error during OTA: {e}"));
+                log::warn!("NerdQX OTA socket error: {}", err.message());
+                write_ota_error(stream, err.http_status(), err.message());
+                return;
+            }
+        }
+    }
+
+    match validator.finish(&mut sink) {
+        Ok(summary) => {
+            lock_guard.keep_locked_for_reboot();
+            let json = format!(
+                "{{\"ok\":true,\"kind\":\"{}\",\"bytes_written\":{},\"next_partition\":\"{}\",\"rebooting\":true}}",
+                summary.kind.as_str(),
+                summary.app_bytes_written,
+                json_escape(&summary.next_partition),
+            );
+            log::info!(
+                "NerdQX OTA complete ({}, {} bytes -> {}); rebooting",
+                summary.kind.as_str(),
+                summary.app_bytes_written,
+                summary.next_partition
+            );
+            write_http_response(stream, "200 OK", "application/json", &[], json.as_bytes());
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(500));
+                esp_idf_svc::hal::reset::restart();
+            });
+        }
+        Err(e) => {
+            log::warn!("NerdQX OTA finish failed: {}", e.message());
+            write_ota_error(stream, e.http_status(), e.message());
+        }
+    }
 }
 
 #[cfg(feature = "esp32s3")]
@@ -1109,7 +1246,7 @@ fn handle_http_client(
     telemetry: &SharedTelemetry,
     nvs: &EspDefaultNvsPartition,
 ) {
-    let Some((head, body)) = read_http_request(&mut stream) else {
+    let Some((head, initial_body)) = read_http_head(&mut stream) else {
         return;
     };
     crate::hud_data::STACK_HWM_HTTP.store(
@@ -1137,6 +1274,13 @@ fn handle_http_client(
         );
         return;
     }
+
+    if head.method == "POST" && head.path == crate::hw_pins::OTA_ENDPOINT {
+        handle_ota_upload(&mut stream, &head, &initial_body);
+        return;
+    }
+
+    let body = read_http_body(&mut stream, &head, initial_body);
 
     match (head.method.as_str(), head.path.as_str()) {
         ("GET", "/") | ("GET", "/dashboard") => {
@@ -1179,6 +1323,15 @@ fn handle_http_client(
                 "text/plain; charset=utf-8",
                 &[("Location", "/dashboard#tuning")],
                 b"Redirect to /dashboard#tuning",
+            );
+        }
+        ("GET", "/firmware") => {
+            write_http_response(
+                &mut stream,
+                "302 Found",
+                "text/plain; charset=utf-8",
+                &[("Location", "/dashboard#firmware")],
+                b"Redirect to /dashboard#firmware",
             );
         }
         ("GET", "/auth.js") => {
@@ -2191,7 +2344,7 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
             "\"pool_connected\":{},\"chip_count\":{},",
             "\"reset_reason\":\"{}\",\"free_internal_kb\":{},\"min_internal_kb\":{},\"free_psram_kb\":{},",
             "\"device\":{{\"model\":\"NerdQX\",\"can_reboot\":true,\"can_restart_miner\":true}},",
-            "\"firmware\":{{\"name\":\"ixos-nerdqx\",\"version\":\"", env!("CARGO_PKG_VERSION"), "\"}},",
+            "\"firmware\":{{\"name\":\"ixos-nerdqx\",\"version\":\"", env!("CARGO_PKG_VERSION"), "\",\"update\":\"ota\",\"endpoint\":\"/api/v0/firmware/ota\",\"partition\":\"{}\",\"max_bytes\":{}}},",
             "\"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},",
             "\"power\":{{\"shared_rail\":true,\"ceiling_w\":null,\"psu_contract_w\":{:.1}}},",
             "\"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"family\":\"nerdqx\",\"chips\":{},\"chip_count\":{},",
@@ -2209,6 +2362,8 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
         t.free_internal_kb,
         t.min_internal_kb,
         t.free_psram_kb,
+        json_escape(&crate::ota::running_partition_label()),
+        crate::ota::DEFAULT_MAX_OTA_BYTES,
         t.psu_budget_w,
         t.chip_count,
         t.chip_count,
@@ -3650,6 +3805,12 @@ mod tests {
         assert!(sys.contains("\"chip_count\":4"));
         assert!(sys.contains("\"pool_connected\":true"));
         assert!(sys.contains("/api/v0/boards/nerdqx/psu"));
+        assert!(sys.contains("\"update\":\"ota\""));
+        assert!(sys.contains("\"/api/v0/firmware/ota\""));
+        assert!(is_valid_ota_content_type("application/octet-stream"));
+        assert!(!is_valid_ota_content_type(""));
+        assert!(!is_valid_ota_content_type("text/plain"));
+        assert!(!is_valid_ota_content_type("multipart/form-data"));
         let miner = format_miner_json(&t);
         assert!(miner.contains("\"hashrate\":4820500000000"));
         assert!(miner.contains("\"boards\":[{"));

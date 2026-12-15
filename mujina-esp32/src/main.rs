@@ -1001,6 +1001,7 @@ fn app_main() {
     let _http_server = match start_http_server(telemetry.clone(), nvs.clone()) {
         Ok(srv) => {
             log::info!("Embedded HTTP server started on http://{ip_addr}/");
+            mujina_esp32::ota::confirm_running_ota_image();
             Some(srv)
         }
         Err(e) => {
