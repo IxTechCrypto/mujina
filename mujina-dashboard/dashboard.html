@@ -3842,10 +3842,15 @@ const MP_PRESETS = [
   { label: 'Ocean Pool (mine.ocean.xyz:3334)', url: 'stratum+tcp://mine.ocean.xyz:3334', pass: 'x' },
   { label: 'Braiins Pool (stratum.braiins.com:3333)', url: 'stratum+tcp://stratum.braiins.com:3333', pass: 'x' },
 ];
+function mpSupportsSv2() {
+  return !(/^esp32/i.test(String((SYS && SYS.platform) || '')) || boardFamily() === 'nerdqx');
+}
 function mpPresetOptions(curUrl) {
   const norm = String(curUrl || '').trim().toLowerCase();
+  const sv2Ok = mpSupportsSv2();
   let html = '<option value="">Custom / Manual</option>';
   MP_PRESETS.forEach(pr => {
+    if (!sv2Ok && /^stratum2\+tcp:/i.test(pr.url)) return;
     const sel = pr.url.toLowerCase() === norm ? ' selected' : '';
     html += '<option value="' + mpEsc(pr.url) + '"' + sel + '>' + mpEsc(pr.label) + '</option>';
   });
@@ -3926,9 +3931,13 @@ function mpRender() {
     card.style.padding = '14px';
     const dotCol = p.connected ? 'var(--green)' : 'var(--dim)';
     const stText = mpEsc(p.state || (p.connected ? 'connected' : 'down'));
-    const sv2Badge = /^stratum2\+tcp:\/\//i.test(String(p.url || ''))
+    const sv2Ok = mpSupportsSv2();
+    const sv2Badge = sv2Ok && /^stratum2\+tcp:\/\//i.test(String(p.url || ''))
       ? ' <span class="badge" title="Stratum V2: encrypted and pool-authenticated">SV2 · encrypted</span>'
       : '';
+    const urlPh = sv2Ok
+      ? 'stratum+tcp://pool.example.com:3333 or stratum2+tcp://host:port/key'
+      : 'stratum+tcp://pool.example.com:3333';
     card.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px">' +
         '<div style="font-weight:700;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink)">Pool ' + (i + 1) +
@@ -3937,7 +3946,7 @@ function mpRender() {
         (mpPools.length > 1 ? '<button type="button" class="btn" data-rm="1" style="flex:0 0 auto;width:auto;padding:4px 10px;font-size:10px;letter-spacing:.08em;line-height:1.2;border-color:var(--mag);color:var(--mag)">Remove</button>' : '') +
       '</div>' +
       '<div class="prow"><label>Pool Preset <small>(auto-fills Stratum URL)</small></label><select data-preset="1" style="width:100%">' + mpPresetOptions(p.url) + '</select></div>' +
-      '<div class="prow"><label>Pool URL</label><input type="text" data-k="url" value="' + mpEsc(p.url) + '" placeholder="stratum+tcp://pool.example.com:3333 or stratum2+tcp://host:port/key" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+      '<div class="prow"><label>Pool URL</label><input type="text" data-k="url" value="' + mpEsc(p.url) + '" placeholder="' + urlPh + '" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
       '<div class="prow"><label>Worker <small>(usually address.workername)</small></label><input type="text" data-k="user" value="' + mpEsc(p.user) + '" placeholder="bc1q....worker1" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
       '<div class="prow"><label>Password <small>(blank keeps current; most pools ignore it)</small></label><input type="password" data-k="password" placeholder="' + (p.password_set ? 'unchanged (set)' : 'unchanged') + '" autocomplete="new-password"></div>' +
       '<div class="prow"><label>Weight <small>(0% = failover backup · slider, wheel, or type %)</small></label><div style="display:flex;align-items:center;gap:8px"><input type="range" class="mp-weight-range" min="0" max="100" step="1" value="' + p.weight + '" style="flex:1"><input type="number" inputmode="numeric" pattern="[0-9]*" class="mp-weight-num" min="0" max="100" step="1" value="' + p.weight + '" style="width:62px;text-align:right;font-weight:700;color:var(--cyan);padding:4px 6px"><span style="font-weight:700;color:var(--dim)">%</span></div></div>' +
