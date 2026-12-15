@@ -32,6 +32,65 @@ if [ ! -f /tmp/fb_page ] || [ "$(cat /tmp/fb_page 2>/dev/null)" = "wifi-setup" ]
     echo "ixlogo" > /tmp/fb_page
 fi
 
+get_raw_iface_ip() {
+    ip=$(ifconfig "$1" 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | cut -d' ' -f1)
+    if [ "$ip" = "0.0.0.0" ]; then
+        ip=""
+    fi
+    printf '%s' "$ip"
+}
+
+eth0_has_carrier() {
+    [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = "1" ]
+}
+
+get_iface_ip() {
+    if [ "$1" = "eth0" ] && ! eth0_has_carrier; then
+        return 0
+    fi
+    get_raw_iface_ip "$1"
+}
+
+get_active_ip() {
+    ip=$(get_iface_ip eth0)
+    if [ -n "$ip" ]; then
+        printf '%s' "$ip"
+        return 0
+    fi
+    get_iface_ip wlan0
+}
+
+ensure_eth0_dhcp() {
+    if [ ! -d /sys/class/net/eth0 ]; then
+        return 0
+    fi
+    ifconfig eth0 up 2>/dev/null || true
+    raw_eth_ip=$(get_raw_iface_ip eth0)
+    if eth0_has_carrier; then
+        if [ -z "$raw_eth_ip" ]; then
+            if [ -f /var/run/udhcpc.eth0.pid ]; then
+                pid=$(cat /var/run/udhcpc.eth0.pid 2>/dev/null)
+                if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                    return 0
+                fi
+            fi
+            udhcpc -i eth0 -b -p /var/run/udhcpc.eth0.pid >/dev/null 2>&1 &
+        fi
+    else
+        # Link down / cable unplugged: release stale DHCP lease & eth0 route so wlan0 takes over.
+        if [ -f /var/run/udhcpc.eth0.pid ]; then
+            pid=$(cat /var/run/udhcpc.eth0.pid 2>/dev/null)
+            if [ -n "$pid" ]; then
+                kill "$pid" 2>/dev/null || true
+            fi
+            rm -f /var/run/udhcpc.eth0.pid
+        fi
+        if [ -n "$raw_eth_ip" ]; then
+            ifconfig eth0 0.0.0.0 2>/dev/null || true
+        fi
+    fi
+}
+
 # [1] Start UI & Front Panel buttons IMMEDIATELY so the display illuminates
 # and accepts user input without waiting for network/DHCP.
 (
@@ -54,6 +113,10 @@ fi
 # Binary exits cleanly after 60s idle once wlan0 already has an IP address.
 (
     while true; do
+        if [ ! -d /sys/class/bluetooth/hci0 ]; then
+            sleep 15
+            continue
+        fi
         hciconfig hci0 down 2>/dev/null
         /data/ble_setup > /tmp/ble_setup.log 2>&1
         sleep 3
@@ -69,12 +132,13 @@ fi
 ) &
 
 # [4] Core 0 Miner daemon:
-# Gated on wlan0 acquiring an IP address and rtos_core IPC readiness.
+# Gated on eth0 or wlan0 acquiring an IP address and rtos_core IPC readiness.
 # Does not block UI, button, or BLE provisioning.
 (
-    # Wait for wlan0 IP address before starting miner daemon
+    # Wait for eth0 or wlan0 IP address before starting miner daemon
     while true; do
-        ip=$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | cut -d' ' -f1)
+        ensure_eth0_dhcp
+        ip=$(get_active_ip)
         if [ -n "$ip" ]; then
             if [ "$(cat /tmp/fb_page 2>/dev/null)" = "wifi-setup" ]; then
                 echo "nano3s" > /tmp/fb_page
@@ -138,11 +202,13 @@ fi
         fi
 
         # Check provisioning state and network connectivity
+        ensure_eth0_dhcp
+        eth_ip=$(get_iface_ip eth0)
         has_ssid=$(grep -E '^[[:space:]]*ssid=' /data/userconfig/wpa_supplicant.conf 2>/dev/null)
-        wlan_ip=$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | cut -d' ' -f1)
+        wlan_ip=$(get_iface_ip wlan0)
 
-        # Only evaluate IPC stall if provisioned and on the network
-        if [ -n "$has_ssid" ] && [ -n "$wlan_ip" ]; then
+        # Only evaluate IPC stall if on eth0 or provisioned and on wlan0
+        if [ -n "$eth_ip" ] || { [ -n "$has_ssid" ] && [ -n "$wlan_ip" ]; }; then
             if tail -n 10 /data/mujina-minerd.log 2>/dev/null | grep -q "connecting to rtos_core (blocking)"; then
                 ipc_blocked_counter=$((ipc_blocked_counter + 5))
                 if [ $ipc_blocked_counter -ge 120 ]; then

@@ -312,24 +312,33 @@ fn main() {
     // effect more simply by never starting it in the first place once
     // already connected, rechecked every 60s via the sleep+exit below.
     let force_advertise = std::env::var("BLE_SETUP_FORCE_ADVERTISE").as_deref() == Ok("1");
-    if !force_advertise && ifconfig_wlan0_ip().is_none() && has_configured_wifi() {
-        eprintln!("step: wpa_supplicant.conf exists; waiting up to 15s for wlan0 IP before BLE setup");
+    if !force_advertise
+        && active_network_ip().is_none()
+        && (has_configured_wifi() || has_eth0_device())
+    {
+        eprintln!("step: network configured/present; waiting up to 15s for eth0/wlan0 IP before BLE setup");
         for _ in 0..15 {
             std::thread::sleep(std::time::Duration::from_secs(1));
-            if ifconfig_wlan0_ip().is_some() {
+            if active_network_ip().is_some() {
                 break;
             }
         }
     }
-    if let Some(ip) = ifconfig_wlan0_ip() {
+    if let Some((iface, ip)) = active_network_ip() {
         if !force_advertise {
             restore_display_page_if_wifi_setup();
-            eprintln!("step: wlan0 connected (ip={ip}), not advertising; idling before recheck");
+            eprintln!("step: {iface} connected (ip={ip}), not advertising; idling before recheck");
             std::thread::sleep(std::time::Duration::from_secs(60));
             return;
         } else {
-            eprintln!("step: wlan0 connected (ip={ip}) but BLE_SETUP_FORCE_ADVERTISE=1; continuing BLE advertising");
+            eprintln!("step: {iface} connected (ip={ip}) but BLE_SETUP_FORCE_ADVERTISE=1; continuing BLE advertising");
         }
+    }
+
+    if !has_hci0_device() {
+        eprintln!("step: no hci0 bluetooth adapter present; idling 30s");
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        return;
     }
 
     let fd = open_hci_user_channel(HCI_DEV_ID).unwrap_or_else(|e| {
@@ -1003,19 +1012,53 @@ fn poll_connection_result(state: &Arc<Mutex<GattState>>, ssid: &str, auth: i32) 
     write_wifi_status("failed", "");
 }
 
-/// Parses `ifconfig wlan0`'s `inet addr:X.X.X.X` line. No `ip` binary on
+/// Parses `ifconfig <iface>`'s `inet addr:X.X.X.X` line. No `ip` binary on
 /// this device's busybox, only the legacy `ifconfig`/`net-tools` output
 /// format.
-fn ifconfig_wlan0_ip() -> Option<String> {
-    let out = std::process::Command::new("ifconfig").arg("wlan0").output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
+fn parse_ifconfig_ipv4(text: &str) -> Option<String> {
     for line in text.lines() {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("inet addr:") {
-            return rest.split_whitespace().next().map(|s| s.to_string());
+            let ip = rest.split_whitespace().next()?;
+            if !ip.is_empty() && ip != "0.0.0.0" {
+                return Some(ip.to_string());
+            }
         }
     }
     None
+}
+
+fn ifconfig_ip(iface: &str) -> Option<String> {
+    let out = std::process::Command::new("ifconfig").arg(iface).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    parse_ifconfig_ipv4(&text)
+}
+
+fn ifconfig_wlan0_ip() -> Option<String> {
+    ifconfig_ip("wlan0")
+}
+
+fn eth0_has_carrier() -> bool {
+    std::fs::read_to_string("/sys/class/net/eth0/carrier")
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false)
+}
+
+fn active_network_ip() -> Option<(&'static str, String)> {
+    if eth0_has_carrier() {
+        if let Some(ip) = ifconfig_ip("eth0") {
+            return Some(("eth0", ip));
+        }
+    }
+    ifconfig_ip("wlan0").map(|ip| ("wlan0", ip))
+}
+
+fn has_eth0_device() -> bool {
+    std::path::Path::new("/sys/class/net/eth0").exists()
+}
+
+fn has_hci0_device() -> bool {
+    std::path::Path::new("/sys/class/bluetooth/hci0").exists()
 }
 
 // ---------------------------------------------------------------------------
@@ -1047,11 +1090,11 @@ fn event_loop(fd: i32, device_name: &str) {
         run_wifi_scan(&scan_state);
         loop {
             std::thread::sleep(std::time::Duration::from_secs(20));
-            if let Some(ip) = ifconfig_wlan0_ip() {
+            if let Some((iface, ip)) = active_network_ip() {
                 if !force_adv {
                     write_wifi_status("connected", &ip);
                     restore_display_page_if_wifi_setup();
-                    eprintln!("step: wlan0 acquired IP ({ip}), exiting BLE setup advertiser");
+                    eprintln!("step: {iface} acquired IP ({ip}), exiting BLE setup advertiser");
                     std::process::exit(0);
                 }
             } else {
@@ -1225,5 +1268,25 @@ wlan0     Scan completed :
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "plasma");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_parse_ifconfig_ipv4() {
+        let eth0_out = "\
+eth0      Link encap:Ethernet  HWaddr 00:E0:4C:68:40:F1
+          inet addr:192.168.4.85  Bcast:192.168.4.255  Mask:255.255.255.0
+          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1\n";
+        assert_eq!(parse_ifconfig_ipv4(eth0_out).as_deref(), Some("192.168.4.85"));
+
+        let wlan0_out = "\
+wlan0     Link encap:Ethernet  HWaddr 12:34:56:78:9A:BC
+          inet addr:10.0.0.42  Bcast:10.0.0.255  Mask:255.255.255.0\n";
+        assert_eq!(parse_ifconfig_ipv4(wlan0_out).as_deref(), Some("10.0.0.42"));
+
+        let no_ip = "eth0      Link encap:Ethernet  HWaddr 00:E0:4C:68:40:F1\n          UP BROADCAST MULTICAST\n";
+        assert_eq!(parse_ifconfig_ipv4(no_ip), None);
+
+        let zero_ip = "eth0      Link encap:Ethernet\n          inet addr:0.0.0.0  Mask:255.255.255.0\n";
+        assert_eq!(parse_ifconfig_ipv4(zero_ip), None);
     }
 }

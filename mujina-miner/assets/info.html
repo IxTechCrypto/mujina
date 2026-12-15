@@ -343,6 +343,9 @@ function $(id) { return document.getElementById(id); }
 function n(v, d) { return (v === null || v === undefined) ? (d ?? '—') : v; }
 function f1(v) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(1); }
 function f2(v) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(2); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+let SYS_NET = null;
+let tickCount = 0;
 
 function domainBar(cnt, total) {
   const colors = ['#4a6a86', '#00f0ff', '#b967ff', '#ffb000'];
@@ -373,6 +376,22 @@ function render(d) {
   html += stat('Chain State', d.paused ? 'PAUSED' : 'MINING', '', d.paused ? 'amber' : 'green');
   html += stat('IPC', d.ipc_connected ? 'CONNECTED' : 'DOWN', '', d.ipc_connected ? 'green' : 'red');
   html += '</div>';
+
+  if (SYS_NET) {
+    const isEth = SYS_NET.type === 'ethernet';
+    const connLabel = isEth ? 'WIRED ETHERNET' : (SYS_NET.type === 'wifi' ? 'WI-FI' : '—');
+    const connCls = isEth ? 'green' : (SYS_NET.type === 'wifi' ? 'cyan' : '');
+    const linkVal = isEth
+      ? (SYS_NET.link_mbps >= 1000 ? '1 Gbps' : (SYS_NET.link_mbps ? `${SYS_NET.link_mbps} Mbps` : 'Wired'))
+      : (SYS_NET.rssi_dbm != null ? `${SYS_NET.rssi_dbm} dBm` : '—');
+    html += '<div class="sec">Network</div>';
+    html += '<div class="grid">';
+    html += stat('Connection', connLabel, '', connCls);
+    html += stat('Interface', SYS_NET.interface ? esc(SYS_NET.interface) : '—', '', '');
+    html += stat('IP Address', SYS_NET.ip ? esc(SYS_NET.ip) : '—', '', '');
+    html += stat('Link / Signal', linkVal, '', '');
+    html += '</div>';
+  }
 
   html += '<div class="sec">Commanded PLL / Voltage</div>';
   html += '<div class="grid">';
@@ -441,6 +460,16 @@ function stat(label, val, unit, cls) {
 }
 
 async function tick() {
+  if (tickCount % 5 === 0) {
+    try {
+      const sr = await fetch('/api/v0/system');
+      if (sr.ok) {
+        const sys = await sr.json();
+        SYS_NET = sys.network || null;
+      }
+    } catch (_) {}
+  }
+  tickCount++;
   try {
     const r = await fetch('/nano3s-detail');
     if (r.status === 503) {

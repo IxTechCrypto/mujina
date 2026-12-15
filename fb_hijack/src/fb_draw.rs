@@ -298,13 +298,29 @@ fn render_chip_temps(temps: &[i32]) {
     scr.flush();
 }
 
-fn wlan_ip() -> Option<String> {
-    let output = std::process::Command::new("ifconfig").arg("wlan0").output().ok()?;
+fn eth0_has_carrier() -> bool {
+    std::fs::read_to_string("/sys/class/net/eth0/carrier")
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false)
+}
+
+fn iface_ip(iface: &str) -> Option<String> {
+    if iface == "eth0" && !eth0_has_carrier() {
+        return None;
+    }
+    let output = std::process::Command::new("ifconfig").arg(iface).output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let start = text.find("inet addr:")? + "inet addr:".len();
     let end = text[start..].find(|c: char| c.is_whitespace())? + start;
     let ip = text[start..end].trim();
-    if ip.is_empty() { None } else { Some(ip.to_owned()) }
+    if ip.is_empty() || ip == "0.0.0.0" { None } else { Some(ip.to_owned()) }
+}
+
+fn active_net_ip() -> Option<(&'static str, String)> {
+    if let Some(ip) = iface_ip("eth0") {
+        return Some(("eth0", ip));
+    }
+    iface_ip("wlan0").map(|ip| ("wlan0", ip))
 }
 
 fn render_ip() {
@@ -312,13 +328,19 @@ fn render_ip() {
     let bg = parse_color("001510");
     scr.clear(bg);
     scr.draw_text_centered(48, 2, parse_color("39d353"), bg, "NETWORK");
-    match wlan_ip() {
-        Some(ip) => {
-            scr.draw_text_centered(90, 1, parse_color("7fbcff"), bg, "IP ADDRESS");
+    match active_net_ip() {
+        Some((iface, ip)) => {
+            let label = if iface == "eth0" { "ETH0 ADDRESS" } else { "WLAN0 ADDRESS" };
+            scr.draw_text_centered(90, 1, parse_color("7fbcff"), bg, label);
             scr.draw_text_centered(112, 2, parse_color("ffffff"), bg, &ip);
         }
         None => {
-            scr.draw_text_centered(104, 2, parse_color("ff5555"), bg, "NO WIFI");
+            let msg = if std::path::Path::new("/sys/class/net/eth0").exists() {
+                "NO LINK"
+            } else {
+                "NO WIFI"
+            };
+            scr.draw_text_centered(104, 2, parse_color("ff5555"), bg, msg);
         }
     }
     scr.flush();

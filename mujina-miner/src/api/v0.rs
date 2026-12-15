@@ -839,6 +839,7 @@ async fn get_system(State(state): State<SharedState>) -> Json<serde_json::Value>
         let contract_w = override_w.or(detected_w);
         let ceiling = Some(effective_w);
         let chips = crate::board::nano3s::get_detail_snapshot().map(|d| d.chips.len() as u32).filter(|n| *n > 0).unwrap_or(super::system::NANO3S_CHIPS);
+        let network = tokio::task::spawn_blocking(super::system::detect_active_network).await.ok().flatten();
         SystemInfo {
             mode: "embedded",
             platform: "nano3s-k230".into(),
@@ -852,6 +853,7 @@ async fn get_system(State(state): State<SharedState>) -> Json<serde_json::Value>
             shared_rail: true,
             ceiling_w: ceiling,
             psu_contract_w: contract_w,
+            network,
             boards: names
                 .into_iter()
                 .map(|(name, model)| SystemBoard {
@@ -877,6 +879,7 @@ async fn get_system(State(state): State<SharedState>) -> Json<serde_json::Value>
         shared_rail: false,
         ceiling_w: None,
         psu_contract_w: None,
+        network: None,
         boards: names
             .into_iter()
             .map(|(name, model)| SystemBoard { name, model: Some(model), chips: 0, caps: BoardCaps::generic() })

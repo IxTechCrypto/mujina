@@ -273,8 +273,22 @@ static ui_theme_t read_ui_theme(void) {
 
 /* ── Network lookups ──────────────────────────────────────────────────── */
 
-static int wlan_ip(char *out, size_t out_size) {
-    FILE *p = popen("ifconfig wlan0 2>/dev/null", "r");
+static int iface_has_carrier(const char *iface) {
+    char path[96];
+    snprintf(path, sizeof(path), "/sys/class/net/%s/carrier", iface);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int carrier = 0;
+    int ok = (fscanf(f, "%d", &carrier) == 1 && carrier == 1);
+    fclose(f);
+    return ok;
+}
+
+static int iface_ip(const char *iface, char *out, size_t out_size) {
+    if (strcmp(iface, "eth0") == 0 && !iface_has_carrier(iface)) return 0;
+    char cmd[64];
+    snprintf(cmd, sizeof(cmd), "ifconfig %s 2>/dev/null", iface);
+    FILE *p = popen(cmd, "r");
     if (!p) return 0;
     char buf[2048];
     size_t n = fread(buf, 1, sizeof(buf) - 1, p);
@@ -293,7 +307,37 @@ static int wlan_ip(char *out, size_t out_size) {
     if (len == 0 || len >= out_size) return 0;
     memcpy(out, start, len);
     out[len] = '\0';
+    if (strcmp(out, "0.0.0.0") == 0) {
+        out[0] = '\0';
+        return 0;
+    }
     return 1;
+}
+
+static int active_net_ip(char *out, size_t out_size, int *out_is_eth) {
+    if (iface_ip("eth0", out, out_size)) {
+        if (out_is_eth) *out_is_eth = 1;
+        return 1;
+    }
+    if (iface_ip("wlan0", out, out_size)) {
+        if (out_is_eth) *out_is_eth = 0;
+        return 1;
+    }
+    if (out_is_eth) *out_is_eth = 0;
+    return 0;
+}
+
+static int eth_link_speed_mbps(const char *iface) {
+    char path[96];
+    snprintf(path, sizeof(path), "/sys/class/net/%s/speed", iface);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    int spd = -1;
+    if (fscanf(f, "%d", &spd) != 1 || spd <= 0) {
+        spd = -1;
+    }
+    fclose(f);
+    return spd;
 }
 
 static int wlan_rssi_dbm(int *out_dbm) {
@@ -1133,14 +1177,17 @@ static void refresh_tuner_themed(ui_theme_t theme) {
 
 static void refresh_ip_themed(ui_theme_t theme) {
     char ip[32] = "";
-    int online = wlan_ip(ip, sizeof(ip));
+    int is_eth = 0;
+    int online = active_net_ip(ip, sizeof(ip), &is_eth);
+    int has_eth_dev = (access("/sys/class/net/eth0", F_OK) == 0);
     int rssi = -48;
-    int have_rssi = wlan_rssi_dbm(&rssi);
+    int have_rssi = (online && !is_eth) ? wlan_rssi_dbm(&rssi) : 0;
 
-    /* Map RSSI [-90..-30 dBm] to 1..6 signal segments */
+    /* Map RSSI [-90..-30 dBm] to 1..6 signal segments (wired = full 6) */
     int sig_segs = 0;
     if (online) {
-        if (!have_rssi) sig_segs = 5;
+        if (is_eth) sig_segs = 6;
+        else if (!have_rssi) sig_segs = 5;
         else if (rssi >= -50) sig_segs = 6;
         else if (rssi >= -60) sig_segs = 5;
         else if (rssi >= -70) sig_segs = 4;
@@ -1149,9 +1196,18 @@ static void refresh_ip_themed(ui_theme_t theme) {
     }
 
     char rssi_buf[24], url_buf[48];
-    if (online && have_rssi) snprintf(rssi_buf, sizeof(rssi_buf), "%d dBm", rssi);
-    else if (online) snprintf(rssi_buf, sizeof(rssi_buf), "GOOD");
-    else snprintf(rssi_buf, sizeof(rssi_buf), "-- dBm");
+    if (online && is_eth) {
+        int spd = eth_link_speed_mbps("eth0");
+        if (spd >= 1000) snprintf(rssi_buf, sizeof(rssi_buf), "1 Gbps");
+        else if (spd > 0) snprintf(rssi_buf, sizeof(rssi_buf), "%dMb", spd);
+        else snprintf(rssi_buf, sizeof(rssi_buf), "WIRED");
+    } else if (online && have_rssi) {
+        snprintf(rssi_buf, sizeof(rssi_buf), "%d dBm", rssi);
+    } else if (online) {
+        snprintf(rssi_buf, sizeof(rssi_buf), "GOOD");
+    } else {
+        snprintf(rssi_buf, sizeof(rssi_buf), has_eth_dev ? "NO LINK" : "-- dBm");
+    }
     if (online) snprintf(url_buf, sizeof(url_buf), "http://%s", ip);
 
     if (theme == THEME_MINIMAL) {
@@ -1161,9 +1217,10 @@ static void refresh_ip_themed(ui_theme_t theme) {
         ui_draw_smooth_arc(107.0f, 305.0f, online ? 110.0f : 22.0f, 6.5f, COL_MIN_ROYAL, COL_MIN_SKY, 255);
 
         ui_fill_circle(71.0f, 65.5f, 2.8f, online ? COL_MIN_MINT : COL_MIN_HOT, 255);
-        draw_text_xy(&font_segoe_8, 79, 59, online ? "wlan0 \xe2\x80\xa2 Connected" : "wlan0 \xe2\x80\xa2 No WiFi", COL_MIN_INK);
+        const char *min_badge = online ? (is_eth ? "eth0 \xe2\x80\xa2 Wired" : "wlan0 \xe2\x80\xa2 Connected") : (has_eth_dev ? "eth0 \xe2\x80\xa2 No Link" : "wlan0 \xe2\x80\xa2 No WiFi");
+        draw_text_xy(&font_segoe_8, 79, 59, min_badge, COL_MIN_INK);
 
-        const char *ip_txt = online ? ip : "NO WIFI";
+        const char *ip_txt = online ? ip : (has_eth_dev ? "NO LINK" : "NO WIFI");
         const ui_font_t *ipf = fit_font_or_fallback(&font_bahn_22, &font_bahn_13, 146, ip_txt);
         draw_text_centered(ipf, 120, 97, ip_txt, online ? COL_MIN_ROYAL : COL_MIN_HOT);
 
@@ -1177,16 +1234,17 @@ static void refresh_ip_themed(ui_theme_t theme) {
         ui_draw_radial_ticks(14, 315.0f, 90.0f, 106.0f, 103.0f, 111.0f, 3, online ? 14 : 2, COL_WHITE, COL_PARA_RED, -1, COL_PARA_DARK, 1.1f, 0.6f);
 
         ui_fill_rect(56, 57, 128, 15, online ? COL_WHITE : COL_PARA_RED);
-        draw_text_centered(&font_courier_8, 120, 60, online ? "[ WLAN0 : BOUND ]" : "[ NO WIFI LINK ]", COL_BLACK);
+        const char *para_badge = online ? (is_eth ? "[ ETH0 : WIRED ]" : "[ WLAN0 : BOUND ]") : (has_eth_dev ? "[ NO ETH LINK ]" : "[ NO WIFI LINK ]");
+        draw_text_centered(&font_courier_8, 120, 60, para_badge, COL_BLACK);
 
         const char *ip_txt = online ? ip : "DISCONNECTED";
         const ui_font_t *ipf = fit_font_or_fallback(&font_courier_20, &font_courier_13, 148, ip_txt);
         draw_text_centered(ipf, 120, 98, ip_txt, online ? COL_WHITE : COL_PARA_RED);
 
-        if (online && have_rssi) snprintf(rssi_buf, sizeof(rssi_buf), "%ddBm", rssi);
+        if (online && !is_eth && have_rssi) snprintf(rssi_buf, sizeof(rssi_buf), "%ddBm", rssi);
         draw_text_centered(&font_courier_13, 84, 155, rssi_buf, COL_WHITE);
         draw_text_centered(&font_courier_13, 156, 155, "PORT 80", COL_WHITE);
-        if (online) snprintf(url_buf, sizeof(url_buf), "> http://%s", ip); else snprintf(url_buf, sizeof(url_buf), "> STA_RETRY...");
+        if (online) snprintf(url_buf, sizeof(url_buf), "> http://%s", ip); else snprintf(url_buf, sizeof(url_buf), has_eth_dev ? "> DHCP_WAIT..." : "> STA_RETRY...");
         draw_text_centered(&font_courier_8, 120, 184, url_buf, COL_WHITE);
     } else if (theme == THEME_DUNE) {
         draw_dune_bg();
@@ -1203,7 +1261,8 @@ static void refresh_ip_themed(ui_theme_t theme) {
         uint16_t st_col = online ? COL_DUNE_IBAD : COL_DUNE_HOT;
         ui_draw_chamfer_pill(59, 57, 122, 16, COL_DUNE_CARD, COL_DUNE_SPICE);
         ui_fill_circle(68.0f, 65.0f, 2.6f, st_col, 255);
-        draw_text_xy(&font_space_8, 75, 60, online ? "WLAN0 // ONLINE" : "NO WIFI LINK", st_col);
+        const char *dune_badge = online ? (is_eth ? "ETH0 // WIRED" : "WLAN0 // ONLINE") : (has_eth_dev ? "NO ETH LINK" : "NO WIFI LINK");
+        draw_text_xy(&font_space_8, 75, 60, dune_badge, st_col);
 
         const char *ip_txt = online ? ip : "DISCONNECTED";
         const ui_font_t *ipf = fit_font_or_fallback(&font_dune_18, &font_dune_15, 174, ip_txt);
@@ -1211,7 +1270,7 @@ static void refresh_ip_themed(ui_theme_t theme) {
 
         draw_text_centered(&font_orbitron_12, 84, 155, rssi_buf, online ? COL_DUNE_IBAD : COL_DUNE_DIM);
         draw_text_centered(&font_orbitron_12, 156, 155, "HTTP :80", COL_DUNE_SOLAR);
-        draw_text_centered(&font_space_8, 120, 184, online ? url_buf : "STA MODE RETRY", COL_DUNE_DIM);
+        draw_text_centered(&font_space_8, 120, 184, online ? url_buf : (has_eth_dev ? "WAITING FOR DHCP" : "STA MODE RETRY"), COL_DUNE_DIM);
     } else {
         /* THEME_CYBERPUNK */
         memcpy(ui_fb, bg_ip_cyber, sizeof(ui_fb));
@@ -1228,7 +1287,8 @@ static void refresh_ip_themed(ui_theme_t theme) {
         uint16_t st_col = online ? COL_CYBER_GREEN : COL_HOT_RED;
         ui_draw_chamfer_pill(59, 57, 122, 16, online ? COL_CYBER_PILL : COL_CYBER_WARN, st_col);
         ui_fill_circle(68.0f, 65.0f, 2.6f, st_col, 255);
-        draw_text_xy(&font_space_8, 75, 60, online ? "WLAN0 // ONLINE" : "NO WIFI LINK", st_col);
+        const char *cyber_badge = online ? (is_eth ? "ETH0 // WIRED" : "WLAN0 // ONLINE") : (has_eth_dev ? "NO ETH LINK" : "NO WIFI LINK");
+        draw_text_xy(&font_space_8, 75, 60, cyber_badge, st_col);
 
         const char *ip_txt = online ? ip : "DISCONNECTED";
         const ui_font_t *ipf = fit_font_or_fallback(&font_orbitron_19, &font_orbitron_12, 146, ip_txt);
@@ -1236,7 +1296,7 @@ static void refresh_ip_themed(ui_theme_t theme) {
 
         draw_text_centered(&font_orbitron_12, 84, 155, rssi_buf, online ? COL_CYBER_GREEN : COL_CYBER_DIM);
         draw_text_centered(&font_orbitron_12, 156, 155, "HTTP :80", COL_CYAN);
-        draw_text_centered(&font_space_8, 120, 184, online ? url_buf : "STA MODE RETRY", COL_CYBER_LIGHT);
+        draw_text_centered(&font_space_8, 120, 184, online ? url_buf : (has_eth_dev ? "WAITING FOR DHCP" : "STA MODE RETRY"), COL_CYBER_LIGHT);
     }
 
     blit_ui_fb(ui_fb);

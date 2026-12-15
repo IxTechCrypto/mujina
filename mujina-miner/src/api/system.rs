@@ -44,6 +44,15 @@ pub(crate) struct SystemBoard {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SystemNetwork {
+    pub interface: String,
+    pub kind: &'static str,
+    pub ip: String,
+    pub link_mbps: Option<u32>,
+    pub rssi_dbm: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SystemInfo {
     pub mode: &'static str,
     pub platform: String,
@@ -57,6 +66,7 @@ pub(crate) struct SystemInfo {
     pub shared_rail: bool,
     pub ceiling_w: Option<f64>,
     pub psu_contract_w: Option<f64>,
+    pub network: Option<SystemNetwork>,
     pub boards: Vec<SystemBoard>,
 }
 
@@ -73,6 +83,95 @@ pub(crate) fn build_sha() -> Option<String> {
 /// formula applied to the detected values.
 pub(crate) fn ceiling_if_known(psu_contract_w: Option<f64>, auto_tune_ceiling: f32) -> Option<f64> {
     psu_contract_w.filter(|w| w.is_finite()).map(|_| auto_tune_ceiling as f64)
+}
+
+/// Parses `ifconfig <iface>`'s `inet addr:X.X.X.X` line.
+#[cfg(any(test, feature = "nano3s"))]
+pub(crate) fn parse_ifconfig_ipv4(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("inet addr:") {
+            let ip = rest.split_whitespace().next()?;
+            if !ip.is_empty() && ip != "0.0.0.0" {
+                return Some(ip.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Parses `/proc/net/wireless` RSSI in dBm for `iface`.
+#[cfg(any(test, feature = "nano3s"))]
+pub(crate) fn parse_wireless_rssi_dbm(text: &str, iface: &str) -> Option<i32> {
+    let prefix = format!("{iface}:");
+    for line in text.lines() {
+        if let Some(idx) = line.find(&prefix) {
+            let rest = &line[idx + prefix.len()..];
+            let mut cols = rest.split_whitespace();
+            let _status = cols.next()?;
+            let _link = cols.next()?;
+            let level = cols.next()?;
+            if let Ok(v) = level.parse::<f32>() {
+                return Some(v.round() as i32);
+            }
+        }
+    }
+    None
+}
+
+/// Parses `/sys/class/net/<iface>/speed` (returns `None` for `-1` or non-positive values).
+#[cfg(any(test, feature = "nano3s"))]
+pub(crate) fn parse_sysfs_speed_mbps(text: &str) -> Option<u32> {
+    let v = text.trim().parse::<i32>().ok()?;
+    if v > 0 { Some(v as u32) } else { None }
+}
+
+/// Parses `/sys/class/net/<iface>/carrier` (returns `true` iff `"1"`).
+#[cfg(any(test, feature = "nano3s"))]
+pub(crate) fn parse_sysfs_carrier(text: &str) -> bool {
+    text.trim() == "1"
+}
+
+/// Detects the active network interface (`eth0` first when carrier == 1, then `wlan0`) on Linux.
+#[cfg(feature = "nano3s")]
+pub(crate) fn detect_active_network() -> Option<SystemNetwork> {
+    let eth0_carrier = std::fs::read_to_string("/sys/class/net/eth0/carrier")
+        .ok()
+        .map(|s| parse_sysfs_carrier(&s))
+        .unwrap_or(false);
+    if eth0_carrier {
+        if let Ok(out) = std::process::Command::new("ifconfig").arg("eth0").output() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(ip) = parse_ifconfig_ipv4(&text) {
+                let link_mbps = std::fs::read_to_string("/sys/class/net/eth0/speed")
+                    .ok()
+                    .and_then(|s| parse_sysfs_speed_mbps(&s));
+                return Some(SystemNetwork {
+                    interface: "eth0".into(),
+                    kind: "ethernet",
+                    ip,
+                    link_mbps,
+                    rssi_dbm: None,
+                });
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("ifconfig").arg("wlan0").output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Some(ip) = parse_ifconfig_ipv4(&text) {
+            let rssi_dbm = std::fs::read_to_string("/proc/net/wireless")
+                .ok()
+                .and_then(|s| parse_wireless_rssi_dbm(&s, "wlan0"));
+            return Some(SystemNetwork {
+                interface: "wlan0".into(),
+                kind: "wifi",
+                ip,
+                link_mbps: None,
+                rssi_dbm,
+            });
+        }
+    }
+    None
 }
 
 pub(crate) fn build_system(i: &SystemInfo) -> Value {
@@ -102,6 +201,13 @@ pub(crate) fn build_system(i: &SystemInfo) -> Value {
             "ceiling_w": i.ceiling_w,
             "psu_contract_w": i.psu_contract_w,
         },
+        "network": i.network.as_ref().map(|n| json!({
+            "interface": n.interface,
+            "type": n.kind,
+            "ip": n.ip,
+            "link_mbps": n.link_mbps,
+            "rssi_dbm": n.rssi_dbm,
+        })),
         "boards": i.boards.iter().map(|b| json!({
             "name": b.name,
             "model": b.model,
@@ -136,6 +242,7 @@ mod tests {
             shared_rail: true,
             ceiling_w: Some(112.0),
             psu_contract_w: Some(140.0),
+            network: None,
             boards: vec![SystemBoard {
                 name: "nano3s-0".into(),
                 model: Some("Avalon Nano 3S".into()),
@@ -190,5 +297,61 @@ mod tests {
         assert_eq!(ceiling_if_known(Some(140.0), 112.0), Some(112.0));
         assert_eq!(ceiling_if_known(None, 134.0), None);
         assert_eq!(ceiling_if_known(Some(f64::INFINITY), 134.0), None);
+    }
+
+    #[test]
+    fn network_serializes_ethernet_wifi_and_null() {
+        let mut i = nano();
+        assert!(build_system(&i)["network"].is_null());
+
+        i.network = Some(SystemNetwork {
+            interface: "eth0".into(),
+            kind: "ethernet",
+            ip: "192.168.4.85".into(),
+            link_mbps: Some(100),
+            rssi_dbm: None,
+        });
+        let v = build_system(&i);
+        assert_eq!(v["network"]["interface"], "eth0");
+        assert_eq!(v["network"]["type"], "ethernet");
+        assert_eq!(v["network"]["ip"], "192.168.4.85");
+        assert_eq!(v["network"]["link_mbps"], 100);
+        assert!(v["network"]["rssi_dbm"].is_null());
+
+        i.network = Some(SystemNetwork {
+            interface: "wlan0".into(),
+            kind: "wifi",
+            ip: "192.168.4.84".into(),
+            link_mbps: None,
+            rssi_dbm: Some(-52),
+        });
+        let v = build_system(&i);
+        assert_eq!(v["network"]["interface"], "wlan0");
+        assert_eq!(v["network"]["type"], "wifi");
+        assert_eq!(v["network"]["ip"], "192.168.4.84");
+        assert!(v["network"]["link_mbps"].is_null());
+        assert_eq!(v["network"]["rssi_dbm"], -52);
+    }
+
+    #[test]
+    fn network_parsers_handle_busybox_and_proc_formats() {
+        let ifc = "eth0      Link encap:Ethernet\n          inet addr:192.168.4.85  Bcast:192.168.4.255  Mask:255.255.255.0\n";
+        assert_eq!(parse_ifconfig_ipv4(ifc).as_deref(), Some("192.168.4.85"));
+        assert_eq!(parse_ifconfig_ipv4("inet addr:0.0.0.0\n"), None);
+
+        let wireless = "\
+Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE
+ face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22
+ wlan0: 0000   68.  -52.  -256        0      0      0      0      0        0\n";
+        assert_eq!(parse_wireless_rssi_dbm(wireless, "wlan0"), Some(-52));
+        assert_eq!(parse_wireless_rssi_dbm(wireless, "eth0"), None);
+
+        assert_eq!(parse_sysfs_speed_mbps("100\n"), Some(100));
+        assert_eq!(parse_sysfs_speed_mbps("-1\n"), None);
+        assert_eq!(parse_sysfs_speed_mbps("0\n"), None);
+
+        assert!(parse_sysfs_carrier("1\n"));
+        assert!(!parse_sysfs_carrier("0\n"));
+        assert!(!parse_sysfs_carrier(""));
     }
 }
