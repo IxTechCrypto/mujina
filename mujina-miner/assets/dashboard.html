@@ -2046,6 +2046,43 @@
     </div>
   </div>
 
+  <div class="modal menusheet" id="menu-firmware">
+    <div class="sheet">
+      <div class="sheet-hdr">
+        <h2>Firmware OTA</h2>
+        <button type="button" class="btn sheetclose" data-close="1">&#10005; Close</button>
+      </div>
+      <div class="subhead">Wireless ESP32-S3 OTA update with automatic rollback protection</div>
+
+      <div class="sec" style="margin-top:14px">Running Image</div>
+      <div class="card" style="max-width:560px">
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+          <div><div style="font-size:11px;color:var(--dim);text-transform:uppercase">Firmware</div><div id="fwCurrent" style="font-weight:700;color:var(--cyan);margin-top:2px">—</div></div>
+          <div><div style="font-size:11px;color:var(--dim);text-transform:uppercase">Active Slot</div><div id="fwSlot" style="font-weight:700;margin-top:2px">—</div></div>
+          <div><div style="font-size:11px;color:var(--dim);text-transform:uppercase">Max App Size</div><div id="fwMax" style="font-weight:700;margin-top:2px">—</div></div>
+        </div>
+      </div>
+
+      <div class="sec" style="margin-top:16px">Upload Firmware (.bin)</div>
+      <div class="card" style="max-width:560px">
+        <input type="file" id="fwFile" accept=".bin" style="width:100%;margin-bottom:8px">
+        <div id="fwFileInfo" style="font-size:12px;color:var(--dim);margin-bottom:10px">Select an ESP32-S3 NerdQX .bin image (raw app or unpadded merged).</div>
+        <div id="fwProgWrap" style="display:none;margin-bottom:10px">
+          <div style="height:8px;background:var(--line);border-radius:4px;overflow:hidden">
+            <div id="fwProgBar" style="height:100%;width:0%;background:var(--cyan);transition:width .15s"></div>
+          </div>
+          <div id="fwProgText" style="font-size:11px;color:var(--dim);margin-top:4px">0%</div>
+        </div>
+        <button type="button" class="btn pri" id="fwUploadBtn" disabled style="width:100%">Upload &amp; Flash OTA</button>
+        <div class="msg" id="fwMsg" style="margin-top:8px"></div>
+        <div style="margin-top:10px;font-size:11px;color:var(--dim);display:flex;gap:14px;flex-wrap:wrap">
+          <a href="https://github.com/IxTechCrypto/mujina/releases" target="_blank" rel="noopener" style="color:var(--cyan)">GitHub Releases</a>
+          <a href="https://flash.ixtech.xyz/" target="_blank" rel="noopener" style="color:var(--cyan)">ixOS Web Flasher (USB-C)</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="sec fleet-only">Fleet Overview<span class="sec-sub" id="fleetsub"></span></div>
   
   <!-- Fleet Board Summary Cards -->
@@ -2537,7 +2574,7 @@ function applySystem() {
     on.curve = any(c => c.fan_curve);
     on.pool = true;
     on.led = true;
-    on.firmware = !!(SYS.firmware && SYS.firmware.update === 'bundle');
+    on.firmware = !!(SYS.firmware && (SYS.firmware.update === 'bundle' || SYS.firmware.update === 'ota'));
     on.display = true;
     on.sound = boardFamily() === 'nano3s';
   }
@@ -4397,10 +4434,16 @@ function openMenu(key) {
     pollSoundStatus();
     if (!soundPollTimer) soundPollTimer = setInterval(pollSoundStatus, 1000);
   }
+  if (key === 'firmware') {
+    const fw = (SYS && SYS.firmware) || {};
+    $('fwCurrent').textContent = (fw.name || 'ixos-nerdqx') + ' ' + (fw.version || '');
+    $('fwSlot').textContent = fw.partition || '—';
+    $('fwMax').textContent = fw.max_bytes ? (fw.max_bytes / (1024 * 1024)).toFixed(1) + ' MiB' : '4.0 MiB';
+  }
 }
 function openFromHash() {
   const h = location.hash.replace(/^#/, '');
-  if (['power', 'tuning', 'fan', 'curve', 'pool', 'display'].includes(h) || (h === 'sound' && boardFamily() === 'nano3s')) {
+  if (['power', 'tuning', 'fan', 'curve', 'pool', 'display', 'firmware'].includes(h) || (h === 'sound' && boardFamily() === 'nano3s')) {
     openMenu(h === 'curve' ? 'fan' : h);
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
   }
@@ -4411,6 +4454,13 @@ document.querySelectorAll('.menubtn').forEach(b => b.addEventListener('click', (
   if (b.dataset.menu === 'dashboard') {
     e.preventDefault();
     closeMenus();
+    return;
+  }
+  if (b.dataset.menu === 'firmware') {
+    if (SYS && SYS.firmware && SYS.firmware.update === 'ota') {
+      e.preventDefault();
+      openMenu('firmware');
+    }
     return;
   }
   if (b.dataset.menu && document.getElementById('menu-' + b.dataset.menu)) {
@@ -4433,6 +4483,96 @@ $('curveApply').addEventListener('click', applyCurve);
 $('pauseBtn').addEventListener('click', togglePause);
 $('rebootBtn').addEventListener('click', rebootDevice);
 $('restartBtn').addEventListener('click', restartMiner);
+(function wireNerdqxOta() {
+  let validOtaFile = null;
+  const fwFile = $('fwFile'), fwInfo = $('fwFileInfo'), fwBtn = $('fwUploadBtn'), fwMsg = $('fwMsg');
+  const fwProgWrap = $('fwProgWrap'), fwProgBar = $('fwProgBar'), fwProgText = $('fwProgText');
+  if (!fwFile || !fwBtn) return;
+  fwFile.addEventListener('change', async () => {
+    validOtaFile = null;
+    fwBtn.disabled = true;
+    fwMsg.textContent = '';
+    const f = fwFile.files && fwFile.files[0];
+    if (!f) { fwInfo.textContent = 'Select an ESP32-S3 NerdQX .bin image.'; return; }
+    const maxBytes = (SYS && SYS.firmware && SYS.firmware.max_bytes) || (4 * 1024 * 1024);
+    const hdr = new Uint8Array(await f.slice(0, 0x10024).arrayBuffer());
+    const dv = new DataView(hdr.buffer, hdr.byteOffset, hdr.byteLength);
+    if (hdr.length >= 4 && hdr[0] === 0x7f && hdr[1] === 0x45 && hdr[2] === 0x4c && hdr[3] === 0x46) {
+      fwInfo.textContent = 'Rejected: raw ELF binary. Export a .bin image first.'; return;
+    }
+    if (hdr.length < 0x24 || hdr[0] !== 0xe9) {
+      fwInfo.textContent = 'Rejected: not an ESP32 firmware .bin (missing 0xE9 magic).'; return;
+    }
+    const chipId = dv.getUint16(12, true);
+    if (chipId !== 9) {
+      fwInfo.textContent = 'Rejected: wrong ESP chip family (expected ESP32-S3, got ' + chipId + ').'; return;
+    }
+    const isRawApp = dv.getUint32(0x20, true) === 0xabcd5432;
+    if (isRawApp) {
+      if (f.size > maxBytes) { fwInfo.textContent = 'Rejected: raw app exceeds ' + (maxBytes / 1048576).toFixed(1) + ' MiB slot.'; return; }
+      validOtaFile = f;
+      fwInfo.textContent = 'Ready (raw ESP32-S3 app, ' + (f.size / 1048576).toFixed(2) + ' MiB).';
+      fwBtn.disabled = false;
+      return;
+    }
+    if (hdr.length < 0x10024 || hdr[0x8000] !== 0xaa || hdr[0x8001] !== 0x50 || hdr[0x10000] !== 0xe9 || dv.getUint16(0x1000c, true) !== 9 || dv.getUint32(0x10020, true) !== 0xabcd5432) {
+      fwInfo.textContent = 'Rejected: invalid merged ESP32-S3 image.'; return;
+    }
+    const appSize = f.size - 0x10000;
+    if (appSize > maxBytes) { fwInfo.textContent = 'Rejected: merged app exceeds ' + (maxBytes / 1048576).toFixed(1) + ' MiB slot.'; return; }
+    validOtaFile = f;
+    fwInfo.textContent = 'Ready (merged ESP32-S3 image, app ' + (appSize / 1048576).toFixed(2) + ' MiB).';
+    fwBtn.disabled = false;
+  });
+  fwBtn.addEventListener('click', () => {
+    if (!validOtaFile) return;
+    fwBtn.disabled = true;
+    fwFile.disabled = true;
+    fwProgWrap.style.display = 'block';
+    fwProgBar.style.width = '0%';
+    fwProgText.textContent = 'Uploading... 0%';
+    fwMsg.textContent = '';
+    const ep = (SYS && SYS.firmware && SYS.firmware.endpoint) || '/api/v0/firmware/ota';
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', ep, true);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        const pct = Math.round((ev.loaded / ev.total) * 100);
+        fwProgBar.style.width = pct + '%';
+        fwProgText.textContent = pct < 100 ? ('Uploading... ' + pct + '%') : 'Verifying & finalizing flash...';
+      }
+    };
+    xhr.onload = () => {
+      let res = {};
+      try { res = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
+      if (xhr.status >= 200 && xhr.status < 300 && res.ok) {
+        fwProgBar.style.width = '100%';
+        fwProgText.textContent = 'Complete';
+        fwMsg.textContent = 'Flashed to ' + (res.next_partition || 'OTA') + ' — rebooting...';
+        let tries = 0;
+        const poll = setInterval(async () => {
+          tries++;
+          try {
+            const r = await fetch('/api/v0/health', { cache: 'no-store' });
+            if (r.ok) { clearInterval(poll); location.reload(); }
+          } catch (e) {}
+          if (tries >= 30) { clearInterval(poll); fwMsg.textContent = 'Rebooted — reload page if it does not refresh automatically.'; }
+        }, 2000);
+      } else {
+        fwMsg.textContent = 'OTA failed: ' + (res.error || ('HTTP ' + xhr.status));
+        fwBtn.disabled = false;
+        fwFile.disabled = false;
+      }
+    };
+    xhr.onerror = () => {
+      fwMsg.textContent = 'Network error during OTA upload.';
+      fwBtn.disabled = false;
+      fwFile.disabled = false;
+    };
+    xhr.send(validOtaFile);
+  });
+})();
 $('psuModeSelect').addEventListener('change', syncPsuMode);
 $('psuCustomInput').addEventListener('input', syncPsuExtremeWarning);
 $('psuApplyBtn').addEventListener('click', applyPsuProfile);
