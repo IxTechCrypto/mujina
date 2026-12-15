@@ -80,7 +80,7 @@ fn toggle_page() {
     let current = fs::read_to_string(PAGE_FILE).unwrap_or_else(|_| "ixlogo".to_owned());
     let theme = read_ui_theme();
     let next = match current.trim() {
-        "ixlogo" => "mujina-logo",
+        "ixlogo" => "nano3s",
         "mujina-logo" => "nano3s",
         "nano3s" => "nano3s-tuner",
         "nano3s-tuner" => "ip",
