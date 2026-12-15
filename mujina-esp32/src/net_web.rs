@@ -298,6 +298,10 @@ pub fn save_config_nvs(nvs: &EspDefaultNvsPartition, cfg: &DeviceConfig) -> Resu
     Ok(())
 }
 
+/// Schema version for persisted tuner memory; bump to invalidate stale pre-0x0C/HCN data.
+#[cfg(feature = "esp32s3")]
+const TUNER_MEMORY_VERSION: u16 = 2;
+
 /// Compact persisted Stage-1 & Stage-2 tuner memory in `"mujina"` NVS.
 #[cfg(feature = "esp32s3")]
 pub fn load_tuner_memory_nvs(
@@ -307,6 +311,11 @@ pub fn load_tuner_memory_nvs(
     let Ok(store) = EspNvs::<NvsDefault>::new(nvs.clone(), NVS_NAMESPACE, false) else {
         return (None, [0.0; 4]);
     };
+    if store.get_u16("tm_ver").ok().flatten() != Some(TUNER_MEMORY_VERSION) {
+        drop(store);
+        clear_tuner_memory_nvs(nvs);
+        return (None, [0.0; 4]);
+    }
     let mut offsets = [0.0f32; 4];
     for (i, off) in offsets.iter_mut().enumerate() {
         let key = format!("tm_off{i}");
@@ -356,6 +365,7 @@ pub fn save_tuner_memory_nvs(
     let Ok(mut store) = EspNvs::<NvsDefault>::new(nvs.clone(), NVS_NAMESPACE, true) else {
         return;
     };
+    let _ = store.set_u16("tm_ver", TUNER_MEMORY_VERSION);
     for (i, &off) in committed_offsets.iter().enumerate() {
         let steps = (off / crate::chip_tuner::PLL_STEP_MHZ).round().clamp(-12.0, 8.0) as i8;
         let _ = store.set_i8(&format!("tm_off{i}"), steps);
@@ -484,6 +494,7 @@ pub struct LiveTelemetry {
     pub pause_dirty: Option<bool>,
     pub shares_accepted: u64,
     pub shares_rejected: u64,
+    pub reject_reasons: Vec<(String, u64)>,
     pub best_diff: f64,
     pub pool_diff: f64,
     pub uptime_s: u64,
@@ -542,6 +553,7 @@ impl Default for LiveTelemetry {
             pause_dirty: None,
             shares_accepted: 0,
             shares_rejected: 0,
+            reject_reasons: Vec::new(),
             best_diff: 0.0,
             pool_diff: 512.0,
             uptime_s: 0,
@@ -2023,7 +2035,118 @@ pub fn source_slug(pool_url: &str) -> String {
     }
 }
 
-/// Format `GET /api/v0/pools` JSON conforming to canonical `PoolsResponse` (`hashrate_*` in H/s, `reject_reasons: []`).
+/// Fixed-size ring buffer deduplicating `(slot, version_bits, nonce)` shares before `mining.submit`.
+pub struct ShareDedupRing {
+    entries: [(u8, u16, u32); 64],
+    valid: [bool; 64],
+    cursor: usize,
+}
+
+impl Default for ShareDedupRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ShareDedupRing {
+    pub const fn new() -> Self {
+        Self {
+            entries: [(0, 0, 0); 64],
+            valid: [false; 64],
+            cursor: 0,
+        }
+    }
+
+    /// Returns `true` if `(slot, version_bits, nonce)` is new and records it; `false` if duplicate.
+    pub fn insert_if_new(&mut self, slot: u8, version_bits: u16, nonce: u32) -> bool {
+        let key = (slot, version_bits, nonce);
+        for i in 0..64 {
+            if self.valid[i] && self.entries[i] == key {
+                return false;
+            }
+        }
+        self.entries[self.cursor] = key;
+        self.valid[self.cursor] = true;
+        self.cursor = (self.cursor + 1) & 63;
+        true
+    }
+
+    pub fn clear_slot(&mut self, slot: u8) {
+        for i in 0..64 {
+            if self.valid[i] && self.entries[i].0 == slot {
+                self.valid[i] = false;
+            }
+        }
+    }
+
+    pub fn clear_all(&mut self) {
+        self.valid = [false; 64];
+        self.cursor = 0;
+    }
+}
+
+/// Extract a concise reject reason from a raw Stratum JSON-RPC error line.
+pub fn extract_reject_reason(raw_error: &str) -> String {
+    if let Some(err_slice) = extract_bracket_slice(raw_error, "\"error\"") {
+        let mut in_str = false;
+        let mut esc = false;
+        let mut cur = String::new();
+        for ch in err_slice.chars() {
+            if in_str {
+                if esc {
+                    cur.push(ch);
+                    esc = false;
+                } else if ch == '\\' {
+                    esc = true;
+                } else if ch == '"' {
+                    let trimmed = cur.trim();
+                    if !trimmed.is_empty() {
+                        return trimmed.chars().take(48).collect();
+                    }
+                    cur.clear();
+                    in_str = false;
+                } else {
+                    cur.push(ch);
+                }
+            } else if ch == '"' {
+                in_str = true;
+                cur.clear();
+            }
+        }
+    }
+    let fallback: String = raw_error.trim().chars().take(48).collect();
+    if fallback.is_empty() {
+        String::from("unknown")
+    } else {
+        fallback
+    }
+}
+
+/// Record a Stratum reject reason, capping at 8 distinct entries.
+pub fn record_reject_reason(reasons: &mut Vec<(String, u64)>, reason: &str) {
+    if let Some(entry) = reasons.iter_mut().find(|(r, _)| r == reason) {
+        entry.1 = entry.1.saturating_add(1);
+    } else if reasons.len() < 8 {
+        reasons.push((reason.to_owned(), 1));
+    }
+}
+
+fn format_reject_reasons_json(reasons: &[(String, u64)]) -> String {
+    if reasons.is_empty() {
+        return String::from("[]");
+    }
+    let mut out = String::from("[");
+    for (i, (reason, count)) in reasons.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{{\"reason\":\"{}\",\"count\":{count}}}", json_escape(reason));
+    }
+    out.push(']');
+    out
+}
+
+/// Format `GET /api/v0/pools` JSON conforming to canonical `PoolsResponse` (`hashrate_*` in H/s, `reject_reasons`).
 ///
 /// Stopgap: `hashrate_10m` and `hashrate_1h` currently report the live sliding-window chain rate
 /// (`ChainHashrateWindow`) because separate 10m/1h per-pool share-rate accumulators are not yet tracked on ESP32.
@@ -2035,10 +2158,11 @@ pub fn format_pools_json(t: &LiveTelemetry, password_set: bool) -> String {
         String::from("null")
     };
     let state = if t.pool_connected { "connected" } else { "connecting" };
+    let reasons_json = format_reject_reasons_json(&t.reject_reasons);
     format!(
         "{{\"pools\":[{{\"id\":1,\"url\":\"{}\",\"user\":\"{}\",\"password_set\":{password_set},\"weight\":100,\
          \"connected\":{},\"difficulty\":{diff_json},\"accepted\":{},\"rejected\":{},\
-         \"reject_reasons\":[],\"hashrate_10m\":{hr_hs},\"hashrate_1h\":{hr_hs},\
+         \"reject_reasons\":{reasons_json},\"hashrate_10m\":{hr_hs},\"hashrate_1h\":{hr_hs},\
          \"shares_low_diff\":0,\"state\":\"{state}\"}}]}}",
         json_escape(&t.pool_url),
         json_escape(&t.pool_user),
@@ -2529,13 +2653,14 @@ pub fn format_source_json(t: &LiveTelemetry) -> String {
     let hr_hs = ghs_to_hs(t.hashrate_ghs);
     format!(
         "{{\"name\":\"{}\",\"url\":\"{}\",\"difficulty\":{diff_json},\"connected\":{},\
-         \"weight\":100,\"accepted\":{},\"rejected\":{},\"reject_reasons\":[],\
+         \"weight\":100,\"accepted\":{},\"rejected\":{},\"reject_reasons\":{},\
          \"hashrate_10m\":{hr_hs},\"hashrate_1h\":{hr_hs},\"shares_low_diff\":0}}",
         json_escape(&slug),
         json_escape(url_trimmed),
         t.pool_connected,
         t.shares_accepted,
         t.shares_rejected,
+        format_reject_reasons_json(&t.reject_reasons),
     )
 }
 
@@ -3819,6 +3944,22 @@ mod tests {
         assert!(pools_pw.contains("\"hashrate_10m\":4633660000000"));
         assert!(pools_pw.contains("\"reject_reasons\":[]"));
         assert!(pools_pw.contains("\"difficulty\":4077"));
+
+        t.reject_reasons.push((String::from("Duplicate share"), 3));
+        let pools_rej = format_pools_json(&t, true);
+        assert!(pools_rej.contains("\"reject_reasons\":[{\"reason\":\"Duplicate share\",\"count\":3}]"));
+
+        let mut ring = ShareDedupRing::new();
+        assert!(ring.insert_if_new(1, 0x1234, 0xDEAD_BEEF));
+        assert!(!ring.insert_if_new(1, 0x1234, 0xDEAD_BEEF));
+        assert!(ring.insert_if_new(2, 0x1234, 0xDEAD_BEEF));
+        ring.clear_slot(1);
+        assert!(ring.insert_if_new(1, 0x1234, 0xDEAD_BEEF));
+        ring.clear_all();
+        assert!(ring.insert_if_new(1, 0x1234, 0xDEAD_BEEF));
+
+        let err_line = r#"{"id":42,"result":false,"error":[22,"Duplicate share",null]}"#;
+        assert_eq!(extract_reject_reason(err_line), "Duplicate share");
         let pools_nopw = format_pools_json(&t, false);
         assert!(pools_nopw.contains("\"password_set\":false"));
 

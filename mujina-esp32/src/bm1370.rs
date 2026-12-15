@@ -46,9 +46,6 @@ pub const REG_VERSION_ROLLING: u8 = 0xA4;
 pub const REG_INIT_CONTROL: u8 = 0xA8;
 pub const REG_ADC_CTRL1: u8 = 0xB9;
 
-/// NerdQX HashCountingNumber for 35 kHz VR clock (`round(196_608_000 / 35_000) == 0x15F1`).
-pub const REG_HASH_COUNTING_NERDQX: u32 = 0x0000_15F1;
-
 /// Decoded nonce hit returned by a BM1370 chip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NonceHit {
@@ -58,10 +55,54 @@ pub struct NonceHit {
     pub chip_index: u8,
 }
 
+/// BM1370 core count per chip (128 cores, 16 sub-cores each).
+pub const BM1370_CORES: u64 = 128;
+
+/// Hardware sweep overrun guard (crystal ticks) before wrapping into the next slice.
+pub const HCN_OVERRUN_GUARD_TICKS: u64 = 268;
+
+/// Assigned BM1370 bus address for `chip_idx` (`0..4` -> `0x00, 0x40, 0x80, 0xC0`).
+#[inline]
+pub const fn chip_addr_for_index(chip_idx: u8) -> u8 {
+    (chip_idx & 3).wrapping_mul(CHIP_ADDR_INTERVAL)
+}
+
+/// `REG_CHIP_NONCE_OFFSET (0x0C)` value partitioning the 32-bit nonce space into
+/// 4 disjoint quarters (`0x8000_0000`, `0x8000_4000`, `0x8000_8000`, `0x8000_C000`).
+#[inline]
+pub const fn chip_nonce_offset_reg(chip_idx: u8) -> u32 {
+    0x8000_0000 | (((chip_idx & 3) as u32) * 0x4000)
+}
+
+/// Compute `REG_HASH_COUNTING_NUMBER (0x10)` from a `REG_PLL0_PARAM` word and chip count,
+/// matching `ESP-Miner` / `REFERENCE.md`: `floor(slice * refdiv * postdiv1 * postdiv2 / (2 * fbdiv)) - 268`.
+pub const fn hcn_for_pll_reg(pll_reg: u32, num_chips: u8) -> u32 {
+    let fb_div = ((pll_reg >> 16) & 0xFF) as u64;
+    let ref_div = ((pll_reg >> 8) & 0x3F) as u64;
+    let post_div1 = (((pll_reg >> 4) & 0x07) + 1) as u64;
+    let post_div2 = ((pll_reg & 0x07) + 1) as u64;
+    if fb_div == 0 || ref_div == 0 {
+        return 0x1000;
+    }
+    let chips_up = (if num_chips == 0 { 1 } else { num_chips } as u64).next_power_of_two();
+    let slice = (1u64 << 32) / BM1370_CORES / chips_up;
+    let raw = (slice * ref_div * post_div1 * post_div2) / (2 * fb_div);
+    let guarded = raw.saturating_sub(HCN_OVERRUN_GUARD_TICKS);
+    if guarded < 0x1000 {
+        0x1000
+    } else {
+        guarded as u32
+    }
+}
+
 /// Map a 32-bit nonce to its owning chip index (`0..4`) in a 4-chip chain.
+///
+/// With `CHIP_NONCE_OFFSET = chip * 0x4000` seeding bits `24..9` of the big-endian
+/// counter (`nonce.swap_bytes()`, see `REFERENCE.md` §Nonce Response), bits `24..23`
+/// identify the chip quarter.
 #[inline]
 pub const fn chip_index_for_nonce(nonce: u32) -> u8 {
-    ((nonce as u64 * 4) >> 32) as u8
+    ((nonce.swap_bytes() >> 23) & 3) as u8
 }
 
 /// Sliding window duration (seconds) for per-chip and total hashrate estimation.
@@ -528,11 +569,11 @@ mod esp32s3_driver {
             self.write_all(&build_write_reg(true, 0, REG_MISC_CONTROL, 0xF000_C100))?;
             FreeRtos::delay_ms(10);
 
-            // Put chain inactive and assign addresses (interval 2: 0x00, 0x02, 0x04, 0x06).
+            // Put chain inactive and assign addresses (interval 0x40: 0x00, 0x40, 0x80, 0xC0).
             self.write_all(&build_chain_inactive())?;
             FreeRtos::delay_ms(5);
             for chip in 0..NUM_CHIPS {
-                self.write_all(&build_set_addr(chip * 2))?;
+                self.write_all(&build_set_addr(chip_addr_for_index(chip)))?;
                 FreeRtos::delay_ms(2);
             }
 
@@ -545,7 +586,7 @@ mod esp32s3_driver {
             // Per-chip core reset (0x0007_01F0 from Bitaxe/S21 Pro capture), misc reporting,
             // clock select/delay, and core array enable.
             for chip in 0..NUM_CHIPS {
-                let addr = chip * 2;
+                let addr = chip_addr_for_index(chip);
                 self.write_all(&build_write_reg(false, addr, REG_INIT_CONTROL, 0x0007_01F0))?;
                 self.write_all(&build_write_reg(false, addr, REG_MISC_CONTROL, 0xF000_C100))?;
                 self.write_all(&build_write_reg(false, addr, REG_CORE_REG_CTRL, 0x8000_8B00))?;
@@ -586,12 +627,22 @@ mod esp32s3_driver {
             }
             FreeRtos::delay_ms(20);
 
-            // Program NerdQX nonce sweep deadline (0x15F1 for 35 kHz VR clock) and full version rolling.
+            // Partition 32-bit nonce space across the 4 chips, program dynamic HCN for
+            // full slice coverage, and enable full version rolling.
+            for chip in 0..NUM_CHIPS {
+                self.write_all(&build_write_reg(
+                    false,
+                    chip_addr_for_index(chip),
+                    REG_CHIP_NONCE_OFFSET,
+                    chip_nonce_offset_reg(chip),
+                ))?;
+            }
+            let init_pll = pll_reg_for_freq(target_f.round() as u16);
             self.write_all(&build_write_reg(
                 true,
                 0,
                 REG_HASH_COUNTING_NUMBER,
-                REG_HASH_COUNTING_NERDQX,
+                hcn_for_pll_reg(init_pll, NUM_CHIPS),
             ))?;
             self.write_all(&build_write_reg(true, 0, REG_VERSION_ROLLING, 0x9000_FFFF))?;
             FreeRtos::delay_ms(10);
@@ -646,11 +697,18 @@ mod esp32s3_driver {
                     FreeRtos::delay_ms(15);
                 }
             }
+            let final_pll = pll_reg_for_freq(to.round() as u16);
             self.write_all(&build_write_reg(
                 true,
                 0,
                 REG_PLL0_PARAM,
-                pll_reg_for_freq(to.round() as u16),
+                final_pll,
+            ))?;
+            self.write_all(&build_write_reg(
+                true,
+                0,
+                REG_HASH_COUNTING_NUMBER,
+                hcn_for_pll_reg(final_pll, NUM_CHIPS),
             ))?;
             FreeRtos::delay_ms(15);
             Ok(())
@@ -658,13 +716,20 @@ mod esp32s3_driver {
 
         /// Command an individual BM1370 chip's `REG_PLL0_PARAM` (`chip_idx` in `0..4`).
         pub fn set_chip_frequency(&mut self, chip_idx: u8, freq_mhz: f32) -> Result<(), EspError> {
-            let chip_addr = (chip_idx & 3) * 2;
+            let chip_addr = chip_addr_for_index(chip_idx);
             let target = (freq_mhz.round() as i32).clamp(56, 900) as u16;
+            let pll = pll_reg_for_freq(target);
             self.write_all(&build_write_reg(
                 false,
                 chip_addr,
                 REG_PLL0_PARAM,
-                pll_reg_for_freq(target),
+                pll,
+            ))?;
+            self.write_all(&build_write_reg(
+                false,
+                chip_addr,
+                REG_HASH_COUNTING_NUMBER,
+                hcn_for_pll_reg(pll, NUM_CHIPS),
             ))
         }
 
@@ -733,14 +798,41 @@ mod tests {
 
     #[test]
     fn chip_index_for_nonce_quarters() {
-        assert_eq!(chip_index_for_nonce(0x0000_0000), 0);
-        assert_eq!(chip_index_for_nonce(0x3FFF_FFFF), 0);
-        assert_eq!(chip_index_for_nonce(0x4000_0000), 1);
-        assert_eq!(chip_index_for_nonce(0x7FFF_FFFF), 1);
-        assert_eq!(chip_index_for_nonce(0x8000_0000), 2);
-        assert_eq!(chip_index_for_nonce(0xBFFF_FFFF), 2);
-        assert_eq!(chip_index_for_nonce(0xC000_0000), 3);
-        assert_eq!(chip_index_for_nonce(0xFFFF_FFFF), 3);
+        // Little-endian wire nonce -> big-endian counter has chip quarter in bits 24..23
+        assert_eq!(chip_index_for_nonce(0x0000_0000u32.swap_bytes()), 0);
+        assert_eq!(chip_index_for_nonce(0x007F_FFFFu32.swap_bytes()), 0);
+        assert_eq!(chip_index_for_nonce(0x0080_0000u32.swap_bytes()), 1);
+        assert_eq!(chip_index_for_nonce(0x00FF_FFFFu32.swap_bytes()), 1);
+        assert_eq!(chip_index_for_nonce(0x0100_0000u32.swap_bytes()), 2);
+        assert_eq!(chip_index_for_nonce(0x017F_FFFFu32.swap_bytes()), 2);
+        assert_eq!(chip_index_for_nonce(0x0180_0000u32.swap_bytes()), 3);
+        assert_eq!(chip_index_for_nonce(0x01FF_FFFFu32.swap_bytes()), 3);
+    }
+
+    #[test]
+    fn chip_addr_and_nonce_offset_partition_four_chips() {
+        assert_eq!(chip_addr_for_index(0), 0x00);
+        assert_eq!(chip_addr_for_index(1), 0x40);
+        assert_eq!(chip_addr_for_index(2), 0x80);
+        assert_eq!(chip_addr_for_index(3), 0xC0);
+
+        assert_eq!(chip_nonce_offset_reg(0), 0x8000_0000);
+        assert_eq!(chip_nonce_offset_reg(1), 0x8000_4000);
+        assert_eq!(chip_nonce_offset_reg(2), 0x8000_8000);
+        assert_eq!(chip_nonce_offset_reg(3), 0x8000_C000);
+    }
+
+    #[test]
+    fn hcn_for_pll_reg_covers_slice_with_long_epoch() {
+        for freq in [450u16, 600, 812, 850, 900] {
+            let pll = pll_reg_for_freq(freq);
+            let hcn = hcn_for_pll_reg(pll, 4);
+            let epoch_s = (4096.0 * (hcn as f64 + 130.0)) / 25_000_000.0;
+            assert!(
+                epoch_s > 18.0 && epoch_s < 45.0,
+                "freq={freq} MHz -> hcn={hcn:#x}, epoch={epoch_s:.2}s"
+            );
+        }
     }
 
     #[test]
@@ -810,7 +902,7 @@ mod tests {
                 nonce,
                 job_id: 7,
                 version_bits: 0x1234,
-                chip_index: 2,
+                chip_index: 0,
             }
         );
         // Corrupt CRC-5 must be rejected.

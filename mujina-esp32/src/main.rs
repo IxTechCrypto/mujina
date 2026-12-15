@@ -30,11 +30,12 @@ use mujina_esp32::lcd_driver::{rgb565, DmaFramebuffer, St7789Panel};
 use mujina_esp32::hud_data::HudData;
 use mujina_esp32::lcd_hud::{Screen, UiTheme};
 use mujina_esp32::net_web::{
-    compute_merkle_root, connect_wifi, eval_fan_curve_pct, hash_to_wire_words, header_difficulty,
-    load_config_nvs, load_tuner_memory_nvs, new_shared_telemetry, psu_info, reset_reason_name,
+    compute_merkle_root, connect_wifi, eval_fan_curve_pct, extract_reject_reason,
+    hash_to_wire_words, header_difficulty, load_config_nvs, load_tuner_memory_nvs,
+    new_shared_telemetry, psu_info, record_reject_reason, reset_reason_name,
     save_tuner_memory_nvs, start_captive_dns_server, start_http_server,
     stratum_prevhash_to_internal, clear_tuner_memory_nvs, DeviceConfig, LiveTelemetry,
-    StratumClient, StratumEvent, StratumJob, TunerLogEntry, FALLBACK_AP_SSID,
+    ShareDedupRing, StratumClient, StratumEvent, StratumJob, TunerLogEntry, FALLBACK_AP_SSID,
 };
 use mujina_esp32::qr_code::QrMatrix;
 use mujina_esp32::power_cooling::{
@@ -56,7 +57,7 @@ const STRATUM_WRITE_TIMEOUT_MS: u64 = 500;
 const STRATUM_IDLE_TIMEOUT_S: u64 = 180;
 const WIFI_RECONNECT_INTERVAL_S: u64 = 5;
 const MAX_NONCES_PER_TICK: usize = 64;
-const WORK_ROTATE_INTERVAL_S: u64 = 2;
+const WORK_ROTATE_INTERVAL_S: u64 = 5;
 const AUTOTUNE_INTERVAL_S: u64 = 15;
 const MAX_TUNER_EVENTS: usize = 16;
 const STRATUM_USER_AGENT: &str = concat!("ixos-nerdqx/", env!("CARGO_PKG_VERSION"));
@@ -682,6 +683,7 @@ fn dispatch_work(
     en2_counter: &mut u64,
     slots: &mut [Option<ActiveAsicJob>; 16],
     next_slot: &mut u8,
+    share_dedup: &mut ShareDedupRing,
     asic: Option<&mut Bm1370Chain<'_>>,
 ) {
     *en2_counter = en2_counter.wrapping_add(1);
@@ -700,6 +702,7 @@ fn dispatch_work(
 
     let slot = (*next_slot & 0x0F) as usize;
     *next_slot = next_slot.wrapping_add(1) & 0x0F;
+    share_dedup.clear_slot(slot as u8);
 
     slots[slot] = Some(ActiveAsicJob {
         job: job.clone(),
@@ -801,8 +804,9 @@ fn app_main() {
     let reset_reason = reset_reason_name(unsafe { esp_idf_svc::sys::esp_reset_reason() } as u32);
     let (init_int_kb, init_min_kb, init_psram_kb) = read_heap_kb();
     log::info!(
-        concat!("ixOS Embedded v", env!("CARGO_PKG_VERSION"), " starting on NerdQX (ESP32-S3) reset_reason={reset_reason} \
-         heap_internal={init_int_kb}KiB (min={init_min_kb}KiB) psram={init_psram_kb}KiB")
+        "ixOS Embedded v{} starting on NerdQX (ESP32-S3) reset_reason={reset_reason} \
+         heap_internal={init_int_kb}KiB (min={init_min_kb}KiB) psram={init_psram_kb}KiB",
+        env!("CARGO_PKG_VERSION"),
     );
 
     let peripherals = Peripherals::take().expect("failed to take ESP32-S3 peripherals");
@@ -1051,6 +1055,8 @@ fn app_main() {
     let mut cached_fan_curve: Vec<(f32, u8)> = vec![(50.0, 30), (58.0, 50), (60.0, 80), (62.0, 100)];
     let mut shares_accepted: u64 = 0;
     let mut shares_rejected: u64 = 0;
+    let mut reject_reasons: Vec<(String, u64)> = Vec::new();
+    let mut share_dedup = ShareDedupRing::new();
     let mut best_diff: f64 = 0.0;
     let mut current_diff: f64 = 512.0;
 
@@ -1224,6 +1230,7 @@ fn app_main() {
                             &mut extranonce2_counter,
                             &mut job_slots,
                             &mut next_slot,
+                            &mut share_dedup,
                             asic.as_mut(),
                         );
                         last_work_dispatch = Instant::now();
@@ -1387,6 +1394,7 @@ fn app_main() {
                     stratum_version_rolling = false;
                     latest_notify = None;
                     job_slots = Default::default();
+                    share_dedup.clear_all();
                 }
                 StratumMsg::Disconnected { session_id } => {
                     if session_id == stratum_session {
@@ -1425,6 +1433,7 @@ fn app_main() {
                                         &mut extranonce2_counter,
                                         &mut job_slots,
                                         &mut next_slot,
+                                        &mut share_dedup,
                                         asic.as_mut(),
                                     );
                                     last_work_dispatch = Instant::now();
@@ -1434,6 +1443,7 @@ fn app_main() {
                         StratumEvent::Notify(job) => {
                             if job.clean_jobs {
                                 job_slots = Default::default();
+                                share_dedup.clear_all();
                             }
                             if stratum_connected
                                 && !fault_latched
@@ -1447,6 +1457,7 @@ fn app_main() {
                                     &mut extranonce2_counter,
                                     &mut job_slots,
                                     &mut next_slot,
+                                    &mut share_dedup,
                                     asic.as_mut(),
                                 );
                                 last_work_dispatch = Instant::now();
@@ -1464,6 +1475,8 @@ fn app_main() {
                                 shares_accepted = shares_accepted.saturating_add(1);
                             } else if !accepted && id > auth_req_id {
                                 shares_rejected = shares_rejected.saturating_add(1);
+                                let reason = extract_reject_reason(error.as_deref().unwrap_or("unknown"));
+                                record_reject_reason(&mut reject_reasons, &reason);
                                 log::warn!(
                                     "Stratum rejected share id={id}: {}",
                                     error.as_deref().unwrap_or("unknown")
@@ -1494,6 +1507,7 @@ fn app_main() {
                         &mut extranonce2_counter,
                         &mut job_slots,
                         &mut next_slot,
+                        &mut share_dedup,
                         asic.as_mut(),
                     );
                     last_work_dispatch = Instant::now();
@@ -1530,6 +1544,9 @@ fn app_main() {
                             best_diff = share_diff;
                         }
                         if share_diff >= current_diff && stratum_connected {
+                            if !share_dedup.insert_if_new(slot_idx as u8, hit.version_bits, hit.nonce) {
+                                continue;
+                            }
                             let nonce_hex = format!("{:08x}", hit.nonce);
                             let vb_hex = if stratum_version_rolling || hit.version_bits != 0 {
                                 Some(format!("{:08x}", (hit.version_bits as u32) << 13))
@@ -1887,6 +1904,7 @@ fn app_main() {
             guard.paused = paused;
             guard.shares_accepted = shares_accepted;
             guard.shares_rejected = shares_rejected;
+            guard.reject_reasons = reject_reasons.clone();
             guard.best_diff = best_diff;
             guard.pool_diff = current_diff;
             guard.uptime_s = uptime_s;
