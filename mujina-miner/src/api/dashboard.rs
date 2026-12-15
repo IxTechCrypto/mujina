@@ -36,13 +36,6 @@ const POOL_HTML: &str = include_str!("../../assets/pool.html");
 /// applied immediately with a reboot) -- separate from `/dashboard` for
 /// the same reason `/led`/`/pool` are.
 const FIRMWARE_HTML: &str = include_str!("../../assets/firmware.html");
-/// Header brandmark -- mujina-head-mark.svg from rkuester's
-/// mujina-logo-set (github.com/rkuester/mujina-logo-set), used with the
-/// author's permission. Served from its own route rather than inlined
-/// into DASHBOARD_HTML: at ~320KB it would otherwise be retransmitted on
-/// every `/dashboard` load, where inlining a static asset that never
-/// changes buys nothing.
-const LOGO_SVG: &str = include_str!("../../assets/mujina-head-mark.svg");
 
 /// Adds the optional API token to the pages' writes (see `require_token`).
 const AUTH_JS: &str = include_str!("../../assets/auth.js");
@@ -98,7 +91,6 @@ pub fn routes() -> Router<SharedState> {
         .route("/tuning", routing::get(serve_tuning_page))
         .route("/firmware", routing::get(serve_firmware_page))
         .route("/nano3s-detail", routing::get(serve_nano3s_detail))
-        .route("/mujina-head-mark.svg", routing::get(serve_logo_svg))
         .route("/auth.js", routing::get(serve_auth_js))
         .route("/doom/launch", routing::post(launch_doom))
 }
@@ -117,16 +109,6 @@ pub(crate) async fn serve_page() -> impl IntoResponse {
     (
         [(axum::http::header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")],
         Html(DASHBOARD_HTML),
-    )
-}
-
-async fn serve_logo_svg() -> impl IntoResponse {
-    (
-        [
-            (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
-            (axum::http::header::CACHE_CONTROL, "public, max-age=86400"),
-        ],
-        LOGO_SVG,
     )
 }
 
