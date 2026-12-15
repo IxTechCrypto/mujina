@@ -33,9 +33,6 @@ use esp_idf_svc::wifi::{
 
 #[cfg(feature = "esp32s3")]
 static DASHBOARD_HTML_GZ: &[u8] = include_bytes!("../assets/dashboard.html.gz");
-/// Raccoon head mark shown next to the MUJINA wordmark in the dashboard header.
-#[cfg(feature = "esp32s3")]
-static HEAD_MARK_SVG_GZ: &[u8] = include_bytes!("../assets/mujina-head-mark.svg.gz");
 
 #[cfg(feature = "esp32s3")]
 static AUTH_JS: &[u8] = b"/* embedded */\n";
@@ -1165,18 +1162,6 @@ fn handle_http_client(
                     DASHBOARD_HTML_GZ,
                 );
             }
-        }
-        ("GET", "/mujina-head-mark.svg") => {
-            write_http_response(
-                &mut stream,
-                "200 OK",
-                "image/svg+xml",
-                &[
-                    ("Content-Encoding", "gzip"),
-                    ("Cache-Control", "public, max-age=86400"),
-                ],
-                HEAD_MARK_SVG_GZ,
-            );
         }
         ("GET", "/pool") => {
             write_http_response(
