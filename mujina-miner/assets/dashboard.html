@@ -4146,6 +4146,15 @@ function syncTargetMode() {
 }
 
 function renderOwnerTune(o) {
+  // Reflect changes from the front panel without clobbering an unsent form.
+  const prev = LAST_OWNER_STATUS;
+  const formMatches = prev && !USER_EDITING_CONTINUOUS &&
+    $("ownContinuous").checked === !!prev.continuous &&
+    $("ownProfile").value === (prev.enabled ? (prev.target ? "target" : prev.profile) : "off") &&
+    (!prev.target || (TARGET_AXIS === prev.target.axis && +$("ownTargetVal").value === +prev.target.value));
+  if (formMatches && (prev.enabled !== o.enabled || prev.profile !== o.profile ||
+      prev.target?.axis !== o.target?.axis || prev.target?.value !== o.target?.value ||
+      prev.continuous !== o.continuous)) OWN_SYNCED = false;
   LAST_OWNER_STATUS = o;
   let ownTxt = 'tuner off';
   if (o.enabled) {

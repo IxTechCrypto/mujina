@@ -767,6 +767,11 @@ async fn create_nano3s_board() -> Result<BackplaneConnector> {
     }
 
     companion_binaries::sync_companion_binaries();
+    // The startup script may still be the previous version on the first OTA boot.
+    // Leave provisioning and any page selected during startup alone.
+    if let Err(e) = finish_boot_splash(std::path::Path::new(FB_PAGE_PATH)) {
+        tracing::warn!("Could not switch the boot logo to live stats: {e}");
+    }
 
     let info = BoardInfo {
         model: "Avalon Nano3s (A3197S x12)".into(),
@@ -2470,6 +2475,25 @@ const THEME_CONF_PATH: &str = "/data/userconfig/theme.conf";
 const UI_THEME_TMP_PATH: &str = "/tmp/ui_theme";
 const FB_PAGE_PATH: &str = "/tmp/fb_page";
 
+fn finish_boot_splash(path: &std::path::Path) -> Result<(), String> {
+    if std::fs::read_to_string(path).is_ok_and(|page| page.trim() == "ixlogo") {
+        atomic_write_file(path, "nano3s\n")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn boot_splash_yields_only_to_live_stats() {
+    let page = std::env::temp_dir().join(format!("nano-boot-page-{}", std::process::id()));
+    for name in ["ixlogo", "wifi-setup", "best-share", "ip", "nano3s-tuner", "nano3s"] {
+        std::fs::write(&page, format!("{name}\n")).unwrap();
+        finish_boot_splash(&page).unwrap();
+        let expected = if name == "ixlogo" { "nano3s" } else { name };
+        assert_eq!(std::fs::read_to_string(&page).unwrap().trim(), expected);
+    }
+    std::fs::remove_file(page).unwrap();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UiTheme {
     Cyberpunk,
@@ -3025,6 +3049,7 @@ fn write_live_status(ipc_ok: bool, current_job_id: Option<u32>, shares_found: u3
          shares_found={shares_found}\n\
          power_w={power_w:.1}\n\
          difficulty={difficulty:.4}\n\
+         best_share={best_share}\n\
          paused={paused}\n\
          asics_total={asics_total}\n\
          hashrate_ghs={ghsmm}\n\
@@ -3044,6 +3069,7 @@ fn write_live_status(ipc_ok: bool, current_job_id: Option<u32>, shares_found: u3
          voltage_mv={voltage_mv}\n\
          ui_theme={ui_theme}\n",
         ipc = if ipc_ok { 1 } else { 0 },
+        best_share = *BEST_SHARE_DIFF.lock().unwrap_or_else(|e| e.into_inner()),
         paused = if is_idle { 1 } else { 0 },
         asics_total = st.asics_total,
         ghsmm = st.ghsmm,
@@ -4701,7 +4727,10 @@ fn run_worker(
         write_live_status(ipc_ok, current_job_id, shares_found, is_idle, &st, last_power_w, current_difficulty);
 
         {
-            let ov = *LED_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ov = *LED_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner());
+            if panel::NIGHT.load(std::sync::atomic::Ordering::Relaxed) && ipc_ok {
+                ov.effect = LedEffect::Off;
+            }
             anim.sync_effect(ov.effect);
             match ov.effect {
                 LedEffect::Auto => {
@@ -5190,3 +5219,4 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 }
+pub(crate) mod panel;
