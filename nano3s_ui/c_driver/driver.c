@@ -1247,6 +1247,117 @@ static void refresh_ip_themed(ui_theme_t theme) {
     blit_ui_fb(ui_fb);
 }
 
+static void share_number(char out[32], double value, int precision) {
+    if (!isfinite(value) || value < 0) {
+        strcpy(out, "--");
+        return;
+    }
+    const char *units[] = {"", "K", "M", "G", "T", "P", "E"};
+    int unit = 0;
+    while (value >= (precision == 3 ? 999.5 : 999.995) && unit < 6) {
+        value /= 1000;
+        unit++;
+    }
+    snprintf(out, 32, "%.*g%s", precision, value, units[unit]);
+}
+
+static int scientific_best_share(void) {
+    FILE *file = fopen("/data/userconfig/best-share-format.conf", "r");
+    if (!file) return 0;
+    char mode[24] = "";
+    if (fgets(mode, sizeof(mode), file)) mode[strcspn(mode, "\r\n")] = 0;
+    fclose(file);
+    return strcmp(mode, "scientific") == 0;
+}
+
+typedef struct {
+    const ui_font_t *label, *small, *large, *medium;
+    uint16_t ink, sub, left, right, card;
+} dashboard_style_t;
+
+static dashboard_style_t dashboard_background(ui_theme_t theme) {
+    const int light = theme == THEME_MINIMAL, mono = theme == THEME_PARASITE;
+    const int dune = theme == THEME_DUNE;
+    const ui_font_t *label = light ? &font_segoe_8 : mono ? &font_courier_8 : &font_space_8;
+    const ui_font_t *small = light ? &font_bahn_13 : mono ? &font_courier_13 : &font_orbitron_12;
+    const ui_font_t *large = light ? &font_bahn_33 : mono ? &font_courier_31 :
+                             dune ? &font_dune_32 : &font_orbitron_29;
+    const ui_font_t *medium = light ? &font_bahn_22 : mono ? &font_courier_20 :
+                              dune ? &font_dune_18 : &font_orbitron_19;
+    uint16_t ink = light ? COL_MIN_ROYAL : COL_WHITE;
+    uint16_t sub = light ? COL_MIN_SUB : mono ? COL_WHITE : dune ? COL_DUNE_SPICE : COL_CYBER_LIGHT;
+    uint16_t left = light ? COL_MIN_INK : mono ? COL_WHITE : dune ? COL_DUNE_IBAD : COL_CYBER_GREEN;
+    uint16_t right = light ? COL_MIN_ROYAL : mono ? COL_WHITE : dune ? COL_DUNE_SPICE : COL_CYAN;
+    uint16_t card = light ? COL_WHITE : mono ? COL_BLACK : dune ? COL_DUNE_CARD : RGB565(10,15,28);
+
+    if (dune) draw_dune_bg();
+    else ui_fill_rect(0, 0, HOR_RES, VER_RES, light ? RGB565(222,234,250) :
+                      mono ? COL_BLACK : RGB565(4,8,18));
+    return (dashboard_style_t){label, small, large, medium, ink, sub, left, right, card};
+}
+
+static void refresh_best_share_themed(ui_theme_t theme) {
+    double best = 0, difficulty = 0;
+    uint32_t count = 0;
+    char record[32] = "--", shares[32] = "--", pool[32] = "--";
+    int live = read_kv_file(NANO3S_LIVE_FILE);
+    int found = live && kv_f64("best_share", &best) && isfinite(best) && best > 0;
+    char detail[48] = "WAITING FOR MINER";
+    if (found) {
+        if (scientific_best_share()) snprintf(record, sizeof(record), "%.4e", best);
+        else share_number(record, best, 5);
+        snprintf(detail, sizeof(detail), "BEST  %.12g", best);
+    } else if (live) {
+        strcpy(detail, "WAITING FOR FIRST SHARE");
+    }
+    if (live && kv_u32("shares_found", &count)) {
+        if (count < 100000) snprintf(shares, sizeof(shares), "%u", count);
+        else share_number(shares, count, 3);
+    }
+    if (live && kv_f64("difficulty", &difficulty) && difficulty > 0)
+        share_number(pool, difficulty, 3);
+
+    const int light = theme == THEME_MINIMAL, mono = theme == THEME_PARASITE;
+    const int dune = theme == THEME_DUNE;
+    dashboard_style_t s = dashboard_background(theme);
+    const ui_font_t *label = s.label, *small = s.small, *large = s.large, *medium = s.medium;
+    uint16_t ink = s.ink, sub = s.sub, left = s.left, right = s.right, card = s.card;
+    // Mirror the network page's paired side arcs. They frame the two metrics.
+    for (int i = 0; i < 2; i++) {
+        if (light) {
+            uint16_t c = i ? COL_MIN_ROYAL : COL_MIN_MINT;
+            ui_draw_smooth_arc(107, 125 + i*180, 110, 6.5f, c, i ? COL_MIN_SKY : c, 255);
+        } else if (mono) {
+            ui_draw_radial_ticks(14, 135 + i*180, 90, 106, 103, 111, 3, 14,
+                                 COL_WHITE, COL_PARA_RED, -1, COL_PARA_DARK, 1.1f, 0.6f);
+        } else {
+            for (int j = 0; j < 6; j++)
+                ui_draw_wedge_arc(109, 132 + i*180 + j*16.5f, 13.5f, 6,
+                    j == 5 ? (dune ? COL_DUNE_HOT : COL_MAG) : (i ? right : left), 255);
+        }
+    }
+    draw_text_centered(small, 120, 35, "BEST SHARE", right);
+    if (mono) ui_fill_rect(59, 56, 122, 16, COL_WHITE);
+    else ui_draw_chamfer_pill(59, 56, 122, 16, card, left);
+    draw_text_centered(label, 120, 59, "CURRENT SESSION", mono ? COL_BLACK : left);
+    for (int i = 0; i < 3; i++) {
+        int x = i == 0 ? 34 : i == 1 ? 48 : 124;
+        int y = i ? 139 : 78, w = i ? 68 : 172, h = i ? 38 : 54;
+        if (mono) ui_draw_rect_outline(x, y, w, h, 1, COL_WHITE);
+        else ui_draw_chamfer_pill(x, y, w, h, card, i == 1 ? left : right);
+    }
+    const ui_font_t *hero = fit_font_or_fallback(large, medium, 160, record);
+    if (measure_text_px(hero, record) > 160) hero = small;
+    draw_text_centered(hero, 120, hero == large ? 78 : 85, record, ink);
+    draw_text_centered(label, 120, 116, "DIFFICULTY", sub);
+    draw_text_centered(label, 82, 143, "SHARES", sub);
+    draw_text_centered(label, 158, 143, "POOL DIFF", sub);
+    draw_text_centered(fit_font_or_fallback(small, label, 62, shares), 82, 155, shares, left);
+    draw_text_centered(fit_font_or_fallback(small, label, 62, pool), 158, 155, pool, right);
+    draw_text_centered(label, 120, 187, detail, sub);
+    blit_ui_fb(ui_fb);
+}
+
 /* ── Animated Themed Bluetooth WiFi Setup Screen ─────────────────────── */
 
 static void ui_draw_aa_line(float x0, float y0, float x1, float y1, float half_w, uint16_t col, uint8_t opa) {
@@ -1991,6 +2102,7 @@ typedef enum {
     PG_LIVE,
     PG_TUNER,
     PG_IP,
+    PG_BEST_SHARE,
     PG_PARASITE,
     PG_PIZZA,
     PG_IXLOGO,
@@ -2004,6 +2116,7 @@ static page_t parse_page(const char *s) {
     if (strcmp(s, "nano3s") == 0) return PG_LIVE;
     if (strcmp(s, "nano3s-tuner") == 0) return PG_TUNER;
     if (strcmp(s, "ip") == 0) return PG_IP;
+    if (strcmp(s, "best-share") == 0) return PG_BEST_SHARE;
     if (strcmp(s, "parasite-logo") == 0) return PG_PARASITE;
     if (strcmp(s, "pizza") == 0) return PG_PIZZA;
     if (strcmp(s, "ixlogo") == 0) return PG_IXLOGO;
@@ -2014,24 +2127,56 @@ static page_t parse_page(const char *s) {
     return PG_IXLOGO;
 }
 
-/* Shared round display card. Keep the wide text near the equator. */
-static void panel_card(int percent, const char *title, const char *value,
+static void panel_text(const dashboard_style_t *s, const ui_font_t *font,
+                       int center_y, int width, const char *text, uint16_t color) {
+    if (measure_text_px(font, text) > width) font = s->small;
+    if (measure_text_px(font, text) > width) font = s->label;
+    draw_text_centered(font, 120, center_y - font->line_height / 2, text, color);
+}
+
+static void panel_card(ui_theme_t theme, int percent, const char *title, const char *value,
                        const char *note, const char *hint, const char *action) {
-    for (size_t i = 0; i < sizeof(ui_fb)/sizeof(uint16_t); ++i)
-        ((uint16_t *)ui_fb)[i] = 0x0843;
-    ui_draw_wedge_arc(110, 125, 290, 5, 0x19c8, 255);
-    if (percent > 0 && percent <= 100)
-        ui_draw_wedge_arc(110, 125, 2.9f * percent, 5, COL_MIN_MINT, 255);
-    draw_text_centered(&font_bahn_13, 120, 45, title, COL_CYAN);
-    const ui_font_t *font = fit_font_or_fallback(&font_bahn_22, &font_bahn_13, 194, value);
-    draw_text_centered(font, 120, font == &font_bahn_22 ? 83 : 88, value, COL_WHITE);
-    draw_text_centered(&font_bahn_13, 120, 121, note, COL_MIN_MINT);
-    draw_text_centered(&font_bahn_13, 120, 158, hint, COL_CYBER_LIGHT);
-    draw_text_centered(&font_bahn_13, 120, 181, action, COL_WHITE);
+    dashboard_style_t s = dashboard_background(theme);
+    const int mono = theme == THEME_PARASITE, light = theme == THEME_MINIMAL;
+    const int dune = theme == THEME_DUNE;
+    const int toast = !hint[0] && !action[0];
+    uint16_t track = light ? COL_WHITE : mono ? COL_PARA_DARK :
+                     dune ? COL_DUNE_TRACK : COL_CYBER_TRACK;
+    uint16_t accent = mono ? COL_PARA_RED : light ? COL_MIN_MINT : s.left;
+    float sweep = 290.0f * fminf(1, fmaxf(0, percent / 100.0f));
+    if (light) {
+        ui_draw_smooth_arc(107, 125, 290, 6, track, track, 255);
+        ui_draw_smooth_arc(107, 125, sweep, 6, COL_MIN_ROYAL, accent, 255);
+    } else {
+        // Partially fill the current segment so short holds remain visible.
+        int segments = mono ? 40 : 20;
+        float step = 290.0f / segments, span = step - (mono ? 4 : 2);
+        for (int i = 0; i < segments; i++) {
+            float angle = 125 + i * step;
+            ui_draw_wedge_arc(108, angle, span, 6, track, 255);
+            ui_draw_wedge_arc(108, angle, fminf(span, sweep - i * step), 6,
+                              i == segments - 1 ? accent : s.right, 255);
+        }
+    }
+
+    panel_text(&s, s.small, toast ? 65 : 49, 144, title, s.right);
+    int top = toast ? 88 : 73;
+    if (mono) ui_draw_rect_outline(30, top, 180, 62, 1, COL_WHITE);
+    else ui_draw_chamfer_pill(30, top, 180, 62, s.card, s.right);
+    const ui_font_t *hero = fit_font_or_fallback(s.large, s.medium, 166, value);
+    panel_text(&s, hero, top + (note[0] ? 22 : 31), 166, value, s.ink);
+    if (note[0]) panel_text(&s, s.small, top + 48, 162, note, s.left);
+    if (!toast) {
+        panel_text(&s, s.small, 153, 174, hint, s.sub);
+        if (mono) ui_fill_rect(44, 166, 152, 23, COL_WHITE);
+        else ui_draw_chamfer_pill(44, 166, 152, 23, s.card, s.left);
+        panel_text(&s, s.small, 177, 148, action, mono ? COL_BLACK : s.left);
+    }
     blit_ui_fb(ui_fb);
 }
 
-static int panel_overlay(void) {
+static int panel_overlay(ui_theme_t theme) {
+    static ui_theme_t previous_theme = (ui_theme_t)-1;
     static char previous[6][48];
     FILE *f = fopen("/tmp/nano_panel", "r");
     if (!f) {
@@ -2047,9 +2192,10 @@ static int panel_overlay(void) {
         rows[i][strcspn(rows[i], "\r\n")] = 0;
     }
     fclose(f);
-    if (memcmp(previous, rows, sizeof(rows))) {
+    if (theme != previous_theme || memcmp(previous, rows, sizeof(rows))) {
         memcpy(previous, rows, sizeof(rows));
-        panel_card(atoi(rows[0]), rows[1], rows[2], rows[3], rows[4], rows[5]);
+        previous_theme = theme;
+        panel_card(theme, atoi(rows[0]), rows[1], rows[2], rows[3], rows[4], rows[5]);
     }
     return 1;
 }
@@ -2103,21 +2249,8 @@ static void run_event_loop(void) {
             continue;
         }
 
-        if (panel_overlay()) {
+        if (panel_overlay(theme)) {
             last_page[0] = 0;
-            usleep(POLL_INTERVAL_MS * 1000);
-            continue;
-        }
-        if (!strcmp(page, "best-share")) {
-            if (page_changed || now - last_refresh >= REFRESH_INTERVAL_MS) {
-                strcpy(last_page, page);
-                last_refresh = now;
-                double best = 0;
-                char value[32] = "Waiting";
-                if (read_kv_file(NANO3S_LIVE_FILE) && kv_f64("best_share", &best) && best > 0)
-                    snprintf(value, sizeof(value), "%.7g", best);
-                panel_card(100, "BEST SHARE", value, "Session difficulty", "Tap for network", "Hold for settings");
-            }
             usleep(POLL_INTERVAL_MS * 1000);
             continue;
         }
@@ -2171,7 +2304,10 @@ static void run_event_loop(void) {
             last_theme = theme;
             last_refresh = now;
 
-            if (pg == PG_IP) {
+            if (pg == PG_BEST_SHARE) {
+                refresh_best_share_themed(theme);
+                was_lvgl = 0;
+            } else if (pg == PG_IP) {
                 refresh_ip_themed(theme);
                 was_lvgl = 0;
             } else if (pg == PG_PIZZA) {

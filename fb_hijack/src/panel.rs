@@ -8,13 +8,35 @@ pub enum Gesture {
     Back,
 }
 use Gesture::*;
+pub const SELECT_MS: u64 = 1500;
+
+fn hold_action(ms: u64, home: bool) -> Option<Gesture> {
+    if ms >= back_ms(home) {
+        Some(Back)
+    } else if ms >= SELECT_MS {
+        Some(Select)
+    } else {
+        None
+    }
+}
+
 #[derive(Default)]
 pub struct Key {
     down: Option<u64>,
+    announced: Option<Gesture>,
     released: Option<u64>,
     taps: u8,
 }
 impl Key {
+    // Check before consuming a release in case it falls between polling ticks.
+    pub fn take_hold_cue(&mut self, now: u64, home: bool) -> Option<Gesture> {
+        let action = hold_action(self.held(now), home)?;
+        if self.announced == Some(action) {
+            return None;
+        }
+        self.announced = Some(action);
+        Some(action)
+    }
     pub fn held(&self, now: u64) -> u64 {
         self.down.map_or(0, |t| now - t)
     }
@@ -34,15 +56,16 @@ impl Key {
         }
         match event {
             Some(true) if self.down.is_none() && self.released.is_none_or(|t| now - t >= 40) => {
+                self.announced = None;
                 self.down = Some(now)
             }
             Some(false) => {
                 if let Some(start) = self.down.take() {
                     self.released = Some(now);
                     let ms = now - start;
-                    if ms >= 1500 {
+                    if let Some(action) = hold_action(ms, home) {
                         self.taps = 0;
-                        return Some(if ms >= back_ms(home) { Back } else { Select });
+                        return Some(action);
                     }
                     if ms >= 25 {
                         self.taps = self.taps.saturating_add(1)
@@ -59,6 +82,24 @@ pub fn back_ms(home: bool) -> u64 {
         4000
     } else {
         3000
+    }
+}
+
+#[test]
+fn hold_cues_fire_once_per_threshold_and_reset_between_presses() {
+    for home in [true, false] {
+        let mut key = Key::default();
+        key.update(0, Some(true), home);
+        assert_eq!(key.take_hold_cue(1499, home), None);
+        assert_eq!(key.take_hold_cue(1500, home), Some(Select));
+        assert_eq!(key.take_hold_cue(back_ms(home) - 1, home), None);
+        assert_eq!(key.take_hold_cue(back_ms(home), home), Some(Back));
+        assert_eq!(key.take_hold_cue(4100, home), None);
+        assert_eq!(key.update(4100, Some(false), home), Some(Back));
+        key.update(4200, Some(true), home);
+        assert_eq!(key.take_hold_cue(5701, home), Some(Select));
+        assert_eq!(key.update(5701, Some(false), home), Some(Select));
+        assert_eq!(key.take_hold_cue(5800, home), None);
     }
 }
 #[derive(Default)]

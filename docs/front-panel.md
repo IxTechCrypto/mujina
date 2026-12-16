@@ -13,6 +13,8 @@ Build and install fb_button, nano3s_ui and mujina-minerd (nano3s feature) togeth
 
 The tap window is 290 ms after release. The ring fills during a hold. Release when the desired action appears. Triple-tap or hold for three seconds to go back one level without saving. From confirmation you return to the editor. From an editor you return one level with the same item highlighted. Saving also returns to the menu you opened the editor from. Dashboard shortcuts return directly to the dashboard. After 15 seconds without input, all menus close and pending changes are discarded. Pool changes and pause/resume require a second hold. Tap at the confirmation screen to cancel.
 
+Settings follows the active display theme. The ring shows menu position while browsing and hold progress while pressing. A short low tone at 1.5 seconds signals that you can release to select. A longer low tone signals Back at 3 seconds inside menus or System at 4 seconds on the dashboard. The tones indicate gesture timing. Check the screen for the result of a save. Night mode silences the tones.
+
 The first tap from the IxTech boot splash opens live stats. Single taps cycle through live stats, tuner, best share, network, and the Mujina logo on every theme.
 
 ## Quick adjustments
@@ -37,6 +39,7 @@ Triple tap defaults to Toggle night, which immediately switches night mode on or
 - Pool preset uses the dashboard pool order. Choosing a pool requests 100% allocation across restarts, with other pools as backups. The new weights persist like dashboard changes. Saved split restores the previous weights for the same ordered pool identities.
 - LED effect and level use the existing LED settings. Auto controls its own brightness. Night mode temporarily suppresses normal LEDs and key beeps. It leaves the display, fan and mining targets alone.
 - Best Share follows the tuner page and shows the current miner session's highest difficulty. Restarting the daemon clears it.
+- Settings → Best share format changes the main difficulty readout. Compact (default) uses suffixes such as 123M and 1.23G. Scientific shows the same values as 1.2300e+08 and 1.2300e+09. Tap to preview the options, then hold and release to save across restarts. Triple-tap to cancel.
 
 ## Panel communication
 

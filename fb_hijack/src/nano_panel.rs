@@ -69,6 +69,9 @@ const QUICK: usize = 10;
 const MAIN: usize = 11;
 const TUNER: usize = 12;
 const TRIPLE_QUICK: usize = 13;
+const SHARE_FORMAT: usize = 14;
+const SHARE_FILE: &str = "/data/userconfig/best-share-format.conf";
+const SHARE_KEYS: [&str; 2] = ["compact", "scientific"];
 const TRIPLE_FILE: &str = "/data/userconfig/panel-triple.conf";
 const SHORTCUTS: [usize; 8] = [POWER, TEMP, FAN, POOL, 3, 4, NIGHT, TUNER];
 const QUICK_FILE: &str = "/data/userconfig/panel-quick.conf";
@@ -78,7 +81,7 @@ fn quick_index(key: &str) -> usize {
         .position(|&id| KEYS[id] == key.trim())
         .unwrap_or(0)
 }
-const ROOT: [&str; 14] = [
+const ROOT: [&str; 15] = [
     "Temp target",
     "Power target",
     "Pool preset",
@@ -93,6 +96,7 @@ const ROOT: [&str; 14] = [
     "Settings",
     "Auto Tune",
     "Triple tap",
+    "Best share format",
 ];
 const KEYS: [&str; 13] = [
     "temp",
@@ -116,6 +120,7 @@ pub struct Screen {
     parents: Vec<(Menu, usize)>,
     quick: usize,
     triple: Option<usize>,
+    share_format: usize,
     root: usize,
     editing: bool,
     replaces_mode: bool,
@@ -144,16 +149,22 @@ impl Screen {
         #[cfg(not(test))]
         let _ = fs::remove_file(FILE);
     }
-    pub fn load_quick(&mut self) {
+    pub fn load_preferences(&mut self) {
         self.quick = quick_index(&fs::read_to_string(QUICK_FILE).unwrap_or_default());
         let key = fs::read_to_string(TRIPLE_FILE).unwrap_or_default();
         self.triple = SHORTCUTS.iter().position(|&id| KEYS[id] == key.trim());
+        let key = fs::read_to_string(SHARE_FILE).unwrap_or_default();
+        self.share_format = usize::from(key.trim() == SHARE_KEYS[1]);
     }
-    fn save_quick(&mut self, pos: usize) {
+    fn save_preference(&mut self, pos: usize) {
         #[cfg(not(test))]
         {
-            let path = if self.root == TRIPLE_QUICK { TRIPLE_FILE } else { QUICK_FILE };
-            let key = SHORTCUTS.get(pos).map_or("toggle-night", |&id| KEYS[id]);
+            let (path, key) = if self.root == SHARE_FORMAT {
+                (SHARE_FILE, SHARE_KEYS[pos])
+            } else {
+                let path = if self.root == TRIPLE_QUICK { TRIPLE_FILE } else { QUICK_FILE };
+                (path, SHORTCUTS.get(pos).map_or("toggle-night", |&id| KEYS[id]))
+            };
             let temp = format!("{path}.new");
             if fs::write(&temp, key)
                 .and_then(|_| fs::rename(&temp, path))
@@ -163,16 +174,19 @@ impl Screen {
                 return;
             }
         }
-        if self.root == TRIPLE_QUICK {
+        let format_saved = self.root == SHARE_FORMAT;
+        if format_saved {
+            self.share_format = pos;
+        } else if self.root == TRIPLE_QUICK {
             self.triple = (pos < SHORTCUTS.len()).then_some(pos);
         } else {
             self.quick = pos;
         }
         self.return_to_parent();
-        self.toast = "Shortcut saved".into();
+        self.toast = if format_saved { "Format saved" } else { "Shortcut saved" }.into();
     }
     fn settings(&self) -> Vec<usize> {
-        let mut ids = vec![TEMP, POOL, FAN, LIGHTS, TUNER, NIGHT, SYSTEM, EXIT];
+        let mut ids = vec![TEMP, POOL, FAN, LIGHTS, TUNER, NIGHT, SHARE_FORMAT, SYSTEM, EXIT];
         if self.quick != 0 && self.triple != Some(0) {
             ids.insert(1, POWER);
         }
@@ -204,6 +218,9 @@ impl Screen {
                 )
             }
             LIGHTS => return self.enter(LIGHTS, labels(&[ROOT[3], ROOT[4]]), 0),
+            SHARE_FORMAT => {
+                return self.enter(i, labels(&["Compact", "Scientific"]), self.share_format);
+            }
             SYSTEM => {
                 return self.enter(
                     SYSTEM,
@@ -436,7 +453,7 @@ impl Screen {
             Action::Apply(i) if self.root == LIGHTS => self.open([3, 4][i]),
             Action::Apply(0) if self.root == SYSTEM => self.open(QUICK),
             Action::Apply(1) if self.root == SYSTEM => self.open(TRIPLE_QUICK),
-            Action::Apply(i) if matches!(self.root, QUICK | TRIPLE_QUICK) => self.save_quick(i),
+            Action::Apply(i) if matches!(self.root, QUICK | TRIPLE_QUICK | SHARE_FORMAT) => self.save_preference(i),
             Action::Apply(i) if self.root == TUNER && self.values[i] == "keep" => {
                 self.return_to_parent()
             }
@@ -486,11 +503,13 @@ impl Screen {
         };
         let mut note = String::new();
         let mut hint = "Tap next   2x prev";
-        let mut action = "Hold open   3x back";
+        let mut action = "Hold open  3x back";
         let mut progress = (m.pos + 1) * 100 / m.items.len().max(1);
         if !home && self.editing {
             title = ROOT[self.root];
-            note = if self.root == POOL {
+            note = if self.root == SHARE_FORMAT {
+                ["123M / 1.23G", "1.2300e+08"][m.pos].into()
+            } else if self.root == POOL {
                 if m.pos == 0 {
                     "Restore weights"
                 } else {
@@ -502,14 +521,14 @@ impl Screen {
             };
             action = "Hold save  3x back";
             if self.root == LIGHTS || (self.root == SYSTEM && m.pos < 2) {
-                action = "Hold open   3x back";
+                action = "Hold open  3x back";
             }
             if self.root < 2 {
                 hint = "Tap +   2x -";
                 action = "Hold save  3x back";
             }
             if self.needs_review() {
-                action = "Hold review 3x back"
+                action = "Hold check 3x back"
             }
             if m.confirm {
                 title = "CONFIRM";
@@ -524,6 +543,9 @@ impl Screen {
                 hint = "Tap to go back";
                 action = "Hold save  3x back"
             }
+        }
+        if !home && !m.confirm && note.is_empty() {
+            note = format!("{} / {}", m.pos + 1, m.items.len());
         }
         if !self.toast.is_empty() {
             title = "PANEL";
@@ -548,13 +570,13 @@ impl Screen {
                 } else {
                     "Release to go back"
                 }
-            } else if held >= 1500 {
+            } else if held >= SELECT_MS {
                 "Release now"
             } else {
                 "Keep holding"
             };
-            progress = if held < 1500 {
-                (held * 100 / 1500) as usize
+            progress = if held < SELECT_MS {
+                (held * 100 / SELECT_MS) as usize
             } else {
                 100
             };
@@ -657,6 +679,7 @@ mod tests {
                 "Lighting",
                 "Auto Tune",
                 "Night mode",
+                "Best share format",
                 "System",
                 "Exit"
             ]
@@ -835,6 +858,27 @@ mod tests {
             s.act(g);
         }
         assert_eq!(s.root, TEMP);
+    }
+    #[test]
+    fn best_share_format_saves_only_on_hold() {
+        let mut s = Screen::default();
+        for g in [Select, Previous, Previous, Previous, Select] {
+            s.act(g);
+        }
+        assert_eq!(s.root, SHARE_FORMAT);
+        assert_eq!(s.menu.items[s.menu.pos], "Compact");
+        s.act(Next);
+        s.act(Triple);
+        assert_eq!(s.menu.items[s.menu.pos], "Best share format");
+        s.act(Select);
+        assert_eq!(s.menu.pos, 0);
+        s.act(Next);
+        s.act(Select);
+        assert_eq!(s.toast, "Format saved");
+        s.act(Select);
+        assert_eq!(s.menu.items[s.menu.pos], "Scientific");
+        assert_eq!(s.quick, 0);
+        assert_eq!(s.triple, None);
     }
     #[test]
     fn quiet_shortcut() {

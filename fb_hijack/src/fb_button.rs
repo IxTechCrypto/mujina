@@ -39,8 +39,8 @@ fn write_event(file: &mut File, typ: u16, code: u16, value: i32) -> std::io::Res
     file.write_all(&event)
 }
 
-fn beep(beeper: &mut File, millis: u64) {
-    let _ = write_event(beeper, EV_SND, SND_TONE, 2200);
+fn beep(beeper: &mut File, hz: i32, millis: u64) {
+    let _ = write_event(beeper, EV_SND, SND_TONE, hz);
     let _ = write_event(beeper, EV_SYN, 0, 0);
     thread::sleep(Duration::from_millis(millis));
     let _ = write_event(beeper, EV_SND, SND_TONE, 0);
@@ -78,7 +78,7 @@ fn main() {
 
     let mut screen = nano_panel::Screen::default();
     screen.clear();
-    screen.load_quick();
+    screen.load_preferences();
     screen.sync_quiet();
     let mut key = panel::Key::default();
     let start = Instant::now();
@@ -109,6 +109,11 @@ fn main() {
         if edge.is_some() {
             last = now.max(1)
         }
+        if let Some(cue) = key.take_hold_cue(now, screen.home()) {
+            if !screen.quiet {
+                beep(&mut beeper, 185, if cue == panel::Gesture::Select { 65 } else { 95 });
+            }
+        }
         if let Some(g) = key.update(now, edge, screen.home()) {
             screen.act(g);
             last = now.max(1);
@@ -117,7 +122,7 @@ fn main() {
             screen.sync_quiet();
         }
         if edge == Some(true) && !screen.quiet {
-            beep(&mut beeper, 15)
+            beep(&mut beeper, 2200, 15)
         }
         let idle = now.saturating_sub(last);
         screen.draw(key.held(now), idle);
