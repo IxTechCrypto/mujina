@@ -38,9 +38,7 @@ Triple tap defaults to Toggle night, which immediately switches night mode on or
 - LED effect and level use the existing LED settings. Auto controls its own brightness. Night mode temporarily suppresses normal LEDs and key beeps. It leaves the display, fan and mining targets alone.
 - Best Share follows the tuner page and shows the current miner session's highest difficulty. Restarting the daemon clears it.
 
-## Reuse on a filament dryer
-
-Keep fb_hijack/src/panel.rs for key timing and menu navigation. Replace nano_panel.rs with a dryer adapter. Double press can open a material picker. Use the review step for starting a cycle and show material, temperature and duration together before applying. Keep the active cycle independent of menu timeout. The dryer controller owns sensor checks, heater limits and shutdown.
+## Panel communication
 
 The renderer reads six lines from /tmp/nano_panel (ring percentage, heading, selection, detail, navigation hint, action). The device adapter owns the commands and units. The miner and button process exchange requests and replies in the owner-only /tmp/mujina-panel directory. The miner starts after Wi-Fi gets an IP address.
 
