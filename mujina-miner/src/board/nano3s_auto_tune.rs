@@ -6,6 +6,8 @@
 //! executes the returned [`AutoTuneCmd`]s over IPC.
 #![allow(dead_code)]
 
+pub(crate) mod panel;
+
 use std::sync::Mutex;
 use std::time::Duration;
 
