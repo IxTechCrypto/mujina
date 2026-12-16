@@ -434,11 +434,11 @@ function render(d) {
   html += '<th>ghsspd</th><th>spd_dh</th>';
   html += '<th>Timeout</th><th>Heartbeat</th><th>Data</th>';
   html += '</tr></thead><tbody>';
-  (d.chips || []).forEach(c => {
+  (d.chips || []).forEach((c, idx) => {
     const cntTotal = (c.pll_cnt || []).reduce((a, b) => a + b, 0);
     const dhColor = c.spd_dh > 20 ? 'var(--red)' : (c.spd_dh > 10 ? 'var(--amber)' : 'var(--green)');
     html += '<tr>';
-    html += `<td class="chip-name">chip${c.chip}</td>`;
+    html += `<td class="chip-name">C${String((Number.isFinite(Number(c.chip)) ? Number(c.chip) : idx) + 1).padStart(2, '0')}</td>`;
     html += `<td>${f1(c.temp_c)}</td>`;
     html += `<td>${f1(c.volt_mv)}</td>`;
     html += `<td><div class="domain-cell">${domainBar(c.pll_cnt || [], cntTotal)}${(c.pll_cnt||[]).join('/')}</div></td>`;

@@ -328,12 +328,14 @@
     #poolCard .prow { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
     #poolCard .prow label { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
     #poolCard .prow label small { text-transform: none; letter-spacing: 0; }
-    #poolCard input:not([type=range]) {
+    #poolCard input:not([type=range]),
+    #poolCard select {
       width: 100%; background: #05070e; border: 1px solid var(--line); color: var(--ink);
       font-family: 'Share Tech Mono', monospace; font-size: 14px; padding: 9px 10px; border-radius: 4px;
     }
     #poolCard input[type=range] { accent-color: var(--cyan); cursor: pointer; }
-    #poolCard input:not([type=range]):focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 10px rgba(0,240,255,.3); }
+    #poolCard input:not([type=range]):focus,
+    #poolCard select:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 10px rgba(0,240,255,.3); }
     #poolCard .pacts { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
     /* Modal */
@@ -573,8 +575,9 @@
     #ownCur { font-size: 13px; color: var(--ink); line-height: 1.5; margin-bottom: 12px; overflow-wrap: anywhere; }
     @media(max-width: 480px) {
       .menubar .menubtn { flex: 1 1 30%; padding: 9px 6px; text-align: center; justify-content: center; }
-      .menusheet .sheet { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; }
+      .menusheet .sheet { width: 100vw; max-width: 100vw; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; border-radius: 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); }
       .menusheet .sheet-hdr { top: -16px; margin: -16px -16px 14px; padding: 14px 16px 10px; }
+      #chipOffsetGrid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
     }
 
     /* Mobile touch target size & iOS Safari auto-zoom prevention */
@@ -582,9 +585,11 @@
       select,
       input[type="text"],
       input[type="number"],
-      input[type="password"] {
+      input[type="password"],
+      #poolCard input:not([type=range]),
+      #poolCard select {
         min-height: 44px;
-        font-size: 16px;
+        font-size: 16px !important;
       }
     }
 
@@ -1779,11 +1784,11 @@
       </small>
     </div>
     <div class="row">
-      <label for="tuneFreq">Base Frequency <small style="color:var(--dim)">MHz (100–540 base; domains step +20 up to 600 MHz)</small></label>
+      <label for="tuneFreq">Base Frequency <small id="tuneFreqHint" style="color:var(--dim)">MHz (100–540 base; domains step +20 up to 600 MHz)</small></label>
       <input type="number" id="tuneFreq" name="manual_base_freq_mhz" min="100" max="540" step="1" value="338" autocomplete="off">
     </div>
     <div class="row">
-      <label for="tuneVolt">Core Voltage <small style="color:var(--dim)">mV</small></label>
+      <label for="tuneVolt">Core Voltage <small id="tuneVoltHint" style="color:var(--dim)">mV</small></label>
       <input type="number" id="tuneVolt" name="manual_core_voltage_mv" min="3300" max="3912" step="1" value="3704" autocomplete="off">
     </div>
     <div class="row" id="tunePowerRow">
@@ -2651,6 +2656,9 @@ function applyBoardCaps() {
   const mv = lim && lim.core_mv ? lim.core_mv : (nano ? [3300, 3912] : [500, 1600]);
   $('tuneFreq').min = fr[0]; $('tuneFreq').max = fr[1];
   $('tuneVolt').min = mv[0]; $('tuneVolt').max = mv[1];
+  if ($('tuneFreqHint')) $('tuneFreqHint').textContent = nano ? 'MHz (100–540 base; domains step +20 up to 600 MHz)' : 'MHz (' + fr[0] + '–' + fr[1] + ')';
+  if ($('tuneVoltHint')) $('tuneVoltHint').textContent = 'mV (' + mv[0] + '–' + mv[1] + ')';
+  if ($('tuneApply')) $('tuneApply').textContent = nano ? 'Apply Mode' : 'Apply Tuning';
   syncProfileOptions();
   const fan = caps ? caps.fan : 'none';
   show('fanSection', !!SYS && fan && fan !== 'none');
@@ -2790,7 +2798,7 @@ function renderChips(chips, perChip) {
 
     // Header row: ASIC label and offset badge on the right
     const nameRow = mk('div', 'ctname');
-    nameRow.appendChild(mk('span', null, 'ASIC ' + idx));
+    nameRow.appendChild(mk('span', null, 'C' + String(idx + 1).padStart(2, '0')));
 
     const rawOff = (c.offset_mhz != null) ? c.offset_mhz : ((activeOffsets && Number.isFinite(idx)) ? activeOffsets[idx] : 0);
     const off = Number.isFinite(+rawOff) ? Math.round(+rawOff) : 0;
@@ -3015,8 +3023,13 @@ function renderFans(fans) {
 // Nano-style per-mode thermal limits only apply where the device declares a power ceiling.
 function tempLimitC(freqMhz) {
   if (!hasCeiling() || freqMhz == null) return null;
-  if (typeof LAST_OWNER_STATUS !== 'undefined' && LAST_OWNER_STATUS && LAST_OWNER_STATUS.enabled && LAST_OWNER_STATUS.profile === 'max_hash') {
-    return 94;
+  if (typeof LAST_OWNER_STATUS !== 'undefined' && LAST_OWNER_STATUS && LAST_OWNER_STATUS.enabled) {
+    if (LAST_OWNER_STATUS.profile === 'max_hash') return 94;
+    if (typeof LAST_OWNER_STATUS.fan_target_c === 'number' && Number.isFinite(LAST_OWNER_STATUS.fan_target_c)) {
+      return Math.round(LAST_OWNER_STATUS.fan_target_c + 2);
+    }
+    const pLimits = { balanced: 90, efficient: 85, quiet: 80, max_hash: 94, target: 92 };
+    if (LAST_OWNER_STATUS.profile && pLimits[LAST_OWNER_STATUS.profile] != null) return pLimits[LAST_OWNER_STATUS.profile];
   }
   const modes = [[210, 80], [338, 85], [420, 90]];
   let best = null, bestDist = Infinity;
@@ -3431,9 +3444,11 @@ async function pollDetail() {
     if (Array.isArray(nd.chip_offset_mhz)) {
       const changed = JSON.stringify(CHIP_OFFSETS) !== JSON.stringify(nd.chip_offset_mhz);
       CHIP_OFFSETS = nd.chip_offset_mhz;
+      if (changed) renderChipOffsetInputs();
       if ((changed || !hadDetail || (nd.chips && nd.chips.length)) && LAST) render(LAST);
     } else if (CHIP_OFFSETS.length > 0) {
       CHIP_OFFSETS = [];
+      renderChipOffsetInputs();
       if (LAST) render(LAST);
     }
     if (typeof nd.paused === 'boolean') {
@@ -3514,6 +3529,7 @@ async function applyTuning() {
 function renderChipOffsetInputs() {
   const grid = $('chipOffsetGrid');
   if (!grid) return;
+  if (grid.children.length > 0 && document.activeElement && grid.contains(document.activeElement)) return;
   const count = (CHIP_OFFSETS && CHIP_OFFSETS.length > 0) ? CHIP_OFFSETS.length : 12;
   if (grid.children.length === count) {
     for (let i = 0; i < count; i++) {
@@ -3528,7 +3544,7 @@ function renderChipOffsetInputs() {
   for (let i = 0; i < count; i++) {
     const val = (CHIP_OFFSETS && CHIP_OFFSETS[i] != null) ? CHIP_OFFSETS[i] : 0;
     html += '<label style="display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--dim)">'
-      + '<span>C' + i + '</span>'
+      + '<span>C' + String(i + 1).padStart(2, '0') + '</span>'
       + '<input type="number" id="chipOffset' + i + '" min="-150" max="50" step="1" value="' + val + '" autocomplete="off" style="width:100%">'
       + '</label>';
   }
@@ -4039,13 +4055,16 @@ function mpMergeLive(fresh) {
     if (reasons) reasons.textContent = mpReasonText(p.reject_reasons);
   });
 }
-async function loadPool() {
+async function loadPool(forceRender = false) {
   try {
     const r = await fetch('/api/v0/pools');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
     const fresh = (d.pools || []).map(p => Object.assign(mpBlank(), p, { password: '' }));
-    if (!mpEditing || !mpPools.length) {
+    const poolModal = $('menu-pool');
+    const focusedInPool = !!(poolModal && document.activeElement && poolModal.contains(document.activeElement));
+    const alreadyRendered = !!($('poolList') && $('poolList').children.length === fresh.length && mpPools.length === fresh.length);
+    if ((forceRender && !mpEditing) || !mpPools.length || (!mpEditing && !focusedInPool && !alreadyRendered)) {
       mpPools = fresh.length ? fresh : [Object.assign(mpBlank(), { weight: 100 })];
       mpRender();
     } else {
@@ -4077,7 +4096,7 @@ async function savePool() {
     setMsg('poolMsg', 'saved ✓ — applied live, no reboot', true);
     mpEditing = false;
     mpPools.forEach(p => { p.password = ''; });
-    loadPool();
+    loadPool(true);
   } catch (e) { setMsg('poolMsg', 'failed: ' + e); }
   finally { mpPaintSum(); }
 }
@@ -4094,7 +4113,7 @@ if ($('poolEven')) $('poolEven').addEventListener('click', mpSplitEven);
 if ($('poolReset')) $('poolReset').addEventListener('click', () => {
   mpEditing = false;
   setMsg('poolMsg', '');
-  loadPool();
+  loadPool(true);
 });
 async function poolApplyNow() {
   const how = $('poolReboot').dataset.apply;
@@ -4151,6 +4170,7 @@ function syncTargetMode() {
 
 function renderOwnerTune(o) {
   LAST_OWNER_STATUS = o;
+  if (LAST) checkAlerts(LAST);
   let ownTxt = 'tuner off';
   if (o.enabled) {
     ownTxt = modeLabel(o) + ' / ' + (o.phase || '?');
@@ -4177,6 +4197,11 @@ function renderOwnerTune(o) {
   const best = $('atbest'), list = $('atlist'), st = $('at-phase-label'), pcElem = $('at-per-chip');
   if (pcElem) {
     if (o.per_chip) {
+      if (Array.isArray(o.per_chip.offsets_mhz) && JSON.stringify(CHIP_OFFSETS) !== JSON.stringify(o.per_chip.offsets_mhz)) {
+        CHIP_OFFSETS = o.per_chip.offsets_mhz;
+        renderChipOffsetInputs();
+        if (LAST) render(LAST);
+      }
       let pcText = 'Per-chip: ' + (o.per_chip.phase || 'on');
       if (o.per_chip.last_event) pcText += ' · ' + o.per_chip.last_event;
       pcElem.textContent = pcText;
@@ -4384,8 +4409,8 @@ function openMenu(key) {
     loadFanState();
   }
   if (key === 'pool') {
-    loadPool();
-    if (!poolPollTimer) poolPollTimer = setInterval(loadPool, 5000);
+    loadPool(true);
+    if (!poolPollTimer) poolPollTimer = setInterval(() => loadPool(false), 5000);
   }
   if (key === 'sound' && boardFamily() === 'nano3s') {
     pollSoundStatus();

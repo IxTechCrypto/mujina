@@ -261,7 +261,8 @@ impl ChipTuner {
             self.restart_keeping_marks();
             self.discard = self.cfg.discard_ticks;
             self.last_event = format!(
-                "chip {chip}: reverted at once (fail {board_fail:.1}%, {:.1} W, temp {:.1} C)",
+                "C{:02}: reverted at once (fail {board_fail:.1}%, {:.1} W, temp {:.1} C)",
+                chip + 1,
                 m.board_w, m.die_temp_c[chip]
             );
             return true;
@@ -343,7 +344,8 @@ impl ChipTuner {
             && total >= 1.0 - self.cfg.total_guard;
         if keep {
             let kept = format!(
-                "chip {chip}: kept {:+} MHz (chip {:+.1}%, board {:+.1}%)",
+                "C{:02}: kept {:+} MHz (chip {:+.1}%, board {:+.1}%)",
+                chip + 1,
                 self.offsets[chip],
                 chip_gain * 100.0,
                 (step - 1.0) * 100.0
@@ -365,7 +367,8 @@ impl ChipTuner {
         self.mark_done(chip, up);
         self.discard = self.cfg.discard_ticks;
         self.last_event = format!(
-            "chip {chip}: reverted to {from:+} MHz (chip {:+.1}%, board {:+.1}%)",
+            "C{:02}: reverted to {from:+} MHz (chip {:+.1}%, board {:+.1}%)",
+            chip + 1,
             chip_gain * 100.0,
             (step - 1.0) * 100.0
         );
@@ -389,7 +392,7 @@ impl ChipTuner {
         self.offsets[chip] = from + step;
         self.phase = ChipPhase::Trial { chip, from };
         self.discard = self.cfg.discard_ticks;
-        self.last_event = format!("chip {chip}: trying {:+} MHz", self.offsets[chip]);
+        self.last_event = format!("C{:02}: trying {:+} MHz", chip + 1, self.offsets[chip]);
         true
     }
 

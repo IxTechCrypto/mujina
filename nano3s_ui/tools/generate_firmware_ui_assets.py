@@ -850,23 +850,18 @@ def tpl_ip_cyber():
     b2 = d.textbbox((0, 0), "NETWORK", font=f_hdr)
     w1, w2 = b1[2] - b1[0], b2[2] - b2[0]
     hx = CX - (w1 + 4 * SCALE + w2) // 2
-    hy = CY - 82 * SCALE
+    hy = CY - 84 * SCALE
     d.text((hx, hy), "//", font=f_hdr, fill=mag)
     d.text((hx + w1 + 4 * SCALE, hy), "NETWORK", font=f_hdr, fill=cyan)
 
-    hw, hh = 166 * SCALE, 52 * SCALE
-    hx0, hy0 = CX - hw // 2, CY - 40 * SCALE
+    hw, hh = 182 * SCALE, 54 * SCALE
+    hx0, hy0 = CX - hw // 2, CY - 44 * SCALE
     draw_chamfered_card(d, hx0, hy0, hw, hh, 8 * SCALE, card_bg, (0, 240, 255, 170), 1.4 * SCALE, left_neon_color=cyan)
-    draw_centered_text(d, CX, hy0 + 5 * SCALE, "IPV4 ADDRESS // DHCP", f_lbl, dim)
+    draw_centered_text(d, CX, hy0 + 4.5 * SCALE, "IPV4 ADDRESS // DHCP", f_lbl, dim)
 
-    tw, th = 66 * SCALE, 36 * SCALE
-    gap = 6 * SCALE
-    tx1, tx2 = CX - tw - gap // 2, CX + gap // 2
-    ty = CY + 20 * SCALE
-    draw_chamfered_card(d, tx1, ty, tw, th, 5 * SCALE, card_bg, (27, 255, 156, 150), 1.1 * SCALE, left_neon_color=green)
-    draw_centered_text(d, tx1 + tw // 2, ty + 4 * SCALE, "SIGNAL", f_lbl, dim)
-    draw_chamfered_card(d, tx2, ty, tw, th, 5 * SCALE, card_bg, (255, 46, 151, 150), 1.1 * SCALE, left_neon_color=mag)
-    draw_centered_text(d, tx2 + tw // 2, ty + 4 * SCALE, "WEB UI", f_lbl, dim)
+    tw, th = 144 * SCALE, 44 * SCALE
+    tx, ty = CX - tw // 2, CY + 18 * SCALE
+    draw_chamfered_card(d, tx, ty, tw, th, 6 * SCALE, card_bg, (27, 255, 156, 155), 1.2 * SCALE, left_neon_color=green)
     return crop_to_240(scr)
 
 
@@ -893,20 +888,13 @@ def tpl_ip_minimal():
 
     d = ImageDraw.Draw(scr, "RGBA")
     draw_centered_text(d, CX, CY - 82 * SCALE, "NETWORK", get_font(SEGOE_BOLD, 9.5 * SCALE), (45, 62, 80, 255))
-    draw_glass_card(scr, CX - 59 * SCALE, CY - 63 * SCALE, 118 * SCALE, 17 * SCALE, 8.5 * SCALE, glass_pill, glass_rim, shadow_col, rim_w=1.2)
-    draw_glass_card(scr, CX - 83 * SCALE, CY - 40 * SCALE, 166 * SCALE, 52 * SCALE, 14 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.4)
-    tw, th = 66 * SCALE, 36 * SCALE
-    gap = 6 * SCALE
-    tx1, tx2 = CX - tw - gap // 2, CX + gap // 2
-    ty = CY + 20 * SCALE
-    draw_glass_card(scr, tx1, ty, tw, th, 10 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.2)
-    draw_glass_card(scr, tx2, ty, tw, th, 10 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.2)
+    draw_glass_card(scr, CX - 63 * SCALE, CY - 66 * SCALE, 126 * SCALE, 18 * SCALE, 9 * SCALE, glass_pill, glass_rim, shadow_col, rim_w=1.2)
+    draw_glass_card(scr, CX - 90 * SCALE, CY - 42 * SCALE, 180 * SCALE, 54 * SCALE, 15 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.5)
+    draw_glass_card(scr, CX - 72 * SCALE, CY + 19 * SCALE, 144 * SCALE, 44 * SCALE, 12 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.3)
 
     d = ImageDraw.Draw(scr, "RGBA")
     f_lbl = get_font(SEGOE_REG, 7.2 * SCALE)
-    draw_centered_text(d, CX, CY - 40 * SCALE + 5 * SCALE, "IPv4 Address (DHCP)", f_lbl, (78, 95, 118, 255))
-    draw_centered_text(d, tx1 + tw // 2, ty + 4 * SCALE, "Signal", f_lbl, (78, 95, 118, 255))
-    draw_centered_text(d, tx2 + tw // 2, ty + 4 * SCALE, "Dashboard", f_lbl, (78, 95, 118, 255))
+    draw_centered_text(d, CX, CY - 42 * SCALE + 4.5 * SCALE, "IPv4 Address", f_lbl, (78, 95, 118, 255))
     return crop_to_240(scr)
 
 
@@ -922,19 +910,14 @@ def tpl_ip_parasite():
     bw_1px = max(1, int(round(1.1 * SCALE)))
     draw_centered_text(d, CX, CY - 82 * SCALE, "// NET_CONFIG //", f_hdr, white)
 
-    hw, hh = 166 * SCALE, 52 * SCALE
-    hx0, hy0 = CX - hw // 2, CY - 40 * SCALE
+    hw, hh = 180 * SCALE, 54 * SCALE
+    hx0, hy0 = CX - hw // 2, CY - 44 * SCALE
     d.rectangle([hx0, hy0, hx0 + hw, hy0 + hh], outline=border_col, width=bw_1px)
-    draw_centered_text(d, CX, hy0 + 5 * SCALE, "IPV4_ADDR [DHCP]:", f_lbl, dim)
+    draw_centered_text(d, CX, hy0 + 4.5 * SCALE, "IPV4_ADDR [DHCP]:", f_lbl, dim)
 
-    tw, th = 66 * SCALE, 36 * SCALE
-    gap = 6 * SCALE
-    tx1, tx2 = CX - tw - gap // 2, CX + gap // 2
-    ty = CY + 20 * SCALE
-    d.rectangle([tx1, ty, tx1 + tw, ty + th], outline=border_col, width=bw_1px)
-    draw_centered_text(d, tx1 + tw // 2, ty + 4 * SCALE, "RSSI", f_lbl, dim)
-    d.rectangle([tx2, ty, tx2 + tw, ty + th], outline=border_col, width=bw_1px)
-    draw_centered_text(d, tx2 + tw // 2, ty + 4 * SCALE, "HTTPD", f_lbl, dim)
+    tw, th = 144 * SCALE, 44 * SCALE
+    tx, ty = CX - tw // 2, CY + 18 * SCALE
+    d.rectangle([tx, ty, tx + tw, ty + th], outline=border_col, width=bw_1px)
     return crop_to_240(scr)
 
 
@@ -998,14 +981,17 @@ FONT_CHARS = [chr(c) for c in range(32, 127)] + ["\u00b0", "\u2022"]  # ASCII 32
 
 FONT_SPECS = [
     ("font_orbitron_29", ORBITRON, 29.0),
+    ("font_orbitron_22", ORBITRON, 22.0),
     ("font_orbitron_19", ORBITRON, 19.0),
     ("font_orbitron_12", ORBITRON, 11.8),
     ("font_space_8", SPACE_MONO, 8.2),
     ("font_bahn_33", BAHNSCHRIFT, 33.0),
+    ("font_bahn_28", BAHNSCHRIFT, 28.0),
     ("font_bahn_22", BAHNSCHRIFT, 22.0),
     ("font_bahn_13", BAHNSCHRIFT, 13.5),
     ("font_segoe_8", SEGOE_BOLD, 8.4),
     ("font_courier_31", COURIER_BOLD, 31.0),
+    ("font_courier_22", COURIER_BOLD, 22.0),
     ("font_courier_20", COURIER_BOLD, 20.0),
     ("font_courier_13", COURIER_BOLD, 12.8),
     ("font_courier_8", COURIER_BOLD, 8.4),

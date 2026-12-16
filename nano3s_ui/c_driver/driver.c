@@ -1195,20 +1195,19 @@ static void refresh_ip_themed(ui_theme_t theme) {
         else sig_segs = 2;
     }
 
-    char rssi_buf[24], url_buf[48];
+    char rssi_buf[24];
     if (online && is_eth) {
         int spd = eth_link_speed_mbps("eth0");
         if (spd >= 1000) snprintf(rssi_buf, sizeof(rssi_buf), "1 Gbps");
-        else if (spd > 0) snprintf(rssi_buf, sizeof(rssi_buf), "%dMb", spd);
+        else if (spd > 0) snprintf(rssi_buf, sizeof(rssi_buf), "%d Mbps", spd);
         else snprintf(rssi_buf, sizeof(rssi_buf), "WIRED");
     } else if (online && have_rssi) {
         snprintf(rssi_buf, sizeof(rssi_buf), "%d dBm", rssi);
     } else if (online) {
-        snprintf(rssi_buf, sizeof(rssi_buf), "GOOD");
+        snprintf(rssi_buf, sizeof(rssi_buf), "CONNECTED");
     } else {
         snprintf(rssi_buf, sizeof(rssi_buf), has_eth_dev ? "NO LINK" : "-- dBm");
     }
-    if (online) snprintf(url_buf, sizeof(url_buf), "http://%s", ip);
 
     if (theme == THEME_MINIMAL) {
         memcpy(ui_fb, bg_ip_minimal, sizeof(ui_fb));
@@ -1216,36 +1215,40 @@ static void refresh_ip_themed(ui_theme_t theme) {
         ui_draw_smooth_arc(107.0f, 125.0f, sig_sweep, 6.5f, online ? COL_MIN_MINT : COL_MIN_HOT, online ? COL_MIN_MINT : COL_MIN_HOT, 255);
         ui_draw_smooth_arc(107.0f, 305.0f, online ? 110.0f : 22.0f, 6.5f, COL_MIN_ROYAL, COL_MIN_SKY, 255);
 
-        ui_fill_circle(71.0f, 65.5f, 2.8f, online ? COL_MIN_MINT : COL_MIN_HOT, 255);
-        const char *min_badge = online ? (is_eth ? "eth0 \xe2\x80\xa2 Wired" : "wlan0 \xe2\x80\xa2 Connected") : (has_eth_dev ? "eth0 \xe2\x80\xa2 No Link" : "wlan0 \xe2\x80\xa2 No WiFi");
-        draw_text_xy(&font_segoe_8, 79, 59, min_badge, COL_MIN_INK);
+        ui_fill_circle(68.0f, 63.0f, 3.0f, online ? COL_MIN_MINT : COL_MIN_HOT, 255);
+        const char *min_badge = online ? (is_eth ? "eth0 \xe2\x80\xa2 Wired" : "wlan0 \xe2\x80\xa2 Wi-Fi") : (has_eth_dev ? "eth0 \xe2\x80\xa2 No Link" : "wlan0 \xe2\x80\xa2 Offline");
+        draw_text_xy(&font_segoe_8, 76, 57, min_badge, COL_MIN_INK);
 
         const char *ip_txt = online ? ip : (has_eth_dev ? "NO LINK" : "NO WIFI");
-        const ui_font_t *ipf = fit_font_or_fallback(&font_bahn_22, &font_bahn_13, 146, ip_txt);
-        draw_text_centered(ipf, 120, 97, ip_txt, online ? COL_MIN_ROYAL : COL_MIN_HOT);
+        const ui_font_t *ipf = fit_font_or_fallback(&font_bahn_28, &font_bahn_22, 166, ip_txt);
+        draw_text_centered(ipf, 120, (ipf == &font_bahn_28) ? 97 : 100, ip_txt, online ? COL_MIN_ROYAL : COL_MIN_HOT);
 
-        draw_text_centered(&font_bahn_13, 84, 155, rssi_buf, COL_MIN_MINT);
-        draw_text_centered(&font_bahn_13, 156, 155, "Port 80", COL_MIN_ROYAL);
-        draw_text_centered(&font_segoe_8, 120, 184, online ? url_buf : "Waiting for DHCP", COL_MIN_SUB);
+        const char *min_lbl = (is_eth || has_eth_dev) ? "Wired Speed" : "Wi-Fi Signal";
+        draw_text_centered(&font_segoe_8, 120, 144, min_lbl, COL_MIN_SUB);
+        const ui_font_t *lf = fit_font_or_fallback(&font_bahn_22, &font_bahn_13, 132, rssi_buf);
+        draw_text_centered(lf, 120, (lf == &font_bahn_22) ? 157 : 161, rssi_buf, online ? COL_MIN_MINT : COL_MIN_HOT);
+        if (!online) draw_text_centered(&font_segoe_8, 120, 187, "Waiting for DHCP", COL_MIN_SUB);
     } else if (theme == THEME_PARASITE) {
         memcpy(ui_fb, bg_ip_parasite, sizeof(ui_fb));
         int on_ticks = online ? ((sig_segs * 14) / 6) : 0;
         ui_draw_radial_ticks(14, 135.0f, 90.0f, 106.0f, 103.0f, 111.0f, 3, on_ticks, COL_WHITE, COL_PARA_RED, -1, COL_PARA_DARK, 1.1f, 0.6f);
         ui_draw_radial_ticks(14, 315.0f, 90.0f, 106.0f, 103.0f, 111.0f, 3, online ? 14 : 2, COL_WHITE, COL_PARA_RED, -1, COL_PARA_DARK, 1.1f, 0.6f);
 
-        ui_fill_rect(56, 57, 128, 15, online ? COL_WHITE : COL_PARA_RED);
-        const char *para_badge = online ? (is_eth ? "[ ETH0 : WIRED ]" : "[ WLAN0 : BOUND ]") : (has_eth_dev ? "[ NO ETH LINK ]" : "[ NO WIFI LINK ]");
-        draw_text_centered(&font_courier_8, 120, 60, para_badge, COL_BLACK);
+        ui_fill_rect(57, 54, 126, 15, online ? COL_WHITE : COL_PARA_RED);
+        const char *para_badge = online ? (is_eth ? "[ ETH0 // WIRED ]" : "[ WLAN0 // UP ]") : (has_eth_dev ? "[ ETH0 // DOWN ]" : "[ WLAN0 // DOWN ]");
+        draw_text_centered(&font_courier_8, 120, 57, para_badge, COL_BLACK);
 
         const char *ip_txt = online ? ip : "DISCONNECTED";
-        const ui_font_t *ipf = fit_font_or_fallback(&font_courier_20, &font_courier_13, 148, ip_txt);
-        draw_text_centered(ipf, 120, 98, ip_txt, online ? COL_WHITE : COL_PARA_RED);
+        const ui_font_t *ipf = (measure_text_px(&font_courier_22, ip_txt) <= 168) ? &font_courier_22 :
+                               ((measure_text_px(&font_courier_20, ip_txt) <= 172) ? &font_courier_20 : &font_courier_13);
+        int ipy = (ipf == &font_courier_22) ? 97 : ((ipf == &font_courier_20) ? 98 : 102);
+        draw_text_centered(ipf, 120, ipy, ip_txt, online ? COL_WHITE : COL_PARA_RED);
 
-        if (online && !is_eth && have_rssi) snprintf(rssi_buf, sizeof(rssi_buf), "%ddBm", rssi);
-        draw_text_centered(&font_courier_13, 84, 155, rssi_buf, COL_WHITE);
-        draw_text_centered(&font_courier_13, 156, 155, "PORT 80", COL_WHITE);
-        if (online) snprintf(url_buf, sizeof(url_buf), "> http://%s", ip); else snprintf(url_buf, sizeof(url_buf), has_eth_dev ? "> DHCP_WAIT..." : "> STA_RETRY...");
-        draw_text_centered(&font_courier_8, 120, 184, url_buf, COL_WHITE);
+        const char *para_lbl = (is_eth || has_eth_dev) ? "WIRED_SPEED" : "WIFI_SIGNAL";
+        draw_text_centered(&font_courier_8, 120, 143, para_lbl, COL_PARA_DIM);
+        const ui_font_t *lf = fit_font_or_fallback(&font_courier_20, &font_courier_13, 132, rssi_buf);
+        draw_text_centered(lf, 120, (lf == &font_courier_20) ? 156 : 160, rssi_buf, online ? COL_WHITE : COL_PARA_RED);
+        if (!online) draw_text_centered(&font_courier_8, 120, 187, has_eth_dev ? "> DHCP_WAIT..." : "> STA_RETRY...", COL_PARA_DIM);
     } else if (theme == THEME_DUNE) {
         draw_dune_bg();
         float span = 96.0f, gap = 3.0f, seg = (span - 5.0f * gap) / 6.0f;
@@ -1258,19 +1261,26 @@ static void refresh_ip_themed(ui_theme_t theme) {
             ui_draw_wedge_arc(109.0f, a2, seg, 6.0f, lc, 255);
         }
 
+        draw_text_centered(&font_dune_12, 120, 35, "NETWORK", COL_DUNE_SOLAR);
+
         uint16_t st_col = online ? COL_DUNE_IBAD : COL_DUNE_HOT;
-        ui_draw_chamfer_pill(59, 57, 122, 16, COL_DUNE_CARD, COL_DUNE_SPICE);
-        ui_fill_circle(68.0f, 65.0f, 2.6f, st_col, 255);
-        const char *dune_badge = online ? (is_eth ? "ETH0 // WIRED" : "WLAN0 // ONLINE") : (has_eth_dev ? "NO ETH LINK" : "NO WIFI LINK");
-        draw_text_xy(&font_space_8, 75, 60, dune_badge, st_col);
+        ui_draw_chamfer_pill(55, 53, 130, 17, COL_DUNE_CARD, COL_DUNE_SPICE);
+        ui_fill_circle(64.0f, 61.5f, 2.6f, st_col, 255);
+        const char *dune_badge = online ? (is_eth ? "ETH0 // WIRED" : "WLAN0 // UP") : (has_eth_dev ? "ETH0 // NO LINK" : "WLAN0 // DOWN");
+        draw_text_xy(&font_space_8, 71, 56, dune_badge, st_col);
 
+        draw_text_centered(&font_space_8, 120, 79, "IPV4 ADDRESS", COL_DUNE_DIM);
         const char *ip_txt = online ? ip : "DISCONNECTED";
-        const ui_font_t *ipf = fit_font_or_fallback(&font_dune_18, &font_dune_15, 174, ip_txt);
-        draw_text_centered(ipf, 120, (ipf == &font_dune_18) ? 95 : 98, ip_txt, online ? COL_WHITE : COL_DUNE_HOT);
+        const ui_font_t *ipf = fit_font_or_fallback(&font_dune_26, &font_dune_18, 194, ip_txt);
+        draw_text_centered(ipf, 120, (ipf == &font_dune_26) ? 94 : 98, ip_txt, online ? COL_WHITE : COL_DUNE_HOT);
 
-        draw_text_centered(&font_orbitron_12, 84, 155, rssi_buf, online ? COL_DUNE_IBAD : COL_DUNE_DIM);
-        draw_text_centered(&font_orbitron_12, 156, 155, "HTTP :80", COL_DUNE_SOLAR);
-        draw_text_centered(&font_space_8, 120, 184, online ? url_buf : (has_eth_dev ? "WAITING FOR DHCP" : "STA MODE RETRY"), COL_DUNE_DIM);
+        ui_fill_rect(64, 128, 112, 1, COL_DUNE_SPICE);
+
+        const char *dune_lbl = (is_eth || has_eth_dev) ? "WIRED SPEED" : "WIFI SIGNAL";
+        draw_text_centered(&font_space_8, 120, 138, dune_lbl, COL_DUNE_DIM);
+        const ui_font_t *lf = fit_font_or_fallback(&font_dune_18, &font_dune_15, 160, rssi_buf);
+        draw_text_centered(lf, 120, (lf == &font_dune_18) ? 153 : 155, rssi_buf, online ? COL_DUNE_IBAD : COL_DUNE_HOT);
+        if (!online) draw_text_centered(&font_space_8, 120, 185, has_eth_dev ? "WAITING FOR DHCP" : "STA MODE RETRY", COL_DUNE_DIM);
     } else {
         /* THEME_CYBERPUNK */
         memcpy(ui_fb, bg_ip_cyber, sizeof(ui_fb));
@@ -1285,18 +1295,22 @@ static void refresh_ip_themed(ui_theme_t theme) {
         }
 
         uint16_t st_col = online ? COL_CYBER_GREEN : COL_HOT_RED;
-        ui_draw_chamfer_pill(59, 57, 122, 16, online ? COL_CYBER_PILL : COL_CYBER_WARN, st_col);
-        ui_fill_circle(68.0f, 65.0f, 2.6f, st_col, 255);
-        const char *cyber_badge = online ? (is_eth ? "ETH0 // WIRED" : "WLAN0 // ONLINE") : (has_eth_dev ? "NO ETH LINK" : "NO WIFI LINK");
-        draw_text_xy(&font_space_8, 75, 60, cyber_badge, st_col);
+        ui_draw_chamfer_pill(56, 53, 128, 16, online ? COL_CYBER_PILL : COL_CYBER_WARN, st_col);
+        ui_fill_circle(64.0f, 61.0f, 2.6f, st_col, 255);
+        const char *cyber_badge = online ? (is_eth ? "ETH0 // WIRED" : "WLAN0 // UP") : (has_eth_dev ? "ETH0 // NO LINK" : "WLAN0 // OFFLINE");
+        draw_text_xy(&font_space_8, 71, 56, cyber_badge, st_col);
 
         const char *ip_txt = online ? ip : "DISCONNECTED";
-        const ui_font_t *ipf = fit_font_or_fallback(&font_orbitron_19, &font_orbitron_12, 146, ip_txt);
-        draw_text_centered(ipf, 120, 98, ip_txt, online ? COL_WHITE : COL_HOT_RED);
+        const ui_font_t *ipf = (measure_text_px(&font_orbitron_22, ip_txt) <= 168) ? &font_orbitron_22 :
+                               ((measure_text_px(&font_orbitron_19, ip_txt) <= 172) ? &font_orbitron_19 : &font_orbitron_12);
+        int ipy = (ipf == &font_orbitron_22) ? 95 : ((ipf == &font_orbitron_19) ? 97 : 101);
+        draw_text_centered(ipf, 120, ipy, ip_txt, online ? COL_WHITE : COL_HOT_RED);
 
-        draw_text_centered(&font_orbitron_12, 84, 155, rssi_buf, online ? COL_CYBER_GREEN : COL_CYBER_DIM);
-        draw_text_centered(&font_orbitron_12, 156, 155, "HTTP :80", COL_CYAN);
-        draw_text_centered(&font_space_8, 120, 184, online ? url_buf : (has_eth_dev ? "WAITING FOR DHCP" : "STA MODE RETRY"), COL_CYBER_LIGHT);
+        const char *cyber_lbl = (is_eth || has_eth_dev) ? "WIRED SPEED" : "WIFI SIGNAL";
+        draw_text_centered(&font_space_8, 120, 143, cyber_lbl, COL_CYBER_DIM);
+        const ui_font_t *lf = fit_font_or_fallback(&font_orbitron_19, &font_orbitron_12, 132, rssi_buf);
+        draw_text_centered(lf, 120, (lf == &font_orbitron_19) ? 156 : 160, rssi_buf, online ? COL_CYBER_GREEN : COL_HOT_RED);
+        if (!online) draw_text_centered(&font_space_8, 120, 187, has_eth_dev ? "WAITING FOR DHCP" : "STA MODE RETRY", COL_CYBER_DIM);
     }
 
     blit_ui_fb(ui_fb);
