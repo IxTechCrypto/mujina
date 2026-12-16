@@ -15,6 +15,7 @@ use mujina_esp32::bm1370::{Bm1370Chain, ChainHashrateWindow};
 use mujina_esp32::chip_tuner::{
     tmux_safe_clamp, vr_fan_duty_pct, AsicFanLoop, Stage2ChipTuner, Stage2Goal, Stage2Metrics,
     ASIC_FAN_MIN_PCT, MAX_BASE_FREQ_MHZ, MAX_VCORE_MV, MIN_BASE_FREQ_MHZ, MIN_VCORE_MV,
+    VR_FAN_MIN_PCT,
 };
 use mujina_esp32::tuner_core::{
     AutoTuner, Metrics as Stage1Metrics, SearchMemory, TuneAction, TunePhase, TuneProfile,
@@ -30,7 +31,7 @@ use mujina_esp32::lcd_driver::{rgb565, DmaFramebuffer, St7789Panel};
 use mujina_esp32::hud_data::HudData;
 use mujina_esp32::lcd_hud::{Screen, UiTheme};
 use mujina_esp32::net_web::{
-    compute_merkle_root, connect_wifi, eval_fan_curve_pct, extract_reject_reason,
+    compute_merkle_root, connect_wifi, extract_reject_reason,
     hash_to_wire_words, header_difficulty, load_config_nvs, load_tuner_memory_nvs,
     new_shared_telemetry, psu_info, record_reject_reason, reset_reason_name,
     save_tuner_memory_nvs, start_captive_dns_server, start_http_server,
@@ -989,7 +990,11 @@ fn app_main() {
         guard.psu_preset = psu_hud;
         guard.psu_budget_w = psu_budget_w;
         guard.tuner.profile = cfg.tuner_profile.clone();
-        guard.tuner.fan_target_c = if cfg.tuner_profile == "max_hash" { 63.0 } else { 60.0 };
+        guard.fan_auto = cfg.fan_auto;
+        guard.fan_target_c = cfg.fan_target_c;
+        guard.tuner.fan_target_c = cfg.fan_target_c;
+        guard.fan_manual_pct = cfg.fan_manual_pct;
+        guard.fan_vr_manual_pct = cfg.fan_vr_manual_pct;
         guard.pool_url = format!("stratum+tcp://{}:{}", cfg.pool_host, cfg.pool_port);
         guard.pool_user = cfg.pool_user.clone();
         guard.reset_reason = reset_reason;
@@ -1053,7 +1058,7 @@ fn app_main() {
     let mut tick: u32 = 0;
     let mut disp_rev: u64 = 1;
     let mut last_fault_pushed: Option<String> = None;
-    let mut cached_fan_curve: Vec<(f32, u8)> = vec![(50.0, 30), (58.0, 50), (60.0, 80), (62.0, 100)];
+    let mut last_fan_loop_tick = Instant::now();
     let mut shares_accepted: u64 = 0;
     let mut shares_rejected: u64 = 0;
     let mut reject_reasons: Vec<(String, u64)> = Vec::new();
@@ -1141,7 +1146,7 @@ fn app_main() {
             last_lcd_hb_warn = Instant::now();
         }
         // Consume dashboard control flags (pool update, pause/resume, manual tuning, autotuner reset).
-        let (pool_dirty, pause_req, manual_req, tuner_dirty, preset, ui_theme, fan_auto, fan_manual_pct, screen_req) =
+        let (pool_dirty, pause_req, manual_req, tuner_dirty, preset, ui_theme, fan_auto, fan_target_c, fan_manual_pct, fan_vr_manual_pct, screen_req) =
             if let Ok(mut g) = telemetry.lock() {
                 let p_dirty = g.pool_dirty;
                 g.pool_dirty = false;
@@ -1150,9 +1155,6 @@ fn app_main() {
                 let t_dirty = g.tuner.dirty;
                 g.tuner.dirty = false;
                 let s_req = g.screen_req.take();
-                if tick % SENSOR_POLL_TICKS == 0 {
-                    cached_fan_curve = g.fan_curve.clone();
-                }
                 (
                     p_dirty,
                     p_req,
@@ -1161,7 +1163,9 @@ fn app_main() {
                     g.psu_preset,
                     g.ui_theme,
                     g.fan_auto,
+                    g.fan_target_c,
                     g.fan_manual_pct,
+                    g.fan_vr_manual_pct,
                     s_req,
                 )
             } else {
@@ -1173,7 +1177,9 @@ fn app_main() {
                     "1B",
                     initial_theme,
                     true,
+                    60.0,
                     DEFAULT_FAN_DUTY_PCT,
+                    60,
                     None,
                 )
             };
@@ -1639,19 +1645,30 @@ fn app_main() {
             let thermal_emergency = fault_latched
                 || max_chip_temp_c.is_none_or(|t| !t.is_finite() || t >= 72.0)
                 || vr_temp_opt.is_none_or(|v| !v.is_finite() || v >= 80.0);
-            // EMC2302 ch1 = VR fan (>= 40%, follows VRM temp); ch2 = ASIC fan (die-temp curve).
+            // EMC2302 ch1 = VR fan (>= 40%, follows VRM temp in Auto); ch2 = ASIC fan (closed-loop on target ASIC temp).
+            if fan_auto && !thermal_emergency && last_fan_loop_tick.elapsed() >= Duration::from_secs(AUTOTUNE_INTERVAL_S) {
+                last_fan_loop_tick = Instant::now();
+                let (eff_target, eff_cap) = if stage1.is_enabled() {
+                    let cap = stage1.temp_cap_c();
+                    (fan_target_c.clamp(50.0, (cap - 1.5).max(50.0)), cap)
+                } else {
+                    (fan_target_c.clamp(50.0, 65.0), (fan_target_c.clamp(50.0, 65.0) + 4.0).clamp(58.0, 69.0))
+                };
+                let _ = asic_fan_loop.step(max_chip_temp_c, eff_target, eff_cap);
+            }
             let (target_vr_fan, target_fan) = if thermal_emergency {
                 asic_fan_loop.force_full();
                 (100, 100)
+            } else if !fan_auto {
+                (
+                    fan_vr_manual_pct.max(vr_fan_duty_pct(vr_temp_opt)).clamp(VR_FAN_MIN_PCT, 100),
+                    fan_manual_pct.clamp(ASIC_FAN_MIN_PCT, 100),
+                )
             } else {
-                let asic = if !fan_auto {
-                    fan_manual_pct.min(100)
-                } else if stage1.is_enabled() {
-                    asic_fan_loop.duty_percent()
-                } else {
-                    eval_fan_curve_pct(&cached_fan_curve, max_chip_temp_c.unwrap_or(80.0))
-                };
-                (vr_fan_duty_pct(vr_temp_opt), asic.max(ASIC_FAN_MIN_PCT))
+                (
+                    vr_fan_duty_pct(vr_temp_opt),
+                    asic_fan_loop.duty_percent().clamp(ASIC_FAN_MIN_PCT, 100),
+                )
             };
             if target_fan != fan_pct || target_vr_fan != vr_fan_pct {
                 if let Some(bus) = i2c.as_mut() {
@@ -1773,14 +1790,6 @@ fn app_main() {
                             }
                         }
 
-                        if fan_auto {
-                            let _ = asic_fan_loop.step(
-                                max_chip_temp_c,
-                                tu.fan_target_c.clamp(55.0, (stage1.temp_cap_c() - 1.5).max(55.0)),
-                                stage1.temp_cap_c(),
-                            );
-                        }
-
                         tu.phase = String::from(stage1.phase().as_str());
                         let (avg_t, avg_n) = stage1.averaging_progress();
                         tu.avg_ticks = avg_t;
@@ -1796,7 +1805,7 @@ fn app_main() {
                         if stage1.phase() == TunePhase::Locked && tu.per_chip_enabled && tmux_ok {
                             if let [Some(t0), Some(t1), Some(t2), Some(t3)] = chip_temps {
                                 stage2.set_power_cap_w(stage1.power_cap_w());
-                                stage2.set_chip_temp_cap_c((stage1.temp_cap_c() - 0.5).min(tu.fan_target_c + 2.0));
+                                stage2.set_chip_temp_cap_c((stage1.temp_cap_c() - 0.5).min(fan_target_c + 2.0));
                                 stage2.set_goal(if tu.profile == "efficient" || tu.profile == "quiet" {
                                     Stage2Goal::Efficiency
                                 } else {

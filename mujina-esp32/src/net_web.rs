@@ -197,6 +197,10 @@ pub struct DeviceConfig {
     pub tuner_profile: String,
     /// Last selected PSU preset (`1A`, `2A`, `1B`, `4A`); defaults to `1B` (192 W = 80% of 12 V 20 A XT60).
     pub psu_preset: String,
+    pub fan_auto: bool,
+    pub fan_target_c: f32,
+    pub fan_manual_pct: u8,
+    pub fan_vr_manual_pct: u8,
 }
 
 impl Default for DeviceConfig {
@@ -211,6 +215,10 @@ impl Default for DeviceConfig {
             ui_theme: String::from(DEFAULT_UI_THEME),
             tuner_profile: String::from("efficient"),
             psu_preset: String::from(DEFAULT_PSU_PRESET),
+            fan_auto: true,
+            fan_target_c: 60.0,
+            fan_manual_pct: 50,
+            fan_vr_manual_pct: 60,
         }
     }
 }
@@ -255,6 +263,26 @@ pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
     let psu_preset = nvs_get_string(&store, "psu_preset")
         .filter(|s| psu_info(s).is_some())
         .unwrap_or_else(|| String::from(DEFAULT_PSU_PRESET));
+    let fan_auto = store.get_u8("fan_auto").ok().flatten().map_or(true, |v| v != 0);
+    let fan_target_c = store
+        .get_u16("fan_tgt_c10")
+        .ok()
+        .flatten()
+        .map(|v| (v as f32) / 10.0)
+        .filter(|c| (50.0..=65.0).contains(c))
+        .unwrap_or(60.0);
+    let fan_manual_pct = store
+        .get_u8("fan_asic_pct")
+        .ok()
+        .flatten()
+        .map(|v| v.clamp(crate::chip_tuner::ASIC_FAN_MIN_PCT, 100))
+        .unwrap_or(50);
+    let fan_vr_manual_pct = store
+        .get_u8("fan_vr_pct")
+        .ok()
+        .flatten()
+        .map(|v| v.clamp(crate::chip_tuner::VR_FAN_MIN_PCT, 100))
+        .unwrap_or(60);
 
     DeviceConfig {
         wifi_ssid,
@@ -266,6 +294,10 @@ pub fn load_config_nvs(nvs: &EspDefaultNvsPartition) -> DeviceConfig {
         ui_theme,
         tuner_profile,
         psu_preset,
+        fan_auto,
+        fan_target_c,
+        fan_manual_pct,
+        fan_vr_manual_pct,
     }
 }
 
@@ -292,6 +324,11 @@ pub fn save_config_nvs(nvs: &EspDefaultNvsPartition, cfg: &DeviceConfig) -> Resu
         DEFAULT_PSU_PRESET
     };
     store.set_str("psu_preset", psu_preset)?;
+    store.set_u8("fan_auto", if cfg.fan_auto { 1 } else { 0 })?;
+    let tgt_c10 = (cfg.fan_target_c.clamp(50.0, 65.0) * 10.0).round() as u16;
+    store.set_u16("fan_tgt_c10", tgt_c10)?;
+    store.set_u8("fan_asic_pct", cfg.fan_manual_pct.clamp(crate::chip_tuner::ASIC_FAN_MIN_PCT, 100))?;
+    store.set_u8("fan_vr_pct", cfg.fan_vr_manual_pct.clamp(crate::chip_tuner::VR_FAN_MIN_PCT, 100))?;
     Ok(())
 }
 
@@ -480,7 +517,9 @@ pub struct LiveTelemetry {
     /// LCD screen index requested over HTTP (`PATCH /api/v0/display/screen`), consumed by the display loop.
     pub screen_req: Option<u8>,
     pub fan_auto: bool,
+    pub fan_target_c: f32,
     pub fan_manual_pct: u8,
+    pub fan_vr_manual_pct: u8,
     pub fan_curve: Vec<(f32, u8)>,
     pub psu_preset: &'static str,
     pub psu_budget_w: f32,
@@ -539,7 +578,9 @@ impl Default for LiveTelemetry {
             btc_price_usd: None,
             screen_req: None,
             fan_auto: true,
-            fan_manual_pct: 25,
+            fan_target_c: 60.0,
+            fan_manual_pct: 50,
+            fan_vr_manual_pct: 60,
             fan_curve: vec![(50.0, 30), (58.0, 50), (60.0, 80), (62.0, 100)],
             psu_preset: DEFAULT_PSU_PRESET,
             psu_budget_w: DEFAULT_PSU_BUDGET_W,
@@ -1106,8 +1147,16 @@ pub fn parse_manual_tuning_patch(
     Ok((next_freq, next_mv))
 }
 
-/// Parse `PATCH /api/v0/boards/nerdqx/fan` (`{auto, percent}` or `{mode, manual_duty_percent}`).
-pub fn parse_fan_patch(body: &str) -> Result<(bool, Option<u8>), &'static str> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FanPatch {
+    pub auto: bool,
+    pub target_temp_c: Option<f32>,
+    pub percent: Option<u8>,
+    pub vreg_percent: Option<u8>,
+}
+
+/// Parse `PATCH /api/v0/boards/nerdqx/fan` (`{auto, target_temp_c, percent, vreg_percent}` or `{mode, manual_duty_percent}`).
+pub fn parse_fan_patch(body: &str) -> Result<FanPatch, &'static str> {
     let auto = if let Some(a) = extract_json_bool_field(body, "\"auto\"") {
         a
     } else if let Some(mode) = extract_json_string_field(body, "\"mode\"") {
@@ -1119,20 +1168,44 @@ pub fn parse_fan_patch(body: &str) -> Result<(bool, Option<u8>), &'static str> {
     } else {
         return Err("missing auto or mode field");
     };
-    let pct_opt = extract_json_f64_field(body, "\"percent\"")
-        .or_else(|| extract_json_f64_field(body, "\"manual_duty_percent\""));
-    let pct = if let Some(p) = pct_opt {
-        if !p.is_finite() || !(0.0..=100.0).contains(&p) {
-            return Err("fan percent out of range");
+    let target_temp_c = if let Some(t) = extract_json_f64_field(body, "\"target_temp_c\"") {
+        if !t.is_finite() || !(50.0..=65.0).contains(&t) {
+            return Err("target_temp_c must be between 50 and 65");
         }
-        Some((p.round() as u8).clamp(25, 100))
+        Some(t as f32)
     } else {
         None
     };
-    if !auto && pct.is_none() {
+    let pct_opt = extract_json_f64_field(body, "\"percent\"")
+        .or_else(|| extract_json_f64_field(body, "\"asic_percent\""))
+        .or_else(|| extract_json_f64_field(body, "\"manual_duty_percent\""));
+    let percent = if let Some(p) = pct_opt {
+        if !p.is_finite() || !(0.0..=100.0).contains(&p) {
+            return Err("fan percent out of range");
+        }
+        Some((p.round() as u8).clamp(crate::chip_tuner::ASIC_FAN_MIN_PCT, 100))
+    } else {
+        None
+    };
+    let vr_opt = extract_json_f64_field(body, "\"vreg_percent\"")
+        .or_else(|| extract_json_f64_field(body, "\"vr_percent\""));
+    let vreg_percent = if let Some(p) = vr_opt {
+        if !p.is_finite() || !(0.0..=100.0).contains(&p) {
+            return Err("vreg_percent out of range");
+        }
+        Some((p.round() as u8).clamp(crate::chip_tuner::VR_FAN_MIN_PCT, 100))
+    } else {
+        None
+    };
+    if !auto && percent.is_none() && vreg_percent.is_none() {
         return Err("manual fan mode requires percent");
     }
-    Ok((auto, pct))
+    Ok(FanPatch {
+        auto,
+        target_temp_c,
+        percent,
+        vreg_percent,
+    })
 }
 
 /// Parse `PATCH /api/v0/boards/nerdqx/fan-curve` (`{"points":[{"temp_c":...,"duty_pct":...},...]}`).
@@ -1655,10 +1728,14 @@ fn handle_http_client(
             };
             // Remember the selected profile so the next boot starts at the matching operating point.
             let new_profile = next_tuner.profile.clone();
+            let next_fan_target = next_tuner.fan_target_c;
             let profile_changed = new_profile != snap.tuner.profile
                 && matches!(new_profile.as_str(), "quiet" | "efficient" | "balanced" | "max_hash");
             let updated_snap = if let Ok(mut guard) = telemetry.lock() {
                 guard.tuner = next_tuner;
+                if profile_changed {
+                    guard.fan_target_c = next_fan_target;
+                }
                 guard.clone()
             } else {
                 snap
@@ -1666,6 +1743,7 @@ fn handle_http_client(
             if profile_changed {
                 let mut cfg = load_config_nvs(nvs);
                 cfg.tuner_profile = new_profile;
+                cfg.fan_target_c = next_fan_target;
                 let _ = save_config_nvs(nvs, &cfg);
             }
             let json = format_autotune_json(&updated_snap);
@@ -1694,9 +1772,22 @@ fn handle_http_client(
             let json = format!("{{\"ok\":true,\"frequency_mhz\":{freq_mhz:.1},\"core_voltage_mv\":{mv}}}");
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
         }
+        ("GET", "/api/v0/boards/nerdqx/fan") => {
+            let snap = telemetry.lock().map(|g| g.clone()).unwrap_or_default();
+            let json = format!(
+                "{{\"auto\":{},\"target_temp_c\":{:.1},\"percent\":{},\"vreg_percent\":{},\"live_asic_pct\":{},\"live_vr_pct\":{}}}",
+                snap.fan_auto,
+                snap.fan_target_c,
+                snap.fan_manual_pct,
+                snap.fan_vr_manual_pct,
+                snap.fan_pct,
+                snap.fan_vr_pct
+            );
+            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
         ("PATCH", "/api/v0/boards/nerdqx/fan") | ("POST", "/api/v0/boards/nerdqx/fan") => {
             let body_str = String::from_utf8_lossy(&body);
-            let (auto, pct_opt) = match parse_fan_patch(&body_str) {
+            let patch = match parse_fan_patch(&body_str) {
                 Ok(v) => v,
                 Err(msg) => {
                     let err = format!("{{\"error\":\"{msg}\"}}");
@@ -1704,42 +1795,61 @@ fn handle_http_client(
                     return;
                 }
             };
-            let eff_pct = if let Ok(mut guard) = telemetry.lock() {
-                guard.fan_auto = auto;
-                if let Some(p) = pct_opt {
+            let (eff_auto, eff_tgt, eff_pct, eff_vr) = if let Ok(mut guard) = telemetry.lock() {
+                guard.fan_auto = patch.auto;
+                if let Some(t) = patch.target_temp_c {
+                    guard.fan_target_c = t;
+                    guard.tuner.fan_target_c = t;
+                }
+                if let Some(p) = patch.percent {
                     guard.fan_manual_pct = p;
-                    if !auto {
+                    if !patch.auto {
                         guard.fan_pct = p;
                     }
                 }
-                guard.fan_pct
+                if let Some(v) = patch.vreg_percent {
+                    guard.fan_vr_manual_pct = v;
+                    if !patch.auto {
+                        guard.fan_vr_pct = v;
+                    }
+                }
+                (guard.fan_auto, guard.fan_target_c, guard.fan_manual_pct, guard.fan_vr_manual_pct)
             } else {
-                pct_opt.unwrap_or(50)
+                (
+                    patch.auto,
+                    patch.target_temp_c.unwrap_or(60.0),
+                    patch.percent.unwrap_or(50),
+                    patch.vreg_percent.unwrap_or(60),
+                )
             };
-            let json = format!("{{\"ok\":true,\"auto\":{auto},\"percent\":{eff_pct}}}");
-            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
-        }
-        ("GET", "/api/v0/boards/nerdqx/fan-curve") => {
-            let snap = telemetry.lock().map(|g| g.clone()).unwrap_or_default();
-            let json = format_fan_curve_json(&snap.fan_curve);
-            write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
-        }
-        ("PATCH", "/api/v0/boards/nerdqx/fan-curve")
-        | ("POST", "/api/v0/boards/nerdqx/fan-curve") => {
-            let body_str = String::from_utf8_lossy(&body);
-            let pts = match parse_fan_curve_patch(&body_str) {
-                Ok(p) => p,
-                Err(msg) => {
-                    let err = format!("{{\"error\":\"{msg}\"}}");
-                    write_http_response(&mut stream, "400 Bad Request", "application/json", &[], err.as_bytes());
+            #[cfg(feature = "esp32s3")]
+            {
+                let mut cfg = load_config_nvs(nvs);
+                cfg.fan_auto = eff_auto;
+                cfg.fan_target_c = eff_tgt;
+                cfg.fan_manual_pct = eff_pct;
+                cfg.fan_vr_manual_pct = eff_vr;
+                if let Err(e) = save_config_nvs(nvs, &cfg) {
+                    let err = format!("{{\"error\":\"failed to persist fan config: {e:?}\"}}");
+                    write_http_response(&mut stream, "500 Internal Server Error", "application/json", &[], err.as_bytes());
                     return;
                 }
-            };
-            let json = format_fan_curve_json(&pts);
-            if let Ok(mut guard) = telemetry.lock() {
-                guard.fan_curve = pts;
             }
+            let json = format!(
+                "{{\"ok\":true,\"auto\":{eff_auto},\"target_temp_c\":{eff_tgt:.1},\"percent\":{eff_pct},\"vreg_percent\":{eff_vr}}}"
+            );
             write_http_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes());
+        }
+        ("GET", "/api/v0/boards/nerdqx/fan-curve")
+        | ("PATCH", "/api/v0/boards/nerdqx/fan-curve")
+        | ("POST", "/api/v0/boards/nerdqx/fan-curve") => {
+            write_http_response(
+                &mut stream,
+                "410 Gone",
+                "application/json",
+                &[],
+                b"{\"error\":\"fan curve removed; use /api/v0/boards/nerdqx/fan\"}",
+            );
         }
         ("PATCH", "/api/v0/boards/nerdqx/pause")
         | ("POST", "/api/v0/boards/nerdqx/pause") => {
@@ -2348,10 +2458,10 @@ pub fn format_system_json(t: &LiveTelemetry) -> String {
             "\"pool\":{{\"endpoint\":\"/api/v0/pool\",\"apply\":\"live\"}},",
             "\"power\":{{\"shared_rail\":true,\"ceiling_w\":null,\"psu_contract_w\":{:.1}}},",
             "\"boards\":[{{\"name\":\"nerdqx\",\"model\":\"NerdQX\",\"family\":\"nerdqx\",\"chips\":{},\"chip_count\":{},",
-            "\"limits\":{{\"freq_mhz\":[{},{}],\"core_mv\":[{},{}],\"die_target_c\":[58,63],",
+            "\"limits\":{{\"freq_mhz\":[{},{}],\"core_mv\":[{},{}],\"die_target_c\":[50,65],",
             "\"fan_min_pct\":{{\"vr\":{},\"asic\":{}}}}},\"profiles\":{},",
             "\"caps\":{{\"chip_grid\":\"per_chip\",\"temps\":[\"asic\",\"vr\"],",
-            "\"fan\":\"board\",\"fan_curve\":true,",
+            "\"fan\":\"board\",\"fan_curve\":false,\"fan_target_temp\":true,\"fan_vreg\":true,",
             "\"tuner\":\"/api/v0/boards/nerdqx/autotune\",",
             "\"manual_tuning\":\"/api/v0/boards/nerdqx/tuning\",",
             "\"psu\":\"/api/v0/boards/nerdqx/psu\"}}}}]}}"
@@ -3922,7 +4032,9 @@ mod tests {
         let sys = format_system_json(&t);
         assert!(sys.contains("\"tuner\":\"/api/v0/boards/nerdqx/autotune\""));
         assert!(sys.contains("\"manual_tuning\":\"/api/v0/boards/nerdqx/tuning\""));
-        assert!(sys.contains("\"fan_curve\":true"));
+        assert!(sys.contains("\"fan_curve\":false"));
+        assert!(sys.contains("\"fan_target_temp\":true"));
+        assert!(sys.contains("\"fan_vreg\":true"));
         assert!(sys.contains("\"psu_contract_w\":192.0"));
         assert!(sys.contains("\"ceiling_w\":null"));
         assert!(sys.contains("\"family\":\"nerdqx\""));
@@ -3971,9 +4083,20 @@ mod tests {
         );
         assert!(parse_manual_tuning_patch(r#"{}"#, 495.0, 1150).is_err());
 
-        assert_eq!(parse_fan_patch(r#"{"auto":false,"percent":72}"#), Ok((false, Some(72))));
-        assert_eq!(parse_fan_patch(r#"{"auto":false,"percent":0}"#), Ok((false, Some(25))));
-        assert_eq!(parse_fan_patch(r#"{"mode":"auto"}"#), Ok((true, None)));
+        assert_eq!(
+            parse_fan_patch(r#"{"auto":false,"percent":72,"vreg_percent":85}"#),
+            Ok(FanPatch { auto: false, target_temp_c: None, percent: Some(72), vreg_percent: Some(85) })
+        );
+        assert_eq!(
+            parse_fan_patch(r#"{"auto":false,"percent":0,"vreg_percent":10}"#),
+            Ok(FanPatch { auto: false, target_temp_c: None, percent: Some(25), vreg_percent: Some(40) })
+        );
+        assert_eq!(
+            parse_fan_patch(r#"{"mode":"auto","target_temp_c":62}"#),
+            Ok(FanPatch { auto: true, target_temp_c: Some(62.0), percent: None, vreg_percent: None })
+        );
+        assert!(parse_fan_patch(r#"{"auto":true,"target_temp_c":45}"#).is_err());
+        assert!(parse_fan_patch(r#"{"auto":true,"target_temp_c":66}"#).is_err());
         assert!(parse_fan_patch(r#"{"auto":false}"#).is_err());
 
         let pts = parse_fan_curve_patch(
