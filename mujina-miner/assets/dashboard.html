@@ -1826,38 +1826,29 @@
   <div class="sec">Fan Control<span class="sec-sub" id="fanNote"></span></div>
   <div class="card" style="max-width:560px">
     <div class="row">
-      <label for="fanMode">Mode</label>
-      <select id="fanMode" style="background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit">
-        <option value="auto" selected>Auto (curve + chip-limit escalation)</option>
-        <option value="manual">Manual</option>
-      </select>
+      <label>Mode</label>
+      <div style="display:flex;gap:8px;flex:1">
+        <button type="button" class="btn pri" id="fanModeAuto" style="flex:1">Auto</button>
+        <button type="button" class="btn" id="fanModeManual" style="flex:1">Manual</button>
+      </div>
     </div>
+    <div class="row" id="fanAutoRow" style="display:none">
+      <label for="fanTargetTemp">Target ASIC Temp <small style="color:var(--dim)">°C (50–65)</small></label>
+      <input type="number" id="fanTargetTemp" min="50" max="65" step="1" value="60" autocomplete="off">
+    </div>
+    <div id="fanAutoHint" style="display:none;font-size:12px;color:var(--dim);margin:6px 0 8px 0">Automatic thermal cooling active.</div>
     <div class="row" id="fanManualRow" style="display:none">
-      <label for="fanDuty">Fan Duty <small style="color:var(--dim)">% (0-100, no floor)</small></label>
+      <label for="fanDuty"><span id="fanDutyLabel">Fan Speed</span> <small id="fanDutyHint" style="color:var(--dim)">% (0–100)</small></label>
       <input type="number" id="fanDuty" name="fan_duty_percent" min="0" max="100" step="1" value="50" autocomplete="off">
+    </div>
+    <div class="row" id="fanVrRow" style="display:none">
+      <label for="fanVrDuty">VREG Fan <small id="fanVrHint" style="color:var(--dim)">% (40–100)</small></label>
+      <input type="number" id="fanVrDuty" min="40" max="100" step="1" value="60" autocomplete="off">
     </div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px">
       <button class="btn pri wbtn" id="fanApply">Apply</button>
     </div>
     <div class="msg" id="fanMsg"></div>
-  </div>
-  </div>
-
-  <div id="curveSection" style="display:none;margin-top:16px">
-  <!-- Fan Curve -->
-  <div class="sec">Fan Curve<span class="sec-sub" id="curveNote">ASIC die temp (58–63 °C BM1370 target) → duty% baseline, used in Auto mode — saved immediately</span></div>
-  <div class="card" style="max-width:560px">
-    <svg id="curvePreview" viewBox="0 0 300 120" style="width:100%;height:120px;display:block;margin-bottom:10px;background:var(--panel2);border:1px solid var(--line);border-radius:6px">
-      <g id="curveGrid" stroke="var(--line)" stroke-width="1"></g>
-      <polyline id="curveLine" fill="none" stroke="var(--cyan)" stroke-width="2"></polyline>
-      <g id="curveDots" fill="var(--cyan)"></g>
-    </svg>
-    <div id="curvePoints"></div>
-    <div style="display:flex;gap:10px;justify-content:space-between;margin-top:10px">
-      <button class="btn" id="curveAddPoint">+ Add Point</button>
-      <button class="btn pri wbtn" id="curveApply">Save Curve</button>
-    </div>
-    <div class="msg" id="curveMsg"></div>
   </div>
   </div>
 
@@ -2571,7 +2562,6 @@ function applySystem() {
     on.power = !!(dev.can_reboot || dev.can_restart_miner || PAUSE_AVAILABLE);
     on.tuning = any(c => c.tuner || c.manual_tuning);
     on.fan = any(c => c.fan && c.fan !== 'none');
-    on.curve = any(c => c.fan_curve);
     on.pool = true;
     on.led = true;
     on.firmware = !!(SYS.firmware && (SYS.firmware.update === 'bundle' || SYS.firmware.update === 'ota'));
@@ -2665,15 +2655,20 @@ function applyBoardCaps() {
   const fan = caps ? caps.fan : 'none';
   show('fanSection', !!SYS && fan && fan !== 'none');
   $('fanNote').textContent = fan === 'harness'
-    ? 'Controlled by the device harness: Auto follows the fan curve (and escalates to 100% if a chip runs too hot); Manual holds a fixed duty.'
-    : 'Board fan: Auto lets the board regulate temperature; Manual holds a fixed duty.';
-  show('curveSection', !!(caps && caps.fan_curve));
-  if ($('curveNote')) {
-    $('curveNote').textContent = nano
-      ? 'Outlet-temp → duty% baseline, used in Auto mode — saved immediately, applied within ~1s'
-      : 'ASIC die temp (58–63 °C BM1370 target) → duty% baseline, used in Auto mode — saved immediately';
-  }
-  if (caps && caps.fan_curve && CURVE_FOR !== name) { CURVE_FOR = name; loadCurve(); }
+    ? 'Auto regulates cooling automatically; Manual holds a fixed fan speed.'
+    : (caps && caps.fan_vreg
+      ? 'Auto holds target ASIC temp (VREG automatic); Manual sets ASIC speed and VREG minimum floor (VREG thermal ramp & 100% emergency override stay active).'
+      : 'Auto holds target ASIC temp; Manual holds a fixed fan speed.');
+  const limFan = (boardInfo(name) || {}).limits || null;
+  const asicMin = (limFan && limFan.fan_min_pct && limFan.fan_min_pct.asic != null) ? limFan.fan_min_pct.asic : 0;
+  const vrMin = (limFan && limFan.fan_min_pct && limFan.fan_min_pct.vr != null) ? limFan.fan_min_pct.vr : 40;
+  if ($('fanDutyLabel')) $('fanDutyLabel').textContent = (caps && caps.fan_vreg) ? 'ASIC Fan' : 'Fan Speed';
+  if ($('fanDutyHint')) $('fanDutyHint').textContent = `% (${asicMin}–100)`;
+  $('fanDuty').min = asicMin;
+  if ($('fanVrDuty')) $('fanVrDuty').min = vrMin;
+  if ($('fanVrHint')) $('fanVrHint').textContent = `% (${vrMin}–100)`;
+  syncFanMode();
+  if (fan === 'board' && FAN_FOR !== name) { FAN_FOR = name; loadFanState(); }
   if (b && nano === false && TUNE_FOR !== name) {
     TUNE_FOR = name;
     if (b.freq_mhz != null) $('tuneFreq').value = Math.round(b.freq_mhz);
@@ -2682,7 +2677,7 @@ function applyBoardCaps() {
   const multi = boardNames().length > 1;
   show('boardTabs', multi);
 }
-let CURVE_FOR = null, TUNE_FOR = null;
+let FAN_FOR = null, TUNE_FOR = null;
 
 // ---- write spacing: the device accepts one command per ~6 s ----
 let WRITE_UNTIL = 0;
@@ -3577,102 +3572,63 @@ async function applyChipOffsets() {
 }
 
 // ---- Fan ----
-function syncFanMode() { show('fanManualRow', $('fanMode').value === 'manual'); }
+let FAN_MODE = 'auto';
+function setFanMode(mode) {
+  FAN_MODE = (mode === 'manual') ? 'manual' : 'auto';
+  syncFanMode();
+}
+function syncFanMode() {
+  const caps = activeCaps();
+  const hasTarget = !!(caps && caps.fan_target_temp);
+  const hasVreg = !!(caps && caps.fan_vreg);
+  if ($('fanModeAuto')) $('fanModeAuto').classList.toggle('pri', FAN_MODE === 'auto');
+  if ($('fanModeManual')) $('fanModeManual').classList.toggle('pri', FAN_MODE === 'manual');
+  show('fanAutoRow', FAN_MODE === 'auto' && hasTarget);
+  show('fanAutoHint', FAN_MODE === 'auto' && !hasTarget);
+  show('fanManualRow', FAN_MODE === 'manual');
+  show('fanVrRow', FAN_MODE === 'manual' && hasVreg);
+}
+async function loadFanState() {
+  const name = activeName(), caps = activeCaps();
+  if (!name || !caps || caps.fan !== 'board') return;
+  try {
+    const r = await fetch(boardUrl('fan', name));
+    if (!r.ok) return;
+    const d = await r.json();
+    if (typeof d.auto === 'boolean') FAN_MODE = d.auto ? 'auto' : 'manual';
+    if (d.target_temp_c != null && $('fanTargetTemp')) $('fanTargetTemp').value = Math.round(d.target_temp_c);
+    if (d.percent != null && $('fanDuty')) $('fanDuty').value = Math.round(d.percent);
+    if (d.vreg_percent != null && $('fanVrDuty')) $('fanVrDuty').value = Math.round(d.vreg_percent);
+    syncFanMode();
+  } catch (e) { /* leave current defaults */ }
+}
 async function applyFan() {
   const name = activeName(), caps = activeCaps();
   if (!name || !caps || !caps.fan || caps.fan === 'none') { setMsg('fanMsg', 'no fan control for this board'); return; }
   if (writeBusy('fanMsg')) return;
-  const mode = $('fanMode').value;
+  const mode = FAN_MODE;
   const duty = +$('fanDuty').value;
-  // Host boards (caps.fan "board") take {auto, percent}; the Nano 3S
-  // harness (caps.fan "harness") takes {mode, manual_duty_percent}.
-  const body = caps.fan === 'board'
-    ? (mode === 'manual' ? { auto: false, percent: duty } : { auto: true })
-    : (mode === 'manual' ? { mode, manual_duty_percent: duty } : { mode });
+  const targetC = $('fanTargetTemp') ? +$('fanTargetTemp').value : 60;
+  const vregDuty = $('fanVrDuty') ? +$('fanVrDuty').value : 60;
+  let body;
+  if (caps.fan === 'board') {
+    if (mode === 'manual') {
+      body = caps.fan_vreg ? { auto: false, percent: duty, vreg_percent: vregDuty } : { auto: false, percent: duty };
+    } else {
+      body = caps.fan_target_temp ? { auto: true, target_temp_c: targetC } : { auto: true };
+    }
+  } else {
+    body = mode === 'manual' ? { mode: 'manual', manual_duty_percent: duty } : { mode: 'auto' };
+  }
   setMsg('fanMsg', 'applying…');
   lockWrites();
   try {
     await sendJson('PATCH', boardUrl('fan', name), body);
-    setMsg('fanMsg', mode === 'manual' ? 'applied: manual duty ' + duty + '% ✓' : 'applied: auto ✓', true);
+    const okMsg = mode === 'manual'
+      ? (caps.fan_vreg ? `applied: manual ASIC ${duty}% / VREG ${vregDuty}% ✓` : `applied: manual ${duty}% ✓`)
+      : (caps.fan_target_temp ? `applied: auto (target ${targetC}°C) ✓` : 'applied: auto ✓');
+    setMsg('fanMsg', okMsg, true);
   } catch (e) { setMsg('fanMsg', 'fan command failed (' + e.message + ')'); }
-}
-
-// ---- Fan curve ----
-let CURVE_POINTS = [];
-function renderCurveRows() {
-  const wrap = $('curvePoints');
-  wrap.textContent = '';
-  CURVE_POINTS.forEach((p, i) => {
-    const row = mk('div', 'row');
-    row.style.cssText = 'display:flex;gap:10px;align-items:flex-end;margin-bottom:8px';
-    const cell = (label, cls, min, max, step, val) => {
-      const c = mk('div'); c.style.flex = '1';
-      const l = mk('label', null, label); l.style.cssText = 'font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)';
-      const inp = document.createElement('input');
-      inp.type = 'number'; inp.className = cls; inp.name = cls; inp.autocomplete = 'off'; inp.min = min; inp.max = max; inp.step = step; inp.value = val; inp.style.width = '100%';
-      c.append(l, inp);
-      return [c, inp];
-    };
-    const [c1, tIn] = cell(hasCeiling() ? 'Outlet °C' : 'ASIC °C', 'curveTemp', 0, 150, 0.5, p.temp_c);
-    const [c2, dIn] = cell('Duty %', 'curveDuty', 0, 100, 1, p.duty_pct);
-    tIn.addEventListener('input', () => { CURVE_POINTS[i].temp_c = +tIn.value; drawCurvePreview(); });
-    dIn.addEventListener('input', () => { CURVE_POINTS[i].duty_pct = +dIn.value; drawCurvePreview(); });
-    const rm = mk('button', 'btn', '×'); rm.type = 'button'; rm.title = 'Remove point'; rm.style.padding = '9px 12px';
-    rm.addEventListener('click', () => {
-      if (CURVE_POINTS.length <= 2) { setMsg('curveMsg', 'need at least 2 points'); return; }
-      CURVE_POINTS.splice(i, 1);
-      renderCurveRows(); drawCurvePreview();
-    });
-    row.append(c1, c2, rm);
-    wrap.appendChild(row);
-  });
-}
-function drawCurvePreview() {
-  const W = 300, H = 120, PAD = 8;
-  const pts = CURVE_POINTS.slice().sort((a, b) => a.temp_c - b.temp_c);
-  const grid = $('curveGrid');
-  grid.innerHTML = '';
-  for (let i = 1; i < 4; i++) {
-    const y = PAD + (H - 2 * PAD) * i / 4;
-    grid.innerHTML += '<line x1="' + PAD + '" y1="' + y + '" x2="' + (W - PAD) + '" y2="' + y + '" />';
-  }
-  if (!pts.length) { $('curveLine').setAttribute('points', ''); $('curveDots').innerHTML = ''; return; }
-  const tMin = Math.min(...pts.map(p => p.temp_c)), tMax = Math.max(...pts.map(p => p.temp_c), tMin + 1);
-  const x = t => PAD + (W - 2 * PAD) * (t - tMin) / (tMax - tMin);
-  const y = d => H - PAD - (H - 2 * PAD) * (d / 100);
-  $('curveLine').setAttribute('points', pts.map(p => x(p.temp_c).toFixed(1) + ',' + y(p.duty_pct).toFixed(1)).join(' '));
-  $('curveDots').innerHTML = pts.map(p => '<circle cx="' + x(p.temp_c).toFixed(1) + '" cy="' + y(p.duty_pct).toFixed(1) + '" r="3.5"></circle>').join('');
-}
-async function loadCurve() {
-  const name = activeName(), caps = activeCaps();
-  if (!name || !caps || !caps.fan_curve) return;
-  try {
-    const r = await fetch(boardUrl('fan-curve', name));
-    if (!r.ok) return;
-    const d = await r.json();
-    if (d.points && d.points.length) { CURVE_POINTS = d.points; renderCurveRows(); drawCurvePreview(); }
-  } catch (e) { /* leave whatever is shown */ }
-}
-function addCurvePoint() {
-  if (CURVE_POINTS.length >= 8) { setMsg('curveMsg', 'max 8 points'); return; }
-  const last = CURVE_POINTS[CURVE_POINTS.length - 1] || { temp_c: 40, duty_pct: 30 };
-  CURVE_POINTS.push({ temp_c: last.temp_c + 5, duty_pct: Math.min(100, last.duty_pct + 15) });
-  renderCurveRows(); drawCurvePreview();
-}
-async function applyCurve() {
-  const name = activeName(), caps = activeCaps();
-  if (!name || !caps || !caps.fan_curve) { setMsg('curveMsg', 'no fan curve for this board'); return; }
-  if (CURVE_POINTS.length < 2) { setMsg('curveMsg', 'need at least 2 points'); return; }
-  if (writeBusy('curveMsg')) return;
-  setMsg('curveMsg', 'saving…');
-  lockWrites();
-  try {
-    const r = await sendJson('PATCH', boardUrl('fan-curve', name), { points: CURVE_POINTS });
-    const d = await r.json();
-    if (d.points) CURVE_POINTS = d.points;
-    renderCurveRows(); drawCurvePreview();
-    setMsg('curveMsg', 'saved ✓ (' + CURVE_POINTS.length + ' points)', true);
-  } catch (e) { setMsg('curveMsg', 'save failed (' + e.message + ')'); }
 }
 
 // ---- Power ----
@@ -4425,6 +4381,7 @@ function openMenu(key) {
   if (key === 'fan') {
     renderModalBoardTabs('fanBoardTabs');
     applyBoardCaps();
+    loadFanState();
   }
   if (key === 'pool') {
     loadPool();
@@ -4476,10 +4433,9 @@ $('tunePreset').addEventListener('change', syncTunePreset);
 $('tuneApply').addEventListener('click', applyTuning);
 $('chipOffsetApply').addEventListener('click', applyChipOffsets);
 $('chipOffsetReset').addEventListener('click', resetChipOffsets);
-$('fanMode').addEventListener('change', syncFanMode);
+$('fanModeAuto').addEventListener('click', () => setFanMode('auto'));
+$('fanModeManual').addEventListener('click', () => setFanMode('manual'));
 $('fanApply').addEventListener('click', applyFan);
-$('curveAddPoint').addEventListener('click', addCurvePoint);
-$('curveApply').addEventListener('click', applyCurve);
 $('pauseBtn').addEventListener('click', togglePause);
 $('rebootBtn').addEventListener('click', rebootDevice);
 $('restartBtn').addEventListener('click', restartMiner);

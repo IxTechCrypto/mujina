@@ -11,6 +11,8 @@ pub(crate) struct BoardCaps {
     pub temps: Vec<&'static str>,
     pub fan: &'static str,
     pub fan_curve: bool,
+    pub fan_target_temp: bool,
+    pub fan_vreg: bool,
     pub tuner: Option<String>,
     pub manual_tuning: Option<String>,
 }
@@ -23,7 +25,9 @@ impl BoardCaps {
             chip_grid: "per_chip",
             temps: vec!["asic", "outlet"],
             fan: "harness",
-            fan_curve: true,
+            fan_curve: false,
+            fan_target_temp: false,
+            fan_vreg: false,
             tuner: Some(format!("/api/v0/boards/{name}/tuner")),
             manual_tuning: Some(format!("/api/v0/boards/{name}/tuning")),
         }
@@ -31,7 +35,7 @@ impl BoardCaps {
 
     /// Generic board with no extra controls wired in this build.
     pub(crate) fn generic() -> Self {
-        Self { chip_grid: "none", temps: vec!["asic"], fan: "none", fan_curve: false, tuner: None, manual_tuning: None }
+        Self { chip_grid: "none", temps: vec!["asic"], fan: "none", fan_curve: false, fan_target_temp: false, fan_vreg: false, tuner: None, manual_tuning: None }
     }
 }
 
@@ -217,6 +221,8 @@ pub(crate) fn build_system(i: &SystemInfo) -> Value {
                 "temps": b.caps.temps,
                 "fan": b.caps.fan,
                 "fan_curve": b.caps.fan_curve,
+                "fan_target_temp": b.caps.fan_target_temp,
+                "fan_vreg": b.caps.fan_vreg,
                 "tuner": b.caps.tuner,
                 "manual_tuning": b.caps.manual_tuning,
             },
@@ -272,7 +278,9 @@ mod tests {
         assert_eq!(b["caps"]["chip_grid"], "per_chip");
         assert_eq!(b["caps"]["temps"], json!(["asic", "outlet"]));
         assert_eq!(b["caps"]["fan"], "harness");
-        assert_eq!(b["caps"]["fan_curve"], true);
+        assert_eq!(b["caps"]["fan_curve"], false);
+        assert_eq!(b["caps"]["fan_target_temp"], false);
+        assert_eq!(b["caps"]["fan_vreg"], false);
         assert_eq!(b["caps"]["tuner"], "/api/v0/boards/nano3s-0/tuner");
         assert_eq!(b["caps"]["manual_tuning"], "/api/v0/boards/nano3s-0/tuning");
     }
