@@ -76,6 +76,15 @@ fn main() {
         .unwrap_or_else(|e| panic!("open {BEEPER_DEV}: {e}"));
     eprintln!("fb_button: exclusively controlling {BUTTON_DEV}; event0 reset remains unchanged");
 
+    // Keep PWM duration out of the input and redraw loop. Drop stale feedback.
+    let (tones, receiver) = std::sync::mpsc::sync_channel::<(Instant, i32, u64)>(1);
+    thread::spawn(move || {
+        for (queued, hz, ms) in receiver {
+            if queued.elapsed() < Duration::from_millis(40) {
+                beep(&mut beeper, hz, ms);
+            }
+        }
+    });
     let mut screen = nano_panel::Screen::default();
     screen.clear();
     screen.load_preferences();
@@ -90,7 +99,12 @@ fn main() {
             events: 1,
             revents: 0,
         };
-        let ready = unsafe { poll(&mut fds, 1, if key.idle() && last == 0 { -1 } else { 35 }) };
+        let timeout = if key.idle() && last == 0 { -1 } else {
+            let held = key.held(start.elapsed().as_millis() as u64);
+            let next = if held < panel::SELECT_MS { panel::SELECT_MS } else { panel::back_ms(screen.home()) };
+            if held < next { (next - held).min(25) as i32 } else { 25 }
+        };
+        let ready = unsafe { poll(&mut fds, 1, timeout) };
         let mut edge = None;
         if ready > 0 {
             if button.read_exact(&mut event).is_err() {
@@ -111,7 +125,8 @@ fn main() {
         }
         if let Some(cue) = key.take_hold_cue(now, screen.home()) {
             if !screen.quiet {
-                beep(&mut beeper, 185, if cue == panel::Gesture::Select { 65 } else { 95 });
+                let ms = if cue == panel::Gesture::Select { 33 } else { 42 };
+                let _ = tones.try_send((Instant::now(), 120, ms));
             }
         }
         if let Some(g) = key.update(now, edge, screen.home()) {
@@ -122,7 +137,7 @@ fn main() {
             screen.sync_quiet();
         }
         if edge == Some(true) && !screen.quiet {
-            beep(&mut beeper, 2200, 15)
+            let _ = tones.try_send((Instant::now(), 2200, 15));
         }
         let idle = now.saturating_sub(last);
         screen.draw(key.held(now), idle);
