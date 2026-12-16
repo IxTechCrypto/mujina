@@ -354,12 +354,12 @@
   </div>
 
   <div class="warn-banner">
-    <b>One-step, no confirmation.</b> Uploading a bundle here swaps in whatever it contains and reboots the device immediately — there's no separate "apply" click. The upload is checked for a valid ELF header (and, for mujina-minerd, the <code>nano3s</code> feature symbols) before anything is written, but a working build that's simply wrong for this hardware can still be uploaded. Mining stops for a couple of minutes while it reboots.
+    <b>Safe OTA Update:</b> Updating here preserves all of your settings (Wi-Fi, pool/wallet, tuning, LEDs, and theme). Only upload official <code>ixos-nano3s-*-bundle.bin</code> files for the Avalon Nano 3S. Mining pauses for 1–2 minutes while the miner reboots automatically.
   </div>
 
-  <div class="sec">Update Firmware<span class="sec-sub">one bundle file, one reboot</span></div>
+  <div class="sec">Update Firmware (OTA)<span class="sec-sub">preserves all settings</span></div>
   <div class="card">
-    <p class="hint">Build the bundle on the command line with <code>rtos_core/tools/pack_firmware_bundle.py</code> (either or both of <code>--mujina-minerd</code> / <code>--harness</code>), then pick the resulting <code>.bin</code> file here. Only a file starting with the <code>MJBUNDL1</code> bundle header is accepted.</p>
+    <p class="hint">Download the pre-built <code>ixos-nano3s-*-bundle.bin</code> file from <a href="https://github.com/IxTechCrypto/mujina/releases" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:underline">GitHub Releases</a> — <b>no building required</b>. Select the <code>.bin</code> file below and click <b>Upload &amp; Apply</b>. (Do not upload <code>.kdimg</code> USB flasher images here.)</p>
     <div class="filerow">
       <input type="file" id="bundleFile" accept=".bin">
       <button class="btn danger" id="uploadBundle">Upload &amp; Apply</button>
@@ -463,10 +463,10 @@ $('bundleFile').addEventListener('change', async () => {
   try {
     const valid = await looksLikeBundle(file);
     if (valid) {
-      msg.textContent = `${file.name} (${sizeStr}) — MJBUNDL1 header valid ✓`;
+      msg.textContent = `${file.name} (${sizeStr}) — valid ixOS OTA bundle ✓`;
       msg.className = 'msg ok';
     } else {
-      msg.textContent = `"${file.name}" (${sizeStr}) doesn't start with the MJBUNDL1 bundle header -- build one with pack_firmware_bundle.py`;
+      msg.textContent = `"${file.name}" (${sizeStr}) is not a valid ixOS OTA bundle. Download an ixos-nano3s-*-bundle.bin file from GitHub Releases (not a .kdimg USB image).`;
       msg.className = 'msg err';
     }
   } catch (e) {
@@ -478,15 +478,15 @@ $('bundleFile').addEventListener('change', async () => {
 async function uploadBundle() {
   const btn = $('uploadBundle'), msg = $('msgBundle'), track = $('progressBundle'), fill = $('progressBundleFill');
   const file = $('bundleFile').files[0];
-  if (!file) { msg.textContent = 'pick a bundle file first'; msg.className = 'msg'; return; }
+  if (!file) { msg.textContent = 'Select an ixos-nano3s-*-bundle.bin file first.'; msg.className = 'msg'; return; }
 
   if (!(await looksLikeBundle(file))) {
-    msg.textContent = `"${file.name}" doesn't start with the MJBUNDL1 bundle header -- build one with pack_firmware_bundle.py`;
+    msg.textContent = `"${file.name}" is not a valid ixOS OTA bundle. Download an ixos-nano3s-*-bundle.bin file from GitHub Releases (not a .kdimg USB image).`;
     msg.className = 'msg err';
     return;
   }
 
-  if (!confirm(`Upload "${file.name}" (${file.size.toLocaleString()} bytes)? The device reboots immediately after a successful upload, no further confirmation.`)) return;
+  if (!confirm(`Upload and install "${file.name}" (${file.size.toLocaleString()} bytes)? Your settings will be preserved and the miner will reboot automatically.`)) return;
 
   btn.disabled = true;
   track.style.display = '';
