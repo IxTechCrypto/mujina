@@ -17,6 +17,13 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # from this script.
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
+# mujina-minerd embeds rtos_core.elf via include_bytes! and pushes it to the
+# unit on startup (sync_companion_binaries), rebooting if it differs. Always
+# rebuild it from current source so a stale elf can never downgrade Core 1.
+echo "[*] Building companion binary: rtos_core.elf..."
+bash "$WORKSPACE_ROOT/rtos_core/build_wsl.sh"
+export PATH="$HOME/.cargo/bin:$PATH"
+
 echo "[*] Building companion binary: nano3s_ui..."
 cd "$WORKSPACE_ROOT/nano3s_ui"
 cargo build --release --target riscv64gc-unknown-linux-gnu

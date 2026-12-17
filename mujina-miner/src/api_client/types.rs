@@ -457,11 +457,15 @@ pub struct FirmwareBundleResponse {
     pub detail: String,
 }
 
-/// Current LCD display theme and active page state (`GET /api/v0/display`).
+/// Current LCD display theme, active page, and rotation state (`GET /api/v0/display`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
 pub struct DisplayState {
     pub theme: String,
     pub page: String,
+    #[serde(default)]
+    pub rotation: u16,
+    #[serde(default)]
+    pub supported_rotations: Vec<u16>,
 }
 
 /// Request body for `PATCH /api/v0/display`.
@@ -471,6 +475,8 @@ pub struct DisplayPatchRequest {
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<u16>,
 }
 
 /// Note representation with frequency and duration.

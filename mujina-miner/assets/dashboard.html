@@ -731,6 +731,13 @@
         0 6px 16px rgba(31, 62, 114, 0.08),
         inset 0 1.5px 1px rgba(255, 255, 255, 0.9) !important;
     }
+    body.theme-minimal .segbtn { background: #f8fafc; color: var(--dim); }
+    body.theme-minimal .segbtn.active { color: var(--ink); background: rgba(0,102,204,.12); box-shadow: none; }
+    body.theme-minimal .segbtn:hover { color: var(--ink); }
+    body.theme-parasite .segbtn { background: #0a0a0a; color: #999; }
+    body.theme-parasite .segbtn.active { color: #fff; background: rgba(255,255,255,.16); box-shadow: none; }
+    body.theme-dune .segbtn { background: rgba(24,12,6,.88); color: var(--dim); }
+    body.theme-dune .segbtn.active { color: #fff6e6; background: rgba(255,140,36,.24); box-shadow: 0 0 10px rgba(255,168,60,.18) inset; }
     body.theme-minimal select option {
       background: #ffffff !important;
       color: #2d3e50 !important;
@@ -1901,6 +1908,19 @@
           </select>
         </div>
       </div>
+      <div class="sec" id="lcdRotSec" style="display:none">LCD Orientation<span class="sec-sub">rotate Nano 3S display</span></div>
+      <div class="card" id="lcdRotCard" style="max-width:560px;display:none">
+        <div class="row" style="margin-bottom:8px">
+          <label>Screen Rotation</label>
+          <div class="seg" id="lcdRotSeg" style="min-width:220px" role="group" aria-label="LCD Screen Rotation">
+            <button type="button" class="segbtn active" data-rot="0">0&deg;</button>
+            <button type="button" class="segbtn" data-rot="90">90&deg;</button>
+            <button type="button" class="segbtn" data-rot="180">180&deg;</button>
+            <button type="button" class="segbtn" data-rot="270">270&deg;</button>
+          </div>
+        </div>
+        <div id="lcdRotMsg" style="font-size:11px;color:var(--dim);min-height:15px">Saved to device &middot; persists across reboots</div>
+      </div>
     </div>
   </div>
 
@@ -2571,7 +2591,10 @@ function applySystem() {
     on.led = true;
     on.firmware = !!(SYS.firmware && (SYS.firmware.update === 'bundle' || SYS.firmware.update === 'ota'));
     on.display = true;
-    on.sound = boardFamily() === 'nano3s';
+    const isNano3s = boardFamily() === 'nano3s';
+    on.sound = isNano3s;
+    show('lcdRotSec', isNano3s);
+    show('lcdRotCard', isNano3s);
   }
   const lin = $('ixosLineage');
   if (lin) lin.textContent = boardFamily() === 'nerdqx' ? 'ixOS Embedded (Mujina-compatible API)' : 'ixOS · Powered by Mujina';
@@ -4590,6 +4613,46 @@ $('chipFilterBtns').querySelectorAll('.cfilterbtn').forEach(b => {
 const themeSel = $('uitheme');
 themeSel.value = themeNow();
 let LAST_THEME_PUSH_MS = 0;
+let CURRENT_LCD_ROT = 0;
+let LAST_ROT_PUSH_MS = 0;
+function syncLcdRotButtons(deg) {
+  document.querySelectorAll('#lcdRotSeg .segbtn').forEach(b => {
+    b.classList.toggle('active', Number(b.dataset.rot) === deg);
+  });
+}
+async function applyLcdRotation(deg) {
+  CURRENT_LCD_ROT = deg;
+  LAST_ROT_PUSH_MS = Date.now();
+  syncLcdRotButtons(deg);
+  const msg = $('lcdRotMsg');
+  if (msg) msg.textContent = 'Applying ' + deg + '°…';
+  try {
+    const r = await fetch('/api/v0/display', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rotation: deg })
+    });
+    if (!r.ok) {
+      if (msg) msg.textContent = 'Failed to rotate LCD (HTTP ' + r.status + ')';
+      LAST_ROT_PUSH_MS = 0;
+      loadDisplayTheme();
+      return;
+    }
+    const d = await r.json();
+    if (d && typeof d.rotation === 'number') {
+      CURRENT_LCD_ROT = d.rotation;
+      syncLcdRotButtons(CURRENT_LCD_ROT);
+    }
+    if (msg) msg.textContent = 'Applied ' + CURRENT_LCD_ROT + '° · saved to device';
+  } catch (e) {
+    if (msg) msg.textContent = 'Failed to rotate LCD';
+    LAST_ROT_PUSH_MS = 0;
+    loadDisplayTheme();
+  }
+}
+document.querySelectorAll('#lcdRotSeg .segbtn').forEach(b => {
+  b.addEventListener('click', () => applyLcdRotation(Number(b.dataset.rot)));
+});
 function applyThemeSelection(t, pushToUnit) {
   if (THEMES.indexOf(t) < 0) t = 'cyberpunk';
   themeSel.value = t;
@@ -4613,6 +4676,10 @@ async function loadDisplayTheme() {
     const d = await r.json();
     if (d && d.theme && Date.now() - LAST_THEME_PUSH_MS > 3000 && d.theme !== themeNow()) {
       applyThemeSelection(d.theme, false);
+    }
+    if (d && typeof d.rotation === 'number' && Date.now() - LAST_ROT_PUSH_MS > 3000) {
+      CURRENT_LCD_ROT = d.rotation;
+      syncLcdRotButtons(CURRENT_LCD_ROT);
     }
   } catch (e) {}
 }

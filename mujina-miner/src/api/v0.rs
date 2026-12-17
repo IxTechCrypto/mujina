@@ -7,7 +7,10 @@ use axum::{
     Json,
     body::Body,
     extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderMap, StatusCode, header::CONTENT_LENGTH},
+    http::{
+        HeaderMap, StatusCode,
+        header::{CONTENT_LENGTH, CONTENT_TYPE},
+    },
 };
 use bytes::{Buf, Bytes};
 use futures::StreamExt;
@@ -1260,6 +1263,15 @@ pub(crate) fn cleanup_stale_staged_firmware() {
     }
 }
 
+fn is_valid_firmware_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        .map(|mt| mt.trim().eq_ignore_ascii_case("application/octet-stream"))
+        .unwrap_or(false)
+}
+
 fn staged_firmware_path(live_path: &FsPath) -> PathBuf {
     let mut s = live_path.as_os_str().to_os_string();
     s.push(".new");
@@ -1620,6 +1632,7 @@ async fn swap_staged_files_async(
     responses(
         (status = OK, description = "Binary swapped in, reboot initiated", body = FirmwareUploadResponse),
         (status = BAD_REQUEST, description = "Unknown target, empty/oversized body, bad ELF magic, or (mujina-minerd) missing nano3s feature symbols"),
+        (status = UNSUPPORTED_MEDIA_TYPE, description = "Content-Type must be application/octet-stream"),
         (status = INSUFFICIENT_STORAGE, description = "Not enough free space on the target partition"),
         (status = INTERNAL_SERVER_ERROR, description = "Write or rename failed"),
     ),
@@ -1629,6 +1642,12 @@ async fn post_firmware_upload(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<FirmwareUploadResponse>, (StatusCode, String)> {
+    if !is_valid_firmware_content_type(&headers) {
+        return Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type must be application/octet-stream".to_string(),
+        ));
+    }
     let content_length = headers
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -1809,11 +1828,21 @@ const BUNDLE_MAGIC: &[u8; 8] = b"MJBUNDL1";
     responses(
         (status = OK, description = "All included binaries swapped in, reboot initiated", body = FirmwareBundleResponse),
         (status = BAD_REQUEST, description = "Malformed bundle, or a section failed the same checks the single-target endpoint runs"),
+        (status = UNSUPPORTED_MEDIA_TYPE, description = "Content-Type must be application/octet-stream"),
         (status = INSUFFICIENT_STORAGE, description = "Not enough free space for one of the included binaries"),
         (status = INTERNAL_SERVER_ERROR, description = "Write, chmod, or rename failed"),
     ),
 )]
-async fn post_firmware_bundle(body: Body) -> Result<Json<FirmwareBundleResponse>, (StatusCode, String)> {
+async fn post_firmware_bundle(
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Json<FirmwareBundleResponse>, (StatusCode, String)> {
+    if !is_valid_firmware_content_type(&headers) {
+        return Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type must be application/octet-stream".to_string(),
+        ));
+    }
     handle_firmware_bundle_with(
         body,
         &FIRMWARE_UPLOAD_LOCK,
@@ -2169,7 +2198,7 @@ async fn get_display() -> Result<Json<DisplayState>, StatusCode> {
     }
 }
 
-/// Update the LCD visual theme (and optionally active page), synced live with the unit.
+/// Update the LCD visual theme, active page, or screen rotation, synced live with the unit.
 #[utoipa::path(
     patch,
     path = "/display",
@@ -2177,7 +2206,7 @@ async fn get_display() -> Result<Json<DisplayState>, StatusCode> {
     request_body = DisplayPatchRequest,
     responses(
         (status = OK, description = "Display state updated", body = DisplayState),
-        (status = BAD_REQUEST, description = "Invalid theme or page name"),
+        (status = BAD_REQUEST, description = "Invalid theme, page, or rotation"),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to persist display state"),
         (status = NOT_IMPLEMENTED, description = "Display controller unavailable in this build"),
     ),
@@ -2187,7 +2216,7 @@ async fn patch_display(
 ) -> Result<Json<DisplayState>, StatusCode> {
     #[cfg(feature = "nano3s")]
     {
-        crate::board::nano3s::write_display_command(req.theme, req.page)
+        crate::board::nano3s::write_display_command(req.theme, req.page, req.rotation)
             .map(Json)
             .map_err(|e| match e {
                 crate::board::nano3s::DisplayError::BadRequest(msg) => {

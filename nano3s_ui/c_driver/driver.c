@@ -29,6 +29,8 @@
 #define BLE_WIFI_STATUS_FILE "/tmp/ble_wifi_status.txt"
 #define UI_THEME_TMP_FILE "/tmp/ui_theme"
 #define UI_THEME_CONF_FILE "/data/userconfig/theme.conf"
+#define UI_ROTATION_TMP_FILE "/tmp/ui_rotation"
+#define UI_ROTATION_CONF_FILE "/data/userconfig/rotation.conf"
 
 #define REFRESH_INTERVAL_MS 2000
 #define POLL_INTERVAL_MS 25
@@ -98,6 +100,8 @@ typedef enum {
 
 static lv_color_t draw_buf1[HOR_RES * 10];
 static uint16_t ui_fb[HOR_RES * VER_RES];
+static uint16_t rot_fb[HOR_RES * VER_RES];
+static int current_rotation = 0;
 
 static void fb_flush_cb(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_t *color_p) {
     int fd = open(FB_DEV, O_WRONLY);
@@ -107,21 +111,68 @@ static void fb_flush_cb(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color
     }
 
     int32_t w = area->x2 - area->x1 + 1;
-    size_t row_bytes = (size_t)w * sizeof(lv_color_t);
+    if (current_rotation == 0) {
+        size_t row_bytes = (size_t)w * sizeof(lv_color_t);
 
-    for (int32_t y = area->y1; y <= area->y2; y++) {
-        off_t offset = ((off_t)y * HOR_RES + area->x1) * (off_t)sizeof(lv_color_t);
-        if (lseek(fd, offset, SEEK_SET) == (off_t)-1) {
-            break;
-        }
-        const uint8_t *src = (const uint8_t *)color_p + (size_t)(y - area->y1) * row_bytes;
-        size_t written = 0;
-        while (written < row_bytes) {
-            ssize_t n = write(fd, src + written, row_bytes - written);
-            if (n <= 0) {
+        for (int32_t y = area->y1; y <= area->y2; y++) {
+            off_t offset = ((off_t)y * HOR_RES + area->x1) * (off_t)sizeof(lv_color_t);
+            if (lseek(fd, offset, SEEK_SET) == (off_t)-1) {
                 break;
             }
-            written += (size_t)n;
+            const uint8_t *src = (const uint8_t *)color_p + (size_t)(y - area->y1) * row_bytes;
+            size_t written = 0;
+            while (written < row_bytes) {
+                ssize_t n = write(fd, src + written, row_bytes - written);
+                if (n <= 0) {
+                    break;
+                }
+                written += (size_t)n;
+            }
+        }
+    } else {
+        /* Rotate the area into a scratch buffer, then write the rotated
+         * destination rectangle one row at a time (one lseek+write per row). */
+        static lv_color_t rot_area[HOR_RES * 10];
+        int32_t h = area->y2 - area->y1 + 1;
+        int32_t rx0, ry0, dw, dh;
+        if (current_rotation == 90) {
+            rx0 = HOR_RES - 1 - area->y2; ry0 = area->x1; dw = h; dh = w;
+        } else if (current_rotation == 180) {
+            rx0 = HOR_RES - 1 - area->x2; ry0 = VER_RES - 1 - area->y2; dw = w; dh = h;
+        } else { /* 270 */
+            rx0 = area->y1; ry0 = VER_RES - 1 - area->x2; dw = h; dh = w;
+        }
+        if ((size_t)dw * (size_t)dh <= sizeof(rot_area) / sizeof(rot_area[0])) {
+            for (int32_t y = area->y1; y <= area->y2; y++) {
+                for (int32_t x = area->x1; x <= area->x2; x++) {
+                    int32_t dx, dy;
+                    if (current_rotation == 90) {
+                        dx = HOR_RES - 1 - y; dy = x;
+                    } else if (current_rotation == 180) {
+                        dx = HOR_RES - 1 - x; dy = VER_RES - 1 - y;
+                    } else {
+                        dx = y; dy = VER_RES - 1 - x;
+                    }
+                    rot_area[(dy - ry0) * dw + (dx - rx0)] =
+                        color_p[(y - area->y1) * w + (x - area->x1)];
+                }
+            }
+            size_t row_bytes = (size_t)dw * sizeof(lv_color_t);
+            for (int32_t r = 0; r < dh; r++) {
+                off_t offset = ((off_t)(ry0 + r) * HOR_RES + rx0) * (off_t)sizeof(lv_color_t);
+                if (lseek(fd, offset, SEEK_SET) == (off_t)-1) {
+                    break;
+                }
+                const uint8_t *src = (const uint8_t *)&rot_area[r * dw];
+                size_t written = 0;
+                while (written < row_bytes) {
+                    ssize_t n = write(fd, src + written, row_bytes - written);
+                    if (n <= 0) {
+                        break;
+                    }
+                    written += (size_t)n;
+                }
+            }
         }
     }
 
@@ -130,6 +181,32 @@ static void fb_flush_cb(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color
 }
 
 static void blit_ui_fb(const uint16_t *fb) {
+    const uint16_t *out = fb;
+    if (current_rotation == 90) {
+        for (int y = 0; y < VER_RES; y++) {
+            const uint16_t *row = fb + y * HOR_RES;
+            int dx = HOR_RES - 1 - y;
+            for (int x = 0; x < HOR_RES; x++) {
+                rot_fb[x * HOR_RES + dx] = row[x];
+            }
+        }
+        out = rot_fb;
+    } else if (current_rotation == 180) {
+        const int total_px = HOR_RES * VER_RES;
+        for (int i = 0; i < total_px; i++) {
+            rot_fb[total_px - 1 - i] = fb[i];
+        }
+        out = rot_fb;
+    } else if (current_rotation == 270) {
+        for (int y = 0; y < VER_RES; y++) {
+            const uint16_t *row = fb + y * HOR_RES;
+            for (int x = 0; x < HOR_RES; x++) {
+                rot_fb[(VER_RES - 1 - x) * HOR_RES + y] = row[x];
+            }
+        }
+        out = rot_fb;
+    }
+
     int fd = open(FB_DEV, O_WRONLY);
     if (fd < 0) {
         return;
@@ -137,7 +214,7 @@ static void blit_ui_fb(const uint16_t *fb) {
     lseek(fd, 0, SEEK_SET);
     size_t written = 0;
     size_t total = HOR_RES * VER_RES * sizeof(uint16_t);
-    const uint8_t *ptr = (const uint8_t *)fb;
+    const uint8_t *ptr = (const uint8_t *)out;
     while (written < total) {
         ssize_t wn = write(fd, ptr + written, total - written);
         if (wn <= 0) {
@@ -240,6 +317,46 @@ static ui_theme_t parse_theme_str(const char *s) {
     if (strncmp(s, "parasite", 8) == 0) return THEME_PARASITE;
     if (strncmp(s, "dune", 4) == 0) return THEME_DUNE;
     return THEME_CYBERPUNK;
+}
+
+static int parse_rotation_str(const char *s) {
+    if (!s) return 0;
+    while (*s && isspace((unsigned char)*s)) s++;
+    if (*s == '\0') return 0;
+    char *end = NULL;
+    long v = strtol(s, &end, 10);
+    if (end == s) return 0;
+    if (v == 90 || v == 180 || v == 270) return (int)v;
+    return 0;
+}
+
+static int read_ui_rotation(void) {
+    char buf[64];
+    FILE *f = fopen(UI_ROTATION_TMP_FILE, "r");
+    if (f) {
+        if (fgets(buf, sizeof(buf), f)) {
+            fclose(f);
+            return parse_rotation_str(buf);
+        }
+        fclose(f);
+    }
+    f = fopen(UI_ROTATION_CONF_FILE, "r");
+    if (f) {
+        while (fgets(buf, sizeof(buf), f)) {
+            char *eq = strchr(buf, '=');
+            if (eq) {
+                if (strncmp(buf, "rotation", 8) == 0) {
+                    fclose(f);
+                    return parse_rotation_str(eq + 1);
+                }
+            } else {
+                fclose(f);
+                return parse_rotation_str(buf);
+            }
+        }
+        fclose(f);
+    }
+    return 0;
 }
 
 static ui_theme_t read_ui_theme(void) {
@@ -1665,13 +1782,13 @@ static void refresh_wifi_setup_themed(ui_theme_t theme, uint32_t ms) {
 }
 
 static void refresh_pizza(void) {
-    static uint8_t pizza_buf[FB_BYTES];
+    static uint16_t pizza_buf[HOR_RES * VER_RES];
     FILE *f = fopen(PIZZA_FILE, "rb");
     if (!f) return;
     size_t n = fread(pizza_buf, 1, sizeof(pizza_buf), f);
     fclose(f);
     if (n != sizeof(pizza_buf)) return;
-    blit_ui_fb((const uint16_t *)pizza_buf);
+    blit_ui_fb(pizza_buf);
 }
 
 /* ── IxTech Animated Logo (240x240 Circular, 15 FPS, 10.0s Loop) ──────── */
@@ -2036,20 +2153,8 @@ static void refresh_plasma(int init) {
         }
     }
 
-    /* Blit to /dev/fb0 */
-    int fd = open(FB_DEV, O_WRONLY);
-    if (fd >= 0) {
-        lseek(fd, 0, SEEK_SET);
-        size_t written = 0;
-        size_t total = sizeof(plasma_fb);
-        const uint8_t *ptr = (const uint8_t *)plasma_fb;
-        while (written < total) {
-            ssize_t wn = write(fd, ptr + written, total - written);
-            if (wn <= 0) break;
-            written += (size_t)wn;
-        }
-        close(fd);
-    }
+    /* Blit to /dev/fb0 (honors current_rotation) */
+    blit_ui_fb(plasma_fb);
 }
 
 
@@ -2086,6 +2191,7 @@ static page_t parse_page(const char *s) {
 static void run_event_loop(void) {
     char last_page[64] = "";
     ui_theme_t last_theme = (ui_theme_t)(-1);
+    int last_rotation = -1;
     uint32_t last_refresh = now_ms() - REFRESH_INTERVAL_MS;
     uint32_t last_tick = now_ms();
     int was_doom = 0;
@@ -2107,17 +2213,21 @@ static void run_event_loop(void) {
 
         static uint32_t last_theme_check = 0;
         static ui_theme_t cached_theme = THEME_CYBERPUNK;
-        if (now - last_theme_check >= 1000 || last_theme == (ui_theme_t)(-1)) {
+        static int cached_rotation = 0;
+        if (now - last_theme_check >= 250 || last_theme == (ui_theme_t)(-1)) {
             cached_theme = read_ui_theme();
+            cached_rotation = read_ui_rotation();
             last_theme_check = now;
         }
         ui_theme_t theme = cached_theme;
+        current_rotation = cached_rotation;
         page_t pg = parse_page(page);
         if (pg == PG_PARASITE && theme != THEME_PARASITE) {
             pg = PG_IXLOGO;
         }
         int page_changed = strcmp(page, last_page) != 0;
         int theme_changed = (theme != last_theme);
+        int rotation_changed = (current_rotation != last_rotation);
 
         if (was_doom && pg != PG_DOOM) {
             silence_buzzer();
@@ -2127,6 +2237,7 @@ static void run_event_loop(void) {
         if (pg == PG_DOOM) {
             strcpy(last_page, page);
             last_theme = theme;
+            last_rotation = current_rotation;
             was_lvgl = 0;
             usleep(POLL_INTERVAL_MS * 1000);
             continue;
@@ -2136,6 +2247,7 @@ static void run_event_loop(void) {
             refresh_ixlogo(now);
             strcpy(last_page, page);
             last_theme = theme;
+            last_rotation = current_rotation;
             was_lvgl = 0;
             usleep(IXLOGO_FRAME_MS * 1000); /* 15 FPS: 66ms */
             continue;
@@ -2145,6 +2257,7 @@ static void run_event_loop(void) {
             refresh_plasma(page_changed);
             strcpy(last_page, page);
             last_theme = theme;
+            last_rotation = current_rotation;
             was_lvgl = 0;
             usleep(50 * 1000); /* 20 FPS Bitcoin Plasma */
             continue;
@@ -2154,6 +2267,7 @@ static void run_event_loop(void) {
             refresh_splash_themed(theme, now);
             strcpy(last_page, page);
             last_theme = theme;
+            last_rotation = current_rotation;
             was_lvgl = 0;
             usleep(ANIM_INTERVAL_MS * 1000); /* 25 FPS animated splash rings */
             continue;
@@ -2163,6 +2277,7 @@ static void run_event_loop(void) {
             refresh_parasite_logo(now);
             strcpy(last_page, page);
             last_theme = theme;
+            last_rotation = current_rotation;
             was_lvgl = 0;
             usleep(ANIM_INTERVAL_MS * 1000); /* 25 FPS animated Parasite chronograph */
             continue;
@@ -2172,21 +2287,23 @@ static void run_event_loop(void) {
             refresh_wifi_setup_themed(theme, now);
             strcpy(last_page, page);
             last_theme = theme;
+            last_rotation = current_rotation;
             was_lvgl = 0;
             usleep(50 * 1000); /* 20 FPS animated Bluetooth setup */
             continue;
         }
 
-        if (page_changed || theme_changed || now - last_refresh >= REFRESH_INTERVAL_MS) {
+        if (page_changed || theme_changed || rotation_changed || now - last_refresh >= REFRESH_INTERVAL_MS) {
             strcpy(last_page, page);
             last_theme = theme;
+            last_rotation = current_rotation;
             last_refresh = now;
 
             if (pg == PG_IP) {
                 refresh_ip_themed(theme);
                 was_lvgl = 0;
             } else if (pg == PG_PIZZA) {
-                if (page_changed) refresh_pizza();
+                if (page_changed || rotation_changed) refresh_pizza();
                 was_lvgl = 0;
             } else if (read_kv_file(NANO3S_LIVE_FILE)) {
                 if (pg == PG_TUNER) refresh_tuner_themed(theme);
@@ -2237,6 +2354,7 @@ int nano3s_ui_run(void) {
     lv_disp_drv_register(&disp_drv);
 
     build_screens();
+    current_rotation = read_ui_rotation();
     refresh_ixlogo(now_ms());
 
     run_event_loop();

@@ -2487,7 +2487,25 @@ pub(crate) fn get_led_state() -> crate::api_client::types::BoardLedState {
 /// Non-volatile configuration path for LCD display visual theme.
 const THEME_CONF_PATH: &str = "/data/userconfig/theme.conf";
 const UI_THEME_TMP_PATH: &str = "/tmp/ui_theme";
+const ROTATION_CONF_PATH: &str = "/data/userconfig/rotation.conf";
+const UI_ROTATION_TMP_PATH: &str = "/tmp/ui_rotation";
 const FB_PAGE_PATH: &str = "/tmp/fb_page";
+const SUPPORTED_ROTATIONS: [u16; 4] = [0, 90, 180, 270];
+
+fn parse_rotation_deg(deg: u16) -> Result<u16, String> {
+    match deg {
+        0 | 90 | 180 | 270 => Ok(deg),
+        other => Err(format!("unknown LCD rotation '{other}' (want 0/90/180/270)")),
+    }
+}
+
+fn parse_rotation_str(s: &str) -> Result<u16, String> {
+    let trimmed = s.trim();
+    let deg = trimmed
+        .parse::<u16>()
+        .map_err(|_| format!("unknown LCD rotation '{trimmed}' (want 0/90/180/270)"))?;
+    parse_rotation_deg(deg)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UiTheme {
@@ -2571,6 +2589,38 @@ fn load_ui_theme() -> UiTheme {
 static UI_THEME: std::sync::LazyLock<std::sync::Mutex<UiTheme>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(load_ui_theme()));
 
+fn load_ui_rotation_from(conf_path: &std::path::Path, tmp_path: &std::path::Path) -> u16 {
+    let rot = std::fs::read_to_string(conf_path)
+        .ok()
+        .and_then(|raw| {
+            for line in raw.lines() {
+                if let Some((k, v)) = line.split_once('=') {
+                    if k.trim() == "rotation" {
+                        return parse_rotation_str(v).ok();
+                    }
+                } else if let Ok(r) = parse_rotation_str(line) {
+                    return Some(r);
+                }
+            }
+            None
+        })
+        .unwrap_or(0);
+    if let Err(e) = atomic_write_file(tmp_path, &format!("{rot}\n")) {
+        eprintln!("[nano3s] {e}");
+    }
+    rot
+}
+
+fn load_ui_rotation() -> u16 {
+    load_ui_rotation_from(
+        std::path::Path::new(ROTATION_CONF_PATH),
+        std::path::Path::new(UI_ROTATION_TMP_PATH),
+    )
+}
+
+static UI_ROTATION: std::sync::LazyLock<std::sync::Mutex<u16>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(load_ui_rotation()));
+
 fn is_valid_page(p: &str) -> bool {
     matches!(
         p.trim(),
@@ -2581,10 +2631,30 @@ fn is_valid_page(p: &str) -> bool {
 pub(crate) fn write_display_command(
     theme: Option<String>,
     page: Option<String>,
+    rotation: Option<u16>,
 ) -> Result<crate::api_client::types::DisplayState, DisplayError> {
+    // Validate every field before writing any of them, so a bad field
+    // can't leave the others half-applied.
+    let theme = theme
+        .map(|t| UiTheme::parse(&t).map_err(DisplayError::BadRequest))
+        .transpose()?;
+    let page = match page {
+        Some(p_str) => {
+            let p = p_str.trim().to_string();
+            if !is_valid_page(&p) {
+                return Err(DisplayError::BadRequest(format!("unknown display page '{p}'")));
+            }
+            Some(p)
+        }
+        None => None,
+    };
+    let rotation = rotation
+        .map(|deg| parse_rotation_deg(deg).map_err(DisplayError::BadRequest))
+        .transpose()?;
+
     let mut current = UI_THEME.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t_str) = theme {
-        let parsed = UiTheme::parse(&t_str).map_err(DisplayError::BadRequest)?;
+    let mut current_rot = UI_ROTATION.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(parsed) = theme {
         atomic_write_file(
             std::path::Path::new(THEME_CONF_PATH),
             &format!("theme={}\n", parsed.as_str()),
@@ -2604,13 +2674,22 @@ pub(crate) fn write_display_command(
             }
         }
     }
-    if let Some(p_str) = page {
-        let p = p_str.trim();
-        if !is_valid_page(p) {
-            return Err(DisplayError::BadRequest(format!("unknown display page '{p}'")));
-        }
+    if let Some(p) = page {
         atomic_write_file(std::path::Path::new(FB_PAGE_PATH), &format!("{p}\n"))
             .map_err(DisplayError::Io)?;
+    }
+    if let Some(valid) = rotation {
+        atomic_write_file(
+            std::path::Path::new(ROTATION_CONF_PATH),
+            &format!("rotation={valid}\n"),
+        )
+        .map_err(DisplayError::Io)?;
+        atomic_write_file(
+            std::path::Path::new(UI_ROTATION_TMP_PATH),
+            &format!("{valid}\n"),
+        )
+        .map_err(DisplayError::Io)?;
+        *current_rot = valid;
     }
     let active_page = std::fs::read_to_string(FB_PAGE_PATH)
         .unwrap_or_else(|_| "ixlogo".to_string())
@@ -2619,11 +2698,14 @@ pub(crate) fn write_display_command(
     Ok(crate::api_client::types::DisplayState {
         theme: current.as_str().to_string(),
         page: if active_page.is_empty() { "ixlogo".to_string() } else { active_page },
+        rotation: *current_rot,
+        supported_rotations: SUPPORTED_ROTATIONS.to_vec(),
     })
 }
 
 pub(crate) fn get_display_state() -> crate::api_client::types::DisplayState {
     let current = *UI_THEME.lock().unwrap_or_else(|e| e.into_inner());
+    let rotation = *UI_ROTATION.lock().unwrap_or_else(|e| e.into_inner());
     let active_page = std::fs::read_to_string(FB_PAGE_PATH)
         .unwrap_or_else(|_| "ixlogo".to_string())
         .trim()
@@ -2631,6 +2713,8 @@ pub(crate) fn get_display_state() -> crate::api_client::types::DisplayState {
     crate::api_client::types::DisplayState {
         theme: current.as_str().to_string(),
         page: if active_page.is_empty() { "ixlogo".to_string() } else { active_page },
+        rotation,
+        supported_rotations: SUPPORTED_ROTATIONS.to_vec(),
     }
 }
 
@@ -5498,6 +5582,51 @@ mod tests {
         fs::write(&ipc6, b"small").unwrap();
         reclaim_mntapp_space_in(&app_dir, &sharefs_dir, 1024);
         assert_eq!(fs::read(&ipc6).unwrap(), b"small");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn lcd_rotation_parsing_and_persistence() {
+        use std::fs;
+        for deg in [0u16, 90, 180, 270] {
+            assert_eq!(parse_rotation_deg(deg).unwrap(), deg);
+            assert_eq!(parse_rotation_str(&format!(" {deg}\n")).unwrap(), deg);
+        }
+        assert!(parse_rotation_deg(45).is_err());
+        assert!(parse_rotation_str("45").is_err());
+        assert!(parse_rotation_str("abc").is_err());
+
+        let base = std::env::temp_dir().join(format!(
+            "mujina_rot_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let conf = base.join("rotation.conf");
+        let tmp = base.join("ui_rotation");
+
+        // Missing file -> defaults to 0 and writes tmp
+        assert_eq!(load_ui_rotation_from(&conf, &tmp), 0);
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), "0\n");
+
+        // key=value format
+        fs::write(&conf, "rotation=90\n").unwrap();
+        assert_eq!(load_ui_rotation_from(&conf, &tmp), 90);
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), "90\n");
+
+        // Bare integer format
+        fs::write(&conf, "270\n").unwrap();
+        assert_eq!(load_ui_rotation_from(&conf, &tmp), 270);
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), "270\n");
+
+        // Invalid value -> falls back to 0
+        fs::write(&conf, "rotation=45\n").unwrap();
+        assert_eq!(load_ui_rotation_from(&conf, &tmp), 0);
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), "0\n");
 
         let _ = fs::remove_dir_all(&base);
     }

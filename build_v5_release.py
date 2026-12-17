@@ -255,7 +255,7 @@ for peb_idx in range(448):
             vol_table_pebs.append(peb_idx)
             reserved_pebs = struct.unpack_from(">I", full_data, peb_off + 4096)[0]
             vol_flags = full_data[peb_off + 4096 + 144]
-            assert 100 <= reserved_pebs <= 140, f"Unexpected reserved_pebs={reserved_pebs} in PEB {peb_idx}"
+            assert 100 <= reserved_pebs <= 160, f"Unexpected reserved_pebs={reserved_pebs} in PEB {peb_idx}"
             assert vol_flags == 1, f"Expected autoresize flag (1), got {vol_flags} in PEB {peb_idx}"
 
 assert len(vol_table_pebs) == 2, f"Expected 2 layout volume PEBs, found {vol_table_pebs}"

@@ -6,7 +6,10 @@ use anyhow::Result;
 use axum::{
     Router,
     extract::{Request, State},
-    http::{Method, StatusCode, header::AUTHORIZATION},
+    http::{
+        Method, StatusCode,
+        header::{AUTHORIZATION, HOST, ORIGIN},
+    },
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
     routing,
@@ -108,6 +111,64 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+fn strip_default_port<'a>(authority: &'a str, default_port: &str) -> &'a str {
+    if let Some(rest) = authority.strip_suffix(default_port) {
+        if rest.ends_with(']') || !rest.contains(':') {
+            return rest;
+        }
+    }
+    authority
+}
+
+fn origin_matches_host(origin: &str, host: &str) -> bool {
+    let origin = origin.trim();
+    let host = host.trim();
+    if origin.is_empty() || host.is_empty() || origin.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    let Some((scheme, authority)) = origin.split_once("://") else {
+        return false;
+    };
+    let default_port = if scheme.eq_ignore_ascii_case("http") {
+        ":80"
+    } else if scheme.eq_ignore_ascii_case("https") {
+        ":443"
+    } else {
+        return false;
+    };
+    if authority.is_empty()
+        || authority.contains(['/', '?', '#', '@'])
+        || authority.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+    let norm_origin = strip_default_port(authority, default_port);
+    let norm_host = strip_default_port(host, default_port);
+    norm_origin.eq_ignore_ascii_case(norm_host)
+}
+
+/// Reject cross-origin browser writes (`Origin` present with host:port != `Host`).
+/// Non-browser clients (curl/scripts) omit `Origin` and pass through; reads stay open.
+async fn require_same_origin(req: Request, next: Next) -> Response {
+    let read = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if read {
+        return next.run(req).await;
+    }
+    let Some(origin_val) = req.headers().get(ORIGIN) else {
+        return next.run(req).await;
+    };
+    let ok = origin_val
+        .to_str()
+        .ok()
+        .zip(req.headers().get(HOST).and_then(|v| v.to_str().ok()))
+        .is_some_and(|(origin, host)| origin_matches_host(origin, host));
+    if ok {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "cross-origin write rejected").into_response()
+    }
+}
+
 /// Start the API server.
 ///
 /// This function starts the HTTP API server and runs until the provided
@@ -203,6 +264,7 @@ pub(crate) fn build_router(
         .merge(dashboard_router)
         .merge(SwaggerUi::new("/swagger-ui").url("/api/v0/openapi.json", api))
         .layer(middleware::from_fn_with_state(api_token, require_token))
+        .layer(middleware::from_fn(require_same_origin))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(DefaultMakeSpan::new().level(Level::TRACE))
@@ -497,5 +559,109 @@ mod tests {
         let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
         let (status, _body) = get(fixtures.router.clone(), "/api/v0/nope").await;
         assert_eq!(status, 404);
+    }
+
+    #[test]
+    fn origin_matches_host_checks_authority_and_default_ports() {
+        assert!(origin_matches_host("http://192.168.4.45", "192.168.4.45"));
+        assert!(origin_matches_host("HTTP://Miner.Local", "miner.local"));
+        assert!(origin_matches_host("http://192.168.4.45:80", "192.168.4.45"));
+        assert!(origin_matches_host("http://192.168.4.45", "192.168.4.45:80"));
+        assert!(origin_matches_host("https://miner.local:443", "miner.local"));
+        assert!(origin_matches_host("http://192.168.4.45:8080", "192.168.4.45:8080"));
+        assert!(origin_matches_host("http://[::1]:80", "[::1]"));
+
+        assert!(!origin_matches_host("null", "192.168.4.45"));
+        assert!(!origin_matches_host("http://evil.example", "192.168.4.45"));
+        assert!(!origin_matches_host("http://192.168.4.45.evil.com", "192.168.4.45"));
+        assert!(!origin_matches_host("http://192.168.4.45:8080", "192.168.4.45"));
+        assert!(!origin_matches_host("http://192.168.4.45@evil.com", "192.168.4.45"));
+        assert!(!origin_matches_host("http://192.168.4.45/path", "192.168.4.45"));
+        assert!(!origin_matches_host("ftp://192.168.4.45", "192.168.4.45"));
+        assert!(!origin_matches_host("http://192.168.4.45", ""));
+    }
+
+    #[tokio::test]
+    async fn firmware_upload_and_bundle_reject_non_octet_stream_with_415() {
+        let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
+        for uri in ["/api/v0/firmware/mujina-minerd", "/api/v0/firmware/bundle"] {
+            let req_text = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "text/plain")
+                .body(axum::body::Body::from("not-an-elf"))
+                .unwrap();
+            let resp = fixtures.router.clone().oneshot(req_text).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE, "{uri} text/plain");
+
+            let req_none = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .body(axum::body::Body::from("not-an-elf"))
+                .unwrap();
+            let resp = fixtures.router.clone().oneshot(req_none).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE, "{uri} missing ct");
+        }
+    }
+
+    #[tokio::test]
+    async fn cross_origin_writes_return_403_while_reads_stay_open() {
+        let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
+        for (uri, ct) in [
+            ("/api/v0/firmware/mujina-minerd", Some("application/octet-stream")),
+            ("/api/v0/reboot", None),
+        ] {
+            let mut b = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("origin", "http://evil.example")
+                .header("host", "192.168.4.45");
+            if let Some(ct) = ct {
+                b = b.header("content-type", ct);
+            }
+            let resp = fixtures.router.clone().oneshot(b.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{uri} cross-origin");
+        }
+
+        let req_null = Request::builder()
+            .method("POST")
+            .uri("/api/v0/reboot")
+            .header("origin", "null")
+            .header("host", "192.168.4.45")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(fixtures.router.clone().oneshot(req_null).await.unwrap().status(), StatusCode::FORBIDDEN);
+
+        let req_no_host = Request::builder()
+            .method("POST")
+            .uri("/api/v0/reboot")
+            .header("origin", "http://192.168.4.45")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(fixtures.router.clone().oneshot(req_no_host).await.unwrap().status(), StatusCode::FORBIDDEN);
+
+        let req_get = Request::builder()
+            .method("GET")
+            .uri("/api/v0/health")
+            .header("origin", "http://evil.example")
+            .header("host", "192.168.4.45")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(fixtures.router.clone().oneshot(req_get).await.unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn same_origin_with_octet_stream_passes_csrf_and_content_type_gates() {
+        let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v0/firmware/bundle")
+            .header("origin", "http://192.168.4.45")
+            .header("host", "192.168.4.45")
+            .header("content-type", "application/octet-stream")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = fixtures.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 }
