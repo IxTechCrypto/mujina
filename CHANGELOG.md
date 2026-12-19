@@ -1,5 +1,12 @@
 # Changelog
 
+## v6.0.0-rc1 (2026-12-19)
+- **Persistent Fan & Tuning Settings:** Manual fan duty now persists across both UI refreshes and full miner reboots (with automatic 90 °C thermal override when AutoTune is off, and automatic return to Auto when setting a chip temperature target). Saved Live Tuning settings also reload cleanly on page refresh.
+- **INFO Tab Overhaul:** Streamlined Overview with a collapsible Advanced Diagnostics drawer, A3197S per-chip health summaries, click-to-expand chip details, and stable tooltips across live 2 s refreshes.
+- **Manual Tuning & Power Clarity:** Added an Advanced Manual Tuning drawer, Power Limits info box, live Input Power labels, 26 mV voltage grid enforcement with clear validation errors, and dynamic PSU ceiling bounds.
+- **Mining Celebration Sounds:** Wired `high_diff` (new best share) and `block_found` buzzer alerts with a persisted toggle, removed the broken `voodoo_people` tile, and standardized Sounds UI cards.
+- **Dashboard Polish:** Added live Fan/Power bars, Pool role badges, 2-tap confirmation for destructive actions, theme swatches, UI contract checks (`scripts/test_ui_contracts.py`), and synced the ESP32 `dashboard.html.gz` bundle.
+
 ## v6.0.0 (2026-12-14) — ixOS Rebrand
 - **Stratum V2 Extended-Channel Multi-Pool Support (`IxTechCrypto/mujina#4`, `karpuzmining`, `256foundation/mujina` #65 & #125):**
   - Added Noise_NX encrypted, authority-key-authenticated Stratum V2 (`stratum2+tcp://host:port/<authority_key>`) alongside Stratum V1 in the live multi-pool scheduler, with Base58Check validation on `PUT /api/v0/pools`, NTP clock-sync floor, `[SV2]` dashboard/pool badges, and protocol-neutral extranonce handling.
