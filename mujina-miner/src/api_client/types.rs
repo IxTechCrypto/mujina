@@ -120,6 +120,22 @@ pub struct BoardTuningRequest {
     pub temp_target_c: Option<f64>,
 }
 
+/// Response body for `GET /api/v0/boards/{name}/tuning`.
+///
+/// Reflects the last manual tuning values persisted in `tuning.conf` on the
+/// device, so dashboards hydrate actual device state on refresh.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct BoardTuningStatusResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pll_freq_mhz: Option<[u32; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voltage_mv: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_target_w: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temp_target_c: Option<f64>,
+}
+
 /// Request body for `PATCH /api/v0/boards/{name}/chip-clocks`: one clock
 /// offset per chip in MHz, added to every PLL domain of that chip on top of
 /// the board's base clock. All zero = uniform clocks.
@@ -182,6 +198,17 @@ pub struct BoardFanRequest {
     /// can be set in the same request or on its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chip_temp_target_c: Option<f64>,
+}
+
+/// Response body for `GET /api/v0/boards/{name}/fan`.
+///
+/// Matches the field names the unified dashboard's `loadFanState()` expects
+/// (`auto`, `percent`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct BoardFanStatusResponse {
+    pub auto: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
 }
 
 /// One point on the fan curve: at `temp_c` outlet temperature, run the
@@ -251,6 +278,15 @@ pub struct PsuStatusResponse {
     /// The ceiling actually enforced by the power-target safety trip:
     /// `min(POWER_TARGET_SAFETY_W, (override_max_w or detected_ceiling_w) - margin)`.
     pub effective_ceiling_w: f64,
+    /// Live safety trip wattage from the shared PSU trip function.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub safety_trip_w: Option<f64>,
+    /// Maximum user-configurable power target (`safety_trip_w - 5 W`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_target_max_w: Option<f64>,
+    /// Live INA226 input rail power measurement, watts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_power_w: Option<f64>,
 }
 
 /// Request body for `PATCH /api/v0/boards/{name}/autotune-hashrate`.
@@ -492,6 +528,12 @@ pub struct SoundState {
     pub playing: Option<String>,
     pub available_tunes: Vec<String>,
     pub muted: bool,
+    #[serde(default = "default_true")]
+    pub celebrate_best_share: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Request body for `POST /api/v0/sound/play`.

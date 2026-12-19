@@ -13,9 +13,13 @@ lint:
 test:
     cargo test
 
+[group('dev')]
+ui-contracts:
+    python3 scripts/test_ui_contracts.py
+
 # Run all checks (before commit, push, merge, release)
 [group('dev')]
-@checks: (fmt "--check") lint test
+@checks: (fmt "--check") lint test ui-contracts
 
 [group('dev')]
 run:

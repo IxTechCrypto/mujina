@@ -2,6 +2,10 @@
 //! (see docs/unified-dashboard-spec.md). The builder is pure so it tests on
 //! the host without the `nano3s` feature.
 
+use crate::board::nano3s_auto_tune::{
+    DOMAIN_SPACING_MHZ, MAX_DOMAIN_MHZ, NANO3S_ENVELOPE, POWER_TARGET_DEFAULT_MAX_W,
+    POWER_TARGET_MIN_W, VOLT_STEP_MV,
+};
 use serde_json::{Value, json};
 
 /// Per-board capabilities.
@@ -70,6 +74,9 @@ pub(crate) struct SystemInfo {
     pub shared_rail: bool,
     pub ceiling_w: Option<f64>,
     pub psu_contract_w: Option<f64>,
+    /// Live maximum user power target (`safety_trip_w - POWER_TARGET_DEADBAND_W`),
+    /// or `None` to fall back to `POWER_TARGET_DEFAULT_MAX_W` (132 W).
+    pub power_target_max_w: Option<f64>,
     pub network: Option<SystemNetwork>,
     pub boards: Vec<SystemBoard>,
 }
@@ -226,6 +233,20 @@ pub(crate) fn build_system(i: &SystemInfo) -> Value {
                 "tuner": b.caps.tuner,
                 "manual_tuning": b.caps.manual_tuning,
             },
+            "limits": if b.name.starts_with("nano3s") || b.caps.chip_grid == "per_chip" {
+                let base_max = MAX_DOMAIN_MHZ - (DOMAIN_SPACING_MHZ * 3);
+                let pt_max = i.power_target_max_w.unwrap_or(POWER_TARGET_DEFAULT_MAX_W);
+                json!({
+                    "freq_mhz": [100, base_max],
+                    "domain_max_mhz": MAX_DOMAIN_MHZ,
+                    "core_mv": [NANO3S_ENVELOPE.min_voltage_mv, NANO3S_ENVELOPE.max_voltage_mv],
+                    "voltage_step_mv": VOLT_STEP_MV,
+                    "forbidden_mv": NANO3S_ENVELOPE.forbidden_voltages_mv,
+                    "power_target_w": [POWER_TARGET_MIN_W, pt_max],
+                })
+            } else {
+                Value::Null
+            },
         })).collect::<Vec<_>>(),
     })
 }
@@ -248,6 +269,7 @@ mod tests {
             shared_rail: true,
             ceiling_w: Some(112.0),
             psu_contract_w: Some(140.0),
+            power_target_max_w: None,
             network: None,
             boards: vec![SystemBoard {
                 name: "nano3s-0".into(),
@@ -283,6 +305,12 @@ mod tests {
         assert_eq!(b["caps"]["fan_vreg"], false);
         assert_eq!(b["caps"]["tuner"], "/api/v0/boards/nano3s-0/tuner");
         assert_eq!(b["caps"]["manual_tuning"], "/api/v0/boards/nano3s-0/tuning");
+        assert_eq!(b["limits"]["freq_mhz"], json!([100, 520]));
+        assert_eq!(b["limits"]["domain_max_mhz"], 580);
+        assert_eq!(b["limits"]["core_mv"], json!([3392, 3912]));
+        assert_eq!(b["limits"]["voltage_step_mv"], 26);
+        assert_eq!(b["limits"]["forbidden_mv"], json!([3600]));
+        assert_eq!(b["limits"]["power_target_w"], json!([20.0, 132.0]));
     }
 
     #[test]

@@ -43,9 +43,12 @@ use bitcoin::hashes::Hash;
 use bitcoin::hashes::sha256d;
 use tokio::sync::{mpsc, watch};
 
-use super::nano3s_auto_tune::{self as auto_tune, AutoTune, AutoTuneCmd, TuneChoice};
+use super::nano3s_auto_tune::{
+    self as auto_tune, AutoTune, AutoTuneCmd, ChipTuneStatus, PD_CEILING_MARGIN_W,
+    POWER_TARGET_DEADBAND_W, POWER_TARGET_SAFETY_W, TuneChoice, max_psu_override_w,
+    pd_ceiling_w_for_voltage,
+};
 use super::nano3s_chip_tuner::{ChipGoal, ChipMetrics, ChipPhase, ChipTuner, ChipTunerConfig};
-use super::nano3s_auto_tune::ChipTuneStatus;
 use super::nano3s_tuner_core::{SearchMemory, TuneProfile, TuneSetpoint, TuneTarget};
 use super::{BackplaneConnector, BoardInfo, VirtualBoardDescriptor};
 use crate::api_client::types::{
@@ -286,9 +289,6 @@ const NANO3S_MAX_SANE_DIFFICULTY: u64 = 100_000_000_000;
 /// (`mV = 3600 +/- magnitude*26`), so every step lands on a value the
 /// hardware can represent exactly.
 const POWER_TARGET_STEP_MV: i32 = 26;
-/// Dead-band around the target -- avoids stepping on every check for
-/// sample-to-sample noise in `ina_power_w`.
-const POWER_TARGET_DEADBAND_W: f64 = 5.0;
 /// Allowed voltage range for MED's frequency table (338-398MHz). Steps
 /// never go outside this range regardless of how far off-target power
 /// reads.
@@ -298,15 +298,6 @@ const POWER_TARGET_MAX_MV: i32 = 3860;
 /// migration collapse). A step that would land here takes one further
 /// step in the same direction instead.
 const POWER_TARGET_AVOID_MV: i32 = 3600;
-/// Hard safety trip, independent of the configured target: step down
-/// immediately, ignoring hysteresis/interval, if power ever reads above
-/// this. Raised from the original 120W (itself under a documented 133W
-/// device ceiling) to 137W on 2026-09-16 at explicit user request, after
-/// confirming this device's connected PSU (28V EPR, verified via
-/// pd_ceiling_w_for_voltage -- see that function's doc comment) can
-/// actually supply up to 140W, and after flagging that this overrides
-/// the previously-established 133W limit.
-const POWER_TARGET_SAFETY_W: f64 = 137.0;
 /// How often this loop is allowed to change voltage -- gated past the
 /// SmartSpeed accumulation window (~131.1s, see toast.c's
 /// read_asic_spdlog()) so each step gets a chance to settle before being
@@ -936,18 +927,23 @@ fn verify_and_build_share(ctx: &JobContext, nonce2: u32, nonce: u32, mid_id: u8)
         diff
     };
 
-    {
-        let mut best = BEST_SHARE_DIFF.lock().unwrap_or_else(|e| e.into_inner());
-        let d = capped_diff.as_f64();
-        if d > *best {
-            *best = d;
-        }
-    }
-
     // Local pre-verification against ctx.share_target does not gate
     // submission from this function; scheduler.rs's own gate re-checks
     // `hash` independently before submitting.
     let local_verify_passed = ctx.share_target.is_met_by(hash);
+    let is_block = std_header.target().is_met_by(hash);
+    let mut new_high_diff = false;
+    {
+        let mut best = BEST_SHARE_DIFF.lock().unwrap_or_else(|e| e.into_inner());
+        let d = capped_diff.as_f64();
+        if d > *best {
+            if *best > 0.0 && local_verify_passed {
+                new_high_diff = true;
+            }
+            *best = d;
+        }
+    }
+    celebrate(is_block, new_high_diff);
     let share = Share {
         nonce,
         hash,
@@ -1298,18 +1294,6 @@ fn i2c_read_byte(bus: u32, addr: u32, reg: u32) -> Option<u8> {
     }
 }
 
-/// Margin subtracted from the classified/overridden PD ceiling before
-/// it's allowed to constrain POWER_TARGET_SAFETY_W (see
-/// pd_ceiling_w_for_voltage and read_psu_status). Originally 10W;
-/// narrowed to 3W on 2026-09-16 at explicit user request so a 137W
-/// safety ceiling stays reachable against this device's 140W EPR
-/// contract -- defensible here specifically because the 28V/36V/48V EPR
-/// tiers are a spec-guaranteed exact 5A pairing (not an estimate, see
-/// pd_ceiling_w_for_voltage's doc comment), unlike the SPR tiers below
-/// it in that same function, where the assumed current is a real guess
-/// and this margin is the only thing guarding against it being wrong.
-const PD_CEILING_MARGIN_W: f64 = 3.0;
-
 const PD_I2C_ADDR: u32 = 0x42;
 
 /// HUSB238A `PD_STATUS1` (reg `0x01`) bit 6 = ATTACH -- whether a PD
@@ -1325,45 +1309,6 @@ const PD_I2C_ADDR: u32 = 0x42;
 /// (see [`pd_ceiling_w_for_voltage`]).
 fn read_pd_attached() -> Option<bool> {
     i2c_read_byte(POWER_I2C_BUS, PD_I2C_ADDR, 0x01).map(|v| v & 0x40 != 0)
-}
-
-/// Conservative USB-C PD power-contract ceiling, classified from
-/// measured INA226 bus voltage alone -- never from HUSB238A's own
-/// status codes (see [`read_pd_attached`]'s doc comment for why).
-/// Current is *assumed* at each voltage tier's typical/spec maximum,
-/// never measured, so this only ever misclassifies in the conservative
-/// direction (a charger that can't sustain the assumed current at a
-/// given voltage would show it as a power/voltage sag long before this
-/// classification would matter) -- it never raises the ceiling above
-/// what [`POWER_TARGET_SAFETY_W`] already validates, only ever adds a
-/// tighter cap when a weaker supply than the board's own 28V EPR
-/// design point is detected.
-///
-/// The 28V/36V/48V EPR tier is a hard USB PD 3.1 spec rule (Fixed EPR
-/// PDOs are always exactly 5A, unlike SPR tiers which vary by
-/// charger), so 140W at >=26V is not a guess. The SPR tiers below it
-/// are deliberately conservative real-world ceilings, since this board
-/// can't read the charger's actual advertised max current for those.
-fn pd_ceiling_w_for_voltage(bus_v: f64) -> f64 {
-    if bus_v >= 26.0 {
-        140.0 // 28V EPR Fixed @ 5A (spec-mandated pairing)
-    } else if bus_v >= 18.0 {
-        100.0 // 20V SPR Fixed @ 5A (common PD3.0 100W ceiling)
-    } else if bus_v >= 13.0 {
-        45.0 // 15V @ 3A
-    } else if bus_v >= 7.0 {
-        27.0 // 9V @ 3A
-    } else if bus_v > 0.0 {
-        15.0 // 5V @ 3A
-    } else {
-        f64::INFINITY // no reading -- unavailable, not "0V measured"; don't force the ceiling down on an I2C glitch
-    }
-}
-
-/// Maximum manual PSU override allowed for the measured input bus voltage:
-/// 160 W when >= 26 V (28 V EPR / external 200 W XT30 supply), 140 W otherwise.
-fn max_psu_override_w(bus_v: f64) -> f64 {
-    if bus_v >= 26.0 { 160.0 } else { 140.0 }
 }
 
 /// User-overridable PSU capability cap, for when auto-detection (see
@@ -1402,8 +1347,9 @@ fn write_psu_override_w(override_max_w: Option<f64>) {
 /// worker loop's cached tick, since this endpoint is polled
 /// infrequently by the dashboard and a fresh read costs one `i2cget`
 /// round-trip either way.
-pub(crate) fn read_psu_status() -> (Option<f64>, Option<bool>, Option<f64>, Option<f64>, f64) {
-    let (bus_v, _current_a, _power_w) = read_power_estimate();
+pub(crate) fn read_psu_status() -> (Option<f64>, Option<bool>, Option<f64>, Option<f64>, f64, Option<f64>) {
+    let (bus_v, _current_a, power_w) = read_power_estimate();
+    let input_power_w = (power_w.is_finite() && power_w > 0.0).then_some(power_w);
     let bus_v = if bus_v > 0.0 { Some(bus_v) } else { None };
     let attached = read_pd_attached();
     let detected_ceiling_w = bus_v.map(pd_ceiling_w_for_voltage).filter(|w| w.is_finite());
@@ -1416,7 +1362,7 @@ pub(crate) fn read_psu_status() -> (Option<f64>, Option<bool>, Option<f64>, Opti
             .map(|w| (w * auto_tune::PD_CONTINUOUS_FRACTION).min(POWER_TARGET_SAFETY_W - PD_CEILING_MARGIN_W))
             .unwrap_or(POWER_TARGET_SAFETY_W - PD_CEILING_MARGIN_W)
     };
-    (bus_v, attached, detected_ceiling_w, override_max_w, effective_ceiling_w)
+    (bus_v, attached, detected_ceiling_w, override_max_w, effective_ceiling_w, input_power_w)
 }
 
 /// Snapshot for `GET /api/v0/boards/{name}/autotune-hashrate` -- reads
@@ -1541,6 +1487,9 @@ struct PersistedTuning {
     /// Chip-temp target (C) the AutoTune fan loop holds; `None` = profile
     /// temp cap - 5 C.
     auto_fan_target_c: Option<f32>,
+    /// Fixed manual fan duty (0..=100%) set via `PATCH /boards/{name}/fan`;
+    /// `None` = automatic fan control.
+    manual_fan_percent: Option<u8>,
     /// Per-chip clock offsets, MHz; `None` = uniform clocks.
     chip_offset_mhz: Option<[i16; CHIP_COUNT]>,
     /// AutoTune search memory and the profile it belongs to.
@@ -1645,6 +1594,10 @@ fn persist_target_memory(mem: Option<(TuneTarget, SearchMemory)>) {
     update_tuning_conf(|cfg| cfg.target_memory = mem);
 }
 
+fn persist_manual_fan_percent(pct: Option<u8>) {
+    update_tuning_conf(|cfg| cfg.manual_fan_percent = pct);
+}
+
 /// Reads [`TUNING_CONF_PATH`], or all-`None` if missing/unparseable --
 /// callers fall back to the existing hardcoded/env-var defaults either
 /// way, same as `pool_config`'s own `load()`.
@@ -1683,6 +1636,9 @@ fn load_tuning_from(path: &std::path::Path) -> PersistedTuning {
             "auto_fan_target_c" | "owner_fan_target_c" => {
                 cfg.auto_fan_target_c =
                     value.parse::<f32>().ok().filter(|c| auto_tune::FAN_TARGET_RANGE_C.contains(c))
+            }
+            "manual_fan_percent" => {
+                cfg.manual_fan_percent = value.parse::<u8>().ok().filter(|&p| p <= 100)
             }
             "chip_offset_mhz" => cfg.chip_offset_mhz = parse_chip_offsets(value),
             "auto_memory" | "owner_memory" => cfg.auto_memory = parse_auto_memory(value),
@@ -1724,6 +1680,9 @@ fn write_tuning_conf_to(path: &std::path::Path, cfg: &PersistedTuning) {
     }
     if let Some(c) = cfg.auto_fan_target_c {
         out.push_str(&format!("auto_fan_target_c={c}\n"));
+    }
+    if let Some(pct) = cfg.manual_fan_percent {
+        out.push_str(&format!("manual_fan_percent={pct}\n"));
     }
     if let Some(m) = &cfg.auto_memory {
         out.push_str(&format!("auto_memory={}\n", format_auto_memory(m)));
@@ -2102,11 +2061,37 @@ pub(crate) fn write_pause_command(pause: bool) -> std::io::Result<()> {
 /// run_worker() reads). `fan:` commands only touch PWM/fan state on the
 /// harness side, never `power_en_set()`/`harness_apply_idle()`.
 static MANUAL_FAN_DUTY: std::sync::Mutex<Option<u8>> = std::sync::Mutex::new(None);
+static MANUAL_FAN_CONF_LOADED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn ensure_manual_fan_loaded() {
+    MANUAL_FAN_CONF_LOADED.get_or_init(|| {
+        let pct = load_tuning().manual_fan_percent;
+        *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner()) = pct;
+    });
+}
+
+pub(crate) fn read_fan_control_state() -> (bool, Option<u8>) {
+    ensure_manual_fan_loaded();
+    let manual = *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner());
+    (manual.is_none(), manual)
+}
+
+pub(crate) fn read_persisted_manual_tuning() -> (Option<[u32; 4]>, Option<u32>, Option<f64>, Option<f64>) {
+    let cfg = load_tuning();
+    (
+        cfg.pll_freq_mhz,
+        cfg.voltage_mv,
+        cfg.power_target_w,
+        cfg.temp_target_c,
+    )
+}
 
 pub(crate) fn write_fan_control_command(cmd: &str) -> std::io::Result<()> {
+    ensure_manual_fan_loaded();
     std::fs::write(HARNESS_CONTROL_FILE, cmd)?;
     if let Some(ov) = auto_tune::parse_fan_control_override(cmd) {
         *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner()) = ov;
+        persist_manual_fan_percent(ov);
     }
     Ok(())
 }
@@ -2616,6 +2601,83 @@ fn load_ui_rotation() -> u16 {
         std::path::Path::new(ROTATION_CONF_PATH),
         std::path::Path::new(UI_ROTATION_TMP_PATH),
     )
+}
+
+#[cfg(not(test))]
+fn celebrate(is_block: bool, new_high_diff: bool) {
+    ensure_sound_conf_loaded();
+    if is_block {
+        let _ = crate::peripheral::buzzer::play_tune("block_found");
+    } else if new_high_diff && crate::peripheral::buzzer::celebrate_best_share() {
+        let _ = crate::peripheral::buzzer::play_tune("high_diff");
+    }
+}
+
+#[cfg(test)]
+fn celebrate(_is_block: bool, _new_high_diff: bool) {}
+
+const SOUND_CONF_PATH: &str = "/data/userconfig/sound.conf";
+static SOUND_CONF_LOADED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn parse_celebrate_best_share_value(v: &str) -> Option<bool> {
+    match v.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn load_celebrate_best_share_from(conf_path: &std::path::Path) -> bool {
+    std::fs::read_to_string(conf_path)
+        .ok()
+        .and_then(|raw| {
+            for line in raw.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some((k, v)) = line.split_once('=') {
+                    if k.trim() == "celebrate_best_share" {
+                        return parse_celebrate_best_share_value(v);
+                    }
+                } else {
+                    return parse_celebrate_best_share_value(line);
+                }
+            }
+            None
+        })
+        .unwrap_or(true)
+}
+
+fn save_celebrate_best_share_to(conf_path: &std::path::Path, enabled: bool) -> std::io::Result<()> {
+    if let Some(parent) = conf_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = conf_path.with_extension("conf.tmp");
+    let content = format!("celebrate_best_share={}\n", if enabled { "1" } else { "0" });
+    let mut f = std::fs::File::create(&tmp)?;
+    if let Err(e) = std::io::Write::write_all(&mut f, content.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = f.sync_all() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    drop(f);
+    std::fs::rename(&tmp, conf_path)
+}
+
+pub(crate) fn ensure_sound_conf_loaded() {
+    SOUND_CONF_LOADED.get_or_init(|| {
+        let enabled = load_celebrate_best_share_from(std::path::Path::new(SOUND_CONF_PATH));
+        crate::peripheral::buzzer::set_celebrate_best_share(enabled);
+    });
+}
+
+pub(crate) fn save_celebrate_best_share(enabled: bool) -> std::io::Result<()> {
+    let _ = SOUND_CONF_LOADED.set(());
+    save_celebrate_best_share_to(std::path::Path::new(SOUND_CONF_PATH), enabled)
 }
 
 static UI_ROTATION: std::sync::LazyLock<std::sync::Mutex<u16>> =
@@ -3331,6 +3393,7 @@ fn run_worker(
     let mut chip_offset_mhz: [i16; CHIP_COUNT] = persisted_tuning.chip_offset_mhz.unwrap_or_default();
     let mut psu_override_max_w = load_psu_override_w();
     let mut last_pd_ceiling_logged_w: Option<f64> = None;
+    let mut last_power_target_clamp_logged: Option<(f64, f64)> = None;
 
     let rc = unsafe { nano3s_ipc_open() };
     let ipc_ok = rc == 0;
@@ -3536,9 +3599,18 @@ fn run_worker(
         .then(|| new_chip_tuner(auto_tuner.choice(), chip_offset_mhz));
     let mut chip_base: Option<(u32, Option<i32>)> = None;
     let mut persisted_chip_offsets = chip_offset_mhz;
-    if let Some(d) = *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner()) {
+    ensure_manual_fan_loaded();
+    let startup_manual_fan = *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(d) = startup_manual_fan {
         let _ = auto_tuner.set_manual_fan(Some(d));
+        write_harness_control(&format!("fan:manual,{d}"));
+        eprintln!("[nano3s] fan: restored manual duty {d}% from {TUNING_CONF_PATH}");
+    } else {
+        write_harness_control("fan:auto,");
     }
+    let mut manual_fan_hold_full = false;
+    let mut manual_fan_prev_duty: Option<u8> = startup_manual_fan;
+    let mut manual_fan_last_sent: Option<u8> = startup_manual_fan;
     auto_tuner.publish(None);
 
     loop {
@@ -3624,6 +3696,7 @@ fn run_worker(
                     && let Some(c) = d.fan_target_c
                 {
                     *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    persist_manual_fan_percent(None);
                     let _ = auto_tuner.set_manual_fan(None);
                     auto_tuner.set_fan_target(Some(c));
                     persist_auto_fan_target(Some(c));
@@ -4170,7 +4243,11 @@ fn run_worker(
             } else {
                 let cur_manual_fan = *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner());
                 let cmd = match cur_manual_fan {
-                    Some(d) => format!("fan:manual,{d}"),
+                    Some(d) => {
+                        let duty = if manual_fan_hold_full { 100 } else { d };
+                        manual_fan_last_sent = Some(duty);
+                        format!("fan:manual,{duty}")
+                    }
                     None => "fan:auto,".to_string(),
                 };
                 write_harness_control(&cmd);
@@ -4207,23 +4284,16 @@ fn run_worker(
             // voltage measured just above -- see
             // pd_ceiling_w_for_voltage's doc comment. Overridable via
             // PSU_CONF_PATH when auto-detection is unavailable/wrong.
-            // Only ever tightens the existing POWER_TARGET_SAFETY_W
-            // trip, never loosens it.
-            let (tuner_power_ceiling_w, effective_safety_w) = if let Some(override_w) = psu_override_max_w {
-                // The override is the user's chosen board ceiling: the tuner may
-                // use all of it (a power target holds its mean 1-3 % under).
-                // Hard safety trip sits 3 % above the user setting (144.2 W at 140 W)
-                // so normal instantaneous switching ripples don't trip an emergency backoff.
-                let clamped_w = override_w.clamp(40.0, max_psu_override_w(last_bus_v));
-                let safety_max = if last_bus_v >= 26.0 { 165.0 } else { 150.0 };
-                let ceiling = clamped_w as f32;
-                let safety = (clamped_w * 1.03).clamp(40.0, safety_max);
-                (ceiling, safety)
+            // Without an override, the trip is min(POWER_TARGET_SAFETY_W,
+            // pd_contract - PD_CEILING_MARGIN_W). With a manual override,
+            // the override branch ignores POWER_TARGET_SAFETY_W and trips
+            // at override * 1.03, clamped to 40..150 W (40..165 W at bus >= 26 V).
+            let effective_safety_w = auto_tune::safety_trip_w_for_psu(last_bus_v, psu_override_max_w);
+            let tuner_power_ceiling_w = if let Some(override_w) = psu_override_max_w.filter(|w| w.is_finite() && *w > 0.0) {
+                override_w.clamp(40.0, max_psu_override_w(last_bus_v)) as f32
             } else {
                 let pd_contract = pd_ceiling_w_for_voltage(last_bus_v);
-                let safety = POWER_TARGET_SAFETY_W.min(pd_contract - PD_CEILING_MARGIN_W);
-                let ceiling = auto_tune::auto_tune_power_ceiling(pd_contract, safety);
-                (ceiling, safety)
+                auto_tune::auto_tune_power_ceiling(pd_contract, effective_safety_w)
             };
             let pd_ceiling_w = psu_override_max_w
                 .unwrap_or_else(|| pd_ceiling_w_for_voltage(last_bus_v));
@@ -4289,7 +4359,21 @@ fn run_worker(
                 }
             }
 
-            if let Some(target_w) = power_target_w {
+            if let Some(raw_target_w) = power_target_w {
+                let max_target_w = (effective_safety_w - POWER_TARGET_DEADBAND_W)
+                    .max(auto_tune::POWER_TARGET_MIN_W);
+                let target_w = raw_target_w.min(max_target_w);
+                if raw_target_w > max_target_w {
+                    let key = (raw_target_w, max_target_w);
+                    if last_power_target_clamp_logged != Some(key) {
+                        eprintln!(
+                            "[nano3s] power-target clamped at runtime: configured={raw_target_w:.1}W > live max={max_target_w:.1}W (safety trip {effective_safety_w:.1}W minus {POWER_TARGET_DEADBAND_W:.0}W); using {target_w:.1}W without rewriting tuning.conf"
+                        );
+                        last_power_target_clamp_logged = Some(key);
+                    }
+                } else {
+                    last_power_target_clamp_logged = None;
+                }
                 let cur_mv = st.voltage_mv as i32;
                 let now = std::time::Instant::now();
 
@@ -4779,6 +4863,38 @@ fn run_worker(
                         persist_target_memory(tmem);
                         last_target_memory = tmem;
                     }
+                }
+                manual_fan_hold_full = false;
+                manual_fan_prev_duty = None;
+                manual_fan_last_sent = None;
+            } else {
+                let cur_manual_fan = *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(d) = cur_manual_fan {
+                    if manual_fan_prev_duty != Some(d) {
+                        manual_fan_prev_duty = Some(d);
+                        manual_fan_last_sent = None;
+                    }
+                    let fan_temp = Some(st.temp_max).filter(|t| *t > 0.0);
+                    let (hold_full, target_duty) = auto_tune::manual_fan_hold_full_step(
+                        manual_fan_hold_full,
+                        fan_temp,
+                        auto_tune::MANUAL_FAN_DEFAULT_CAP_C,
+                        false,
+                        d,
+                    );
+                    manual_fan_hold_full = hold_full;
+                    if manual_fan_last_sent != Some(target_duty) {
+                        eprintln!(
+                            "[nano3s] manual-fan safety: fan:manual,{target_duty} (hold_full={hold_full}, temp_max={:.1}C, user={d}%)",
+                            st.temp_max
+                        );
+                        write_harness_control(&format!("fan:manual,{target_duty}"));
+                        manual_fan_last_sent = Some(target_duty);
+                    }
+                } else {
+                    manual_fan_hold_full = false;
+                    manual_fan_prev_duty = None;
+                    manual_fan_last_sent = None;
                 }
             }
 
@@ -5465,6 +5581,43 @@ mod tests {
     }
 
     #[test]
+    fn manual_fan_percent_persistence_roundtrip() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "nano3s_manual_fan_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = tmp_dir.join("tuning.conf");
+
+        for pct in [0u8, 45, 100] {
+            let cfg = PersistedTuning {
+                manual_fan_percent: Some(pct),
+                ..Default::default()
+            };
+            write_tuning_conf_to(&path, &cfg);
+            let loaded = load_tuning_from(&path);
+            assert_eq!(loaded.manual_fan_percent, Some(pct));
+        }
+
+        // None omits manual_fan_percent= and loads as None.
+        write_tuning_conf_to(&path, &PersistedTuning::default());
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("manual_fan_percent="));
+        assert_eq!(load_tuning_from(&path).manual_fan_percent, None);
+
+        // Out-of-range and garbage values load as None.
+        std::fs::write(&path, "manual_fan_percent=101\n").unwrap();
+        assert_eq!(load_tuning_from(&path).manual_fan_percent, None);
+        std::fs::write(&path, "manual_fan_percent=fast\n").unwrap();
+        assert_eq!(load_tuning_from(&path).manual_fan_percent, None);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
     fn profile_switch_clears_chip_offsets_and_turns_chip_tune_off() {
         let mut cfg = PersistedTuning {
             auto_tune_profile: Some(TuneChoice::Profile(TuneProfile::Balanced)),
@@ -5627,6 +5780,48 @@ mod tests {
         fs::write(&conf, "rotation=45\n").unwrap();
         assert_eq!(load_ui_rotation_from(&conf, &tmp), 0);
         assert_eq!(fs::read_to_string(&tmp).unwrap(), "0\n");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_celebrate_best_share_persistence() {
+        use std::fs;
+        let base = std::env::temp_dir().join(format!(
+            "mujina_sound_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let conf = base.join("sound.conf");
+
+        // Missing file -> defaults to true
+        assert!(load_celebrate_best_share_from(&conf));
+
+        // key=value format
+        fs::write(&conf, "celebrate_best_share=0\n").unwrap();
+        assert!(!load_celebrate_best_share_from(&conf));
+        fs::write(&conf, "celebrate_best_share=1\n").unwrap();
+        assert!(load_celebrate_best_share_from(&conf));
+
+        // Bare value format
+        fs::write(&conf, "0\n").unwrap();
+        assert!(!load_celebrate_best_share_from(&conf));
+        fs::write(&conf, "1\n").unwrap();
+        assert!(load_celebrate_best_share_from(&conf));
+
+        // Garbage -> defaults to true
+        fs::write(&conf, "celebrate_best_share=maybe\n").unwrap();
+        assert!(load_celebrate_best_share_from(&conf));
+
+        // Atomic save + reload round-trip
+        save_celebrate_best_share_to(&conf, false).unwrap();
+        assert!(!load_celebrate_best_share_from(&conf));
+        save_celebrate_best_share_to(&conf, true).unwrap();
+        assert!(load_celebrate_best_share_from(&conf));
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -25,14 +25,14 @@ use super::commands::SchedulerCommand;
 use crate::board::nano3s_auto_tune::{AutoTuneRequest, AutoTuneStatus, MAX_DOMAIN_MHZ, NANO3S_ENVELOPE};
 use super::server::SharedState;
 use crate::api_client::types::{
-    AutotuneHashrateRequest, AutotuneHashrateResponse, BoardFanRequest, BoardLedRequest,
-    DisplayPatchRequest, DisplayState,
-    BoardChipClocksRequest, BoardLedState, BoardPauseRequest, BoardPowerTargetRequest, BoardTelemetry,
-    BoardTempTargetRequest, BoardTuningRequest, FanCurvePoint, FanCurveRequest, FanCurveResponse,
-    FirmwareBundleResponse, FirmwareUploadResponse, MinerPatchRequest, MinerTelemetry,
-    PoolConfigRequest, PoolConfigResponse, PoolStatus, PoolsPutRequest, PoolsResponse,
-    PsuOverrideRequest, PsuStatusResponse, SoundActionResponse,
-    SoundPlayRequest, SoundState, SourceTelemetry,
+    AutotuneHashrateRequest, AutotuneHashrateResponse, BoardChipClocksRequest, BoardFanRequest,
+    BoardFanStatusResponse, BoardLedRequest, BoardLedState, BoardPauseRequest,
+    BoardPowerTargetRequest, BoardTelemetry, BoardTempTargetRequest, BoardTuningRequest,
+    BoardTuningStatusResponse, DisplayPatchRequest, DisplayState, FanCurvePoint, FanCurveRequest,
+    FanCurveResponse, FirmwareBundleResponse, FirmwareUploadResponse, MinerPatchRequest,
+    MinerTelemetry, PoolConfigRequest, PoolConfigResponse, PoolStatus, PoolsPutRequest,
+    PoolsResponse, PsuOverrideRequest, PsuStatusResponse, SoundActionResponse, SoundPlayRequest,
+    SoundState, SourceTelemetry,
 };
 
 /// Upper bound on a firmware upload body -- generous headroom over the
@@ -54,7 +54,7 @@ pub fn routes() -> OpenApiRouter<SharedState> {
         .routes(routes!(get_miner, patch_miner))
         .routes(routes!(get_boards))
         .routes(routes!(get_board))
-        .routes(routes!(patch_board_tuning))
+        .routes(routes!(get_board_tuning, patch_board_tuning))
         .routes(routes!(patch_board_chip_clocks))
         .routes(routes!(patch_board_power_target))
         .routes(routes!(patch_board_temp_target))
@@ -63,7 +63,7 @@ pub fn routes() -> OpenApiRouter<SharedState> {
         .routes(routes!(get_board_auto_tune, patch_board_auto_tune))
         .routes(routes!(get_board_tuner, patch_board_tuner))
         .routes(routes!(get_system))
-        .routes(routes!(patch_board_fan))
+        .routes(routes!(get_board_fan, patch_board_fan))
         .routes(routes!(get_board_fan_curve, patch_board_fan_curve))
         .routes(routes!(patch_board_pause))
         .routes(routes!(get_board_led, patch_board_led))
@@ -72,6 +72,7 @@ pub fn routes() -> OpenApiRouter<SharedState> {
         .routes(routes!(post_sound_play))
         .routes(routes!(post_sound_stop))
         .routes(routes!(post_sound_mute))
+        .routes(routes!(post_sound_celebrate_best_share))
         .routes(routes!(post_reboot))
         .routes(routes!(get_pool, patch_pool))
         .routes(routes!(get_pools, put_pools))
@@ -193,44 +194,166 @@ async fn get_board(
 
 /// Validate a manual `PATCH /boards/{name}/tuning` request against the
 /// shared Nano 3S tuner envelope (`MAX_DOMAIN_MHZ`, `NANO3S_ENVELOPE`).
-fn validate_board_tuning(req: &BoardTuningRequest) -> Result<(), StatusCode> {
+fn validate_power_target_w(w: f64, safety_trip_w: f64) -> Result<(), (StatusCode, String)> {
+    let deadband = crate::board::nano3s_auto_tune::POWER_TARGET_DEADBAND_W;
+    let min_w = crate::board::nano3s_auto_tune::POWER_TARGET_MIN_W;
+    let max_w = ((safety_trip_w - deadband + 1e-9) * 10.0).floor() / 10.0;
+    if max_w < min_w {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "power target unavailable: safety trip {safety_trip_w:.1} W is under {:.0} W",
+                min_w + deadband
+            ),
+        ));
+    }
+    if !(min_w..=max_w).contains(&w) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "power target must be {min_w:.0}-{max_w:.1} W (safety trip {safety_trip_w:.1} W minus {deadband:.0} W)"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn live_safety_trip_w() -> f64 {
+    #[cfg(feature = "nano3s")]
+    {
+        let (bus_v, _attached, _detected, override_w, _effective, _input_w) =
+            crate::board::nano3s::read_psu_status();
+        crate::board::nano3s_auto_tune::safety_trip_w_for_psu(bus_v.unwrap_or(0.0), override_w)
+    }
+    #[cfg(not(feature = "nano3s"))]
+    {
+        crate::board::nano3s_auto_tune::POWER_TARGET_SAFETY_W
+    }
+}
+
+fn validate_board_tuning(req: &BoardTuningRequest, safety_trip_w: f64) -> Result<(), (StatusCode, String)> {
     if req.pll_freq_mhz.is_none()
         && req.voltage_mv.is_none()
         && req.power_target_w.is_none()
         && req.temp_target_c.is_none()
     {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "no tuning fields set (provide frequency, voltage, power target, or temp target)"
+                .to_string(),
+        ));
     }
     // Frequency range check; the four PLL ramp domains must be non-decreasing.
     if let Some(f) = req.pll_freq_mhz {
         let in_range = f.iter().all(|&mhz| (100..=MAX_DOMAIN_MHZ).contains(&mhz));
         let non_decreasing = f[0] <= f[1] && f[1] <= f[2] && f[2] <= f[3];
-        if !in_range || !non_decreasing {
-            return Err(StatusCode::BAD_REQUEST);
+        if !in_range {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "domain frequencies must be between 100 and {MAX_DOMAIN_MHZ} MHz (base max {} MHz with +20/+40/+60 ramp)",
+                    MAX_DOMAIN_MHZ - 60
+                ),
+            ));
+        }
+        if !non_decreasing {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "domain frequencies must be non-decreasing (D0 <= D1 <= D2 <= D3)".to_string(),
+            ));
         }
     }
-    // Voltage range and forbidden grid point check.
+    // Voltage range, DC/DC 26 mV grid alignment, and forbidden grid point check.
     if let Some(v) = req.voltage_mv {
+        let min_mv = NANO3S_ENVELOPE.min_voltage_mv as u32;
         let max_mv = NANO3S_ENVELOPE.max_voltage_mv as u32;
-        if !(3300..=max_mv).contains(&v)
-            || u16::try_from(v).is_ok_and(|mv| NANO3S_ENVELOPE.forbidden_voltages_mv.contains(&mv))
-        {
-            return Err(StatusCode::BAD_REQUEST);
+        if !(min_mv..=max_mv).contains(&v) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("core voltage must be between {min_mv} and {max_mv} mV"),
+            ));
+        }
+        let v_i32 = v as i32;
+        if !crate::board::nano3s_auto_tune::is_on_voltage_grid(v_i32) {
+            let (lo, hi) = crate::board::nano3s_auto_tune::nearest_valid_grid_voltages(v_i32);
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "core voltage {v} mV is off the {step} mV DC/DC grid; use {lo} or {hi} mV",
+                    step = crate::board::nano3s_auto_tune::VOLT_STEP_MV
+                ),
+            ));
+        }
+        if u16::try_from(v).is_ok_and(|mv| NANO3S_ENVELOPE.forbidden_voltages_mv.contains(&mv)) {
+            let (lo, hi) = crate::board::nano3s_auto_tune::nearest_valid_grid_voltages(v_i32);
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "core voltage {v} mV is forbidden on Nano 3S; use {lo} or {hi} mV"
+                ),
+            ));
         }
     }
     // Same range check as the dedicated power-target endpoint.
-    if let Some(w) = req.power_target_w
-        && !(20.0..=137.0).contains(&w)
-    {
-        return Err(StatusCode::BAD_REQUEST);
+    if let Some(w) = req.power_target_w {
+        validate_power_target_w(w, safety_trip_w)?;
     }
     // Same range check as the dedicated temp-target endpoint.
     if let Some(c) = req.temp_target_c
         && !(30.0..=95.0).contains(&c)
     {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "temp target must be between 30 and 95 C".to_string(),
+        ));
     }
     Ok(())
+}
+
+/// Return the last manual tuning values persisted on the board.
+#[utoipa::path(
+    get,
+    path = "/boards/{name}/tuning",
+    tag = "boards",
+    params(
+        ("name" = String, Path, description = "Board name"),
+    ),
+    responses(
+        (status = OK, description = "Persisted manual tuning values", body = BoardTuningStatusResponse),
+        (status = NOT_FOUND, description = "Board not found"),
+        (status = NOT_IMPLEMENTED, description = "This build's board driver doesn't support live tuning"),
+    ),
+)]
+async fn get_board_tuning(
+    State(state): State<SharedState>,
+    Path(name): Path<String>,
+) -> Result<Json<BoardTuningStatusResponse>, StatusCode> {
+    let known = state
+        .board_registry
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .boards()
+        .into_iter()
+        .any(|b| b.name == name);
+    if !known {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(feature = "nano3s")]
+    {
+        let (pll_freq_mhz, voltage_mv, power_target_w, temp_target_c) =
+            crate::board::nano3s::read_persisted_manual_tuning();
+        Ok(Json(BoardTuningStatusResponse {
+            pll_freq_mhz,
+            voltage_mv,
+            power_target_w,
+            temp_target_c,
+        }))
+    }
+    #[cfg(not(feature = "nano3s"))]
+    {
+        Err(StatusCode::NOT_IMPLEMENTED)
+    }
 }
 
 /// Apply a live PLL frequency and/or core voltage change over IPC, no
@@ -259,7 +382,7 @@ async fn patch_board_tuning(
     State(state): State<SharedState>,
     Path(name): Path<String>,
     Json(req): Json<BoardTuningRequest>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, (StatusCode, String)> {
     let known = state
         .board_registry
         .lock()
@@ -268,10 +391,10 @@ async fn patch_board_tuning(
         .into_iter()
         .any(|b| b.name == name);
     if !known {
-        return Err(StatusCode::NOT_FOUND);
+        return Err((StatusCode::NOT_FOUND, format!("board {name:?} not found")));
     }
 
-    validate_board_tuning(&req)?;
+    validate_board_tuning(&req, live_safety_trip_w())?;
 
     #[cfg(feature = "nano3s")]
     {
@@ -281,12 +404,15 @@ async fn patch_board_tuning(
             req.power_target_w,
             req.temp_target_c,
         )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         Ok(StatusCode::OK)
     }
     #[cfg(not(feature = "nano3s"))]
     {
-        Err(StatusCode::NOT_IMPLEMENTED)
+        Err((
+            StatusCode::NOT_IMPLEMENTED,
+            "this build's board driver doesn't support live tuning".to_string(),
+        ))
     }
 }
 
@@ -367,7 +493,7 @@ async fn patch_board_power_target(
     State(state): State<SharedState>,
     Path(name): Path<String>,
     Json(req): Json<BoardPowerTargetRequest>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, (StatusCode, String)> {
     let known = state
         .board_registry
         .lock()
@@ -376,24 +502,25 @@ async fn patch_board_power_target(
         .into_iter()
         .any(|b| b.name == name);
     if !known {
-        return Err(StatusCode::NOT_FOUND);
+        return Err((StatusCode::NOT_FOUND, format!("board {name:?} not found")));
     }
     // Range check before the value reaches the power-target loop.
-    if let Some(w) = req.target_w
-        && !(20.0..=137.0).contains(&w)
-    {
-        return Err(StatusCode::BAD_REQUEST);
+    if let Some(w) = req.target_w {
+        validate_power_target_w(w, live_safety_trip_w())?;
     }
 
     #[cfg(feature = "nano3s")]
     {
         crate::board::nano3s::write_power_target_command(req.target_w)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         Ok(StatusCode::OK)
     }
     #[cfg(not(feature = "nano3s"))]
     {
-        Err(StatusCode::NOT_IMPLEMENTED)
+        Err((
+            StatusCode::NOT_IMPLEMENTED,
+            "this build's board driver doesn't support the power-target loop".to_string(),
+        ))
     }
 }
 
@@ -490,14 +617,25 @@ async fn get_board_psu(
 
     #[cfg(feature = "nano3s")]
     {
-        let (bus_v, attached, detected_ceiling_w, override_max_w, effective_ceiling_w) =
+        let (bus_v, attached, detected_ceiling_w, override_max_w, effective_ceiling_w, input_power_w) =
             crate::board::nano3s::read_psu_status();
+        let safety_trip_w = crate::board::nano3s_auto_tune::safety_trip_w_for_psu(
+            bus_v.unwrap_or(0.0),
+            override_max_w,
+        );
+        let power_target_max_w = crate::board::nano3s_auto_tune::power_target_max_w_for_psu(
+            bus_v.unwrap_or(0.0),
+            override_max_w,
+        );
         Ok(Json(PsuStatusResponse {
             bus_v,
             attached,
             detected_ceiling_w,
             override_max_w,
             effective_ceiling_w,
+            safety_trip_w: Some(safety_trip_w),
+            power_target_max_w: Some(power_target_max_w),
+            input_power_w,
         }))
     }
     #[cfg(not(feature = "nano3s"))]
@@ -838,9 +976,13 @@ async fn get_system(State(state): State<SharedState>) -> Json<serde_json::Value>
         .collect();
     #[cfg(feature = "nano3s")]
     let info = {
-        let (_bus_v, _attached, detected_w, override_w, effective_w) = crate::board::nano3s::read_psu_status();
+        let (bus_v, _attached, detected_w, override_w, effective_w, _input_w) = crate::board::nano3s::read_psu_status();
         let contract_w = override_w.or(detected_w);
         let ceiling = Some(effective_w);
+        let power_target_max_w = Some(crate::board::nano3s_auto_tune::power_target_max_w_for_psu(
+            bus_v.unwrap_or(0.0),
+            override_w,
+        ));
         let chips = crate::board::nano3s::get_detail_snapshot().map(|d| d.chips.len() as u32).filter(|n| *n > 0).unwrap_or(super::system::NANO3S_CHIPS);
         let network = tokio::task::spawn_blocking(super::system::detect_active_network).await.ok().flatten();
         SystemInfo {
@@ -856,6 +998,7 @@ async fn get_system(State(state): State<SharedState>) -> Json<serde_json::Value>
             shared_rail: true,
             ceiling_w: ceiling,
             psu_contract_w: contract_w,
+            power_target_max_w,
             network,
             boards: names
                 .into_iter()
@@ -882,6 +1025,7 @@ async fn get_system(State(state): State<SharedState>) -> Json<serde_json::Value>
         shared_rail: false,
         ceiling_w: None,
         psu_contract_w: None,
+        power_target_max_w: None,
         network: None,
         boards: names
             .into_iter()
@@ -889,6 +1033,46 @@ async fn get_system(State(state): State<SharedState>) -> Json<serde_json::Value>
             .collect(),
     };
     Json(build_system(&info))
+}
+
+/// Return the current fan control mode (`auto` vs `manual`) and manual duty.
+#[utoipa::path(
+    get,
+    path = "/boards/{name}/fan",
+    tag = "boards",
+    params(
+        ("name" = String, Path, description = "Board name"),
+    ),
+    responses(
+        (status = OK, description = "Current fan control state", body = BoardFanStatusResponse),
+        (status = NOT_FOUND, description = "Board not found"),
+        (status = NOT_IMPLEMENTED, description = "This build's board driver doesn't support live fan control"),
+    ),
+)]
+async fn get_board_fan(
+    State(state): State<SharedState>,
+    Path(name): Path<String>,
+) -> Result<Json<BoardFanStatusResponse>, StatusCode> {
+    let known = state
+        .board_registry
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .boards()
+        .into_iter()
+        .any(|b| b.name == name);
+    if !known {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(feature = "nano3s")]
+    {
+        let (auto, percent) = crate::board::nano3s::read_fan_control_state();
+        Ok(Json(BoardFanStatusResponse { auto, percent }))
+    }
+    #[cfg(not(feature = "nano3s"))]
+    {
+        Err(StatusCode::NOT_IMPLEMENTED)
+    }
 }
 
 /// Live-edit fan control, no reboot required.
@@ -2287,6 +2471,8 @@ async fn get_source(
     ),
 )]
 async fn get_sound() -> Json<SoundState> {
+    #[cfg(feature = "nano3s")]
+    crate::board::nano3s::ensure_sound_conf_loaded();
     Json(crate::peripheral::buzzer::get_sound_state())
 }
 
@@ -2358,6 +2544,37 @@ async fn post_sound_mute(Json(muted): Json<bool>) -> Json<SoundActionResponse> {
     Json(SoundActionResponse {
         ok: true,
         message: format!("Mute set to {muted}"),
+    })
+}
+
+/// Enable or disable the automatic tune played on a new session best share.
+#[utoipa::path(
+    post,
+    path = "/sound/celebrate-best-share",
+    tag = "miner",
+    request_body = bool,
+    responses(
+        (status = OK, description = "Best-share celebration setting updated", body = SoundActionResponse),
+    ),
+)]
+async fn post_sound_celebrate_best_share(Json(enabled): Json<bool>) -> Json<SoundActionResponse> {
+    #[cfg(feature = "nano3s")]
+    {
+        crate::board::nano3s::ensure_sound_conf_loaded();
+        let prev = crate::peripheral::buzzer::celebrate_best_share();
+        if let Err(e) = crate::board::nano3s::save_celebrate_best_share(enabled) {
+            tracing::warn!(error = %e, "Failed to persist /data/userconfig/sound.conf");
+            crate::peripheral::buzzer::set_celebrate_best_share(prev);
+            return Json(SoundActionResponse {
+                ok: false,
+                message: format!("Failed to save sound.conf: {e}"),
+            });
+        }
+    }
+    crate::peripheral::buzzer::set_celebrate_best_share(enabled);
+    Json(SoundActionResponse {
+        ok: true,
+        message: format!("Best-share celebration set to {enabled}"),
     })
 }
 
@@ -2777,61 +2994,97 @@ mod tests {
 
     #[test]
     fn board_tuning_accepts_tuner_envelope_bounds() {
+        let trip = crate::board::nano3s_auto_tune::POWER_TARGET_SAFETY_W;
         // Base clock up to 520 MHz with +20/+40/+60 MHz domains reaches MAX_DOMAIN_MHZ (580 MHz).
         assert_eq!(
-            validate_board_tuning(&tuning_req(Some([520, 540, 560, MAX_DOMAIN_MHZ]), None)),
+            validate_board_tuning(&tuning_req(Some([520, 540, 560, MAX_DOMAIN_MHZ]), None), trip),
             Ok(())
         );
         assert_eq!(
-            validate_board_tuning(&tuning_req(Some([100, 100, 100, 100]), Some(3300))),
+            validate_board_tuning(
+                &tuning_req(Some([100, 100, 100, 100]), Some(NANO3S_ENVELOPE.min_voltage_mv as u32)),
+                trip
+            ),
             Ok(())
         );
         assert_eq!(
-            validate_board_tuning(&tuning_req(None, Some(NANO3S_ENVELOPE.max_voltage_mv as u32))),
+            validate_board_tuning(&tuning_req(None, Some(NANO3S_ENVELOPE.max_voltage_mv as u32)), trip),
             Ok(())
         );
         assert_eq!(
-            validate_board_tuning(&tuning_req(None, Some(3605))),
+            validate_board_tuning(&tuning_req(None, Some(3574)), trip),
+            Ok(())
+        );
+        assert_eq!(
+            validate_board_tuning(&tuning_req(None, Some(3626)), trip),
             Ok(())
         );
     }
 
     #[test]
     fn board_tuning_rejects_out_of_envelope_and_forbidden_points() {
+        let trip = crate::board::nano3s_auto_tune::POWER_TARGET_SAFETY_W;
+        let assert_400 = |res: Result<(), (StatusCode, String)>, needle: &str| {
+            let (status, msg) = res.expect_err("expected HTTP 400");
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(
+                msg.contains(needle),
+                "expected error containing {needle:?}, got {msg:?}"
+            );
+        };
         // Empty request.
-        assert_eq!(
-            validate_board_tuning(&tuning_req(None, None)),
-            Err(StatusCode::BAD_REQUEST)
-        );
+        assert_400(validate_board_tuning(&tuning_req(None, None), trip), "no tuning fields");
         // Domain frequency above MAX_DOMAIN_MHZ (580 MHz) or below 100 MHz, or non-monotonic.
-        assert_eq!(
-            validate_board_tuning(&tuning_req(Some([520, 540, 560, MAX_DOMAIN_MHZ + 1]), None)),
-            Err(StatusCode::BAD_REQUEST)
+        assert_400(
+            validate_board_tuning(&tuning_req(Some([520, 540, 560, MAX_DOMAIN_MHZ + 1]), None), trip),
+            "580 MHz",
         );
-        assert_eq!(
-            validate_board_tuning(&tuning_req(Some([99, 100, 100, 100]), None)),
-            Err(StatusCode::BAD_REQUEST)
+        assert_400(
+            validate_board_tuning(&tuning_req(Some([99, 100, 100, 100]), None), trip),
+            "100 and 580",
         );
-        assert_eq!(
-            validate_board_tuning(&tuning_req(Some([500, 490, 510, 520]), None)),
-            Err(StatusCode::BAD_REQUEST)
+        assert_400(
+            validate_board_tuning(&tuning_req(Some([500, 490, 510, 520]), None), trip),
+            "non-decreasing",
         );
-        // Voltage outside [3300, NANO3S_ENVELOPE.max_voltage_mv] (3912 mV).
-        assert_eq!(
-            validate_board_tuning(&tuning_req(None, Some(3299))),
-            Err(StatusCode::BAD_REQUEST)
+        // Voltage outside [3392, NANO3S_ENVELOPE.max_voltage_mv] (3912 mV).
+        assert_400(
+            validate_board_tuning(&tuning_req(None, Some(3391)), trip),
+            "3392 and 3912",
         );
-        assert_eq!(
-            validate_board_tuning(&tuning_req(None, Some(NANO3S_ENVELOPE.max_voltage_mv as u32 + 1))),
-            Err(StatusCode::BAD_REQUEST)
+        assert_400(
+            validate_board_tuning(&tuning_req(None, Some(NANO3S_ENVELOPE.max_voltage_mv as u32 + 1)), trip),
+            "3392 and 3912",
         );
-        // Forbidden voltage grid point (3600 mV).
+        // Off-grid voltage near 3600 mV is rejected with grid neighbors (3574 / 3626).
+        assert_400(
+            validate_board_tuning(&tuning_req(None, Some(3605)), trip),
+            "3574 or 3626",
+        );
+        // Forbidden voltage grid point (3600 mV) with grid neighbors.
         for &forbidden in NANO3S_ENVELOPE.forbidden_voltages_mv {
-            assert_eq!(
-                validate_board_tuning(&tuning_req(None, Some(forbidden as u32))),
-                Err(StatusCode::BAD_REQUEST)
+            assert_400(
+                validate_board_tuning(&tuning_req(None, Some(forbidden as u32)), trip),
+                "3574 or 3626",
             );
         }
+        // Power target out of range against live safety trip (137 W -> max 132 W).
+        let mut bad_pwr = tuning_req(None, None);
+        bad_pwr.power_target_w = Some(133.0);
+        assert_400(validate_board_tuning(&bad_pwr, trip), "20-132.0 W");
+        // With 160 W override trip (via shared safety_trip_w_for_psu), 159.8 W is allowed.
+        let ov_trip = crate::board::nano3s_auto_tune::safety_trip_w_for_psu(28.0, Some(160.0));
+        let mut ov_pwr = tuning_req(None, None);
+        ov_pwr.power_target_w = Some(159.8);
+        assert_eq!(validate_board_tuning(&ov_pwr, ov_trip), Ok(()));
+        // With 135 W override (trip 139.05 W -> max floored to 134.0 W), 134.1 W is rejected.
+        let ov135 = crate::board::nano3s_auto_tune::safety_trip_w_for_psu(20.0, Some(135.0));
+        let mut p134_1 = tuning_req(None, None);
+        p134_1.power_target_w = Some(134.1);
+        assert_400(validate_board_tuning(&p134_1, ov135), "20-134.0 W");
+        // Under 25 W trip (e.g. 9 V contract -> 24 W), power target is unavailable.
+        let trip_9v = crate::board::nano3s_auto_tune::safety_trip_w_for_psu(9.0, None);
+        assert_400(validate_board_tuning(&p134_1, trip_9v), "unavailable");
     }
 
     #[tokio::test]

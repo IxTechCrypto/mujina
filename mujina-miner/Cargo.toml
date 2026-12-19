@@ -1,6 +1,6 @@
 [package]
 name = "mujina-miner"
-version = "6.0.0"
+version = "6.0.0-rc1"
 edition.workspace = true
 description = "ixOS — a Mujina-based open-source Bitcoin mining firmware"
 license.workspace = true

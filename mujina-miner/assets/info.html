@@ -134,6 +134,99 @@
   .msg { padding: 40px; text-align: center; color: var(--dim); font-size: 13px; letter-spacing: .05em; }
   .msg.err { color: var(--red); }
 
+  /* Per-chip helpers, legend & Advanced Diagnostics drawer */
+  .sec-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 28px 0 12px; flex-wrap: wrap; }
+  .sec-row .sec { margin: 0; flex: 1; min-width: 180px; }
+  .sec-hint { font-size: 10px; color: var(--dim); letter-spacing: .04em; white-space: nowrap; }
+  .table-legend {
+    display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: space-between;
+    margin-top: 8px; font-size: 11px; color: var(--dim);
+  }
+  .legend-group { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+  .lswatch { width: 10px; height: 6px; border-radius: 1px; display: inline-block; }
+  tbody tr.chip-row { cursor: pointer; }
+  tbody tr.chip-row.expanded { background: var(--panel2); }
+  .row-chev { display: inline-block; width: 12px; font-size: 9px; color: var(--dim); margin-right: 4px; transition: transform .15s; }
+  tr.chip-row.expanded .row-chev { transform: rotate(90deg); color: var(--cyan); }
+  tr.chip-detail-row td {
+    background: var(--panel2); padding: 10px 14px; text-align: left !important;
+    border-bottom: 1px solid var(--line); white-space: normal;
+  }
+  tr.chip-detail-row:hover { background: var(--panel2); }
+  .chip-detail-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px 16px;
+    font-size: 11px;
+  }
+  .chip-detail-kv { display: flex; flex-direction: column; gap: 2px; }
+  .chip-detail-kv .k { font-size: 9px; color: var(--dim); text-transform: uppercase; letter-spacing: .1em; }
+  .adv-drawer {
+    margin-top: 28px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; overflow: hidden;
+  }
+  .adv-toggle {
+    width: 100%; background: var(--panel2); border: none; color: var(--ink); cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px; text-align: left; font-family: inherit; touch-action: manipulation;
+    transition: background .12s;
+  }
+  .adv-toggle:hover { background: var(--panel); }
+  .adv-title { font-size: 12px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--cyan); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .adv-sub { font-size: 11px; color: var(--dim); font-weight: 400; letter-spacing: .03em; text-transform: none; }
+  .adv-badge {
+    font-size: 10px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--amber);
+    color: var(--amber); letter-spacing: .04em; text-transform: none; font-weight: 700;
+  }
+  .adv-badge.is-red { border-color: var(--red); color: var(--red); }
+  .adv-chev { font-size: 12px; color: var(--dim); transition: transform .15s; flex-shrink: 0; }
+  .adv-drawer.open .adv-chev { transform: rotate(90deg); color: var(--cyan); }
+  .adv-body { display: none; padding: 16px; border-top: 1px solid var(--line); }
+  .adv-drawer.open .adv-body { display: block; }
+  .adv-body .sec:first-child { margin-top: 0; }
+  .weakest-callout {
+    margin-top: 8px; padding: 9px 14px; background: var(--panel); border: 1px solid var(--amber);
+    color: var(--ink); font-size: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .weakest-callout .w-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block; flex-shrink: 0; }
+  .weakest-callout.is-red { border-color: var(--red); }
+  .weakest-callout.is-red .w-dot { background: var(--red); }
+  .info-tip {
+    background: transparent; border: none; color: var(--dim); cursor: pointer;
+    font-size: 11px; padding: 0 3px; margin-left: 2px; vertical-align: middle; line-height: 1;
+    touch-action: manipulation; font-family: inherit;
+  }
+  .info-tip:hover, .info-tip:focus-visible { color: var(--cyan); outline: none; }
+  .tip-popover {
+    position: fixed; z-index: 9999; max-width: 290px; background: var(--panel2); color: var(--ink);
+    border: 1px solid var(--cyan); padding: 8px 10px; font-size: 11px; line-height: 1.45;
+    border-radius: 4px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55); display: none; pointer-events: auto;
+  }
+  th.sortable { cursor: pointer; user-select: none; -webkit-user-select: none; }
+  th.sortable:hover { color: var(--cyan); }
+  .sort-ind { margin-left: 4px; font-size: 9px; color: var(--cyan); }
+  .hdot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; vertical-align: middle; }
+  .hdot.green { background: var(--green); }
+  .hdot.amber { background: transparent; border: 2px solid var(--amber); }
+  .hdot.red { background: var(--red); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--red); }
+  .hdot.unknown { background: transparent; border: 1.5px dashed var(--dim); }
+  .t-green { color: var(--green); }
+  .t-amber { color: var(--amber); }
+  .t-red { color: var(--red); }
+  .best-tag { font-size: 10px; color: var(--green); margin-left: 6px; letter-spacing: .06em; text-transform: uppercase; }
+  .tip-tap { cursor: help; }
+  .ov-cards { display: none; flex-direction: column; gap: 8px; }
+  .ov-card { background: var(--panel); border: 1px solid var(--line); padding: 10px 12px; border-radius: 4px; }
+  .ov-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+  .ov-card-main { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; }
+  .ov-card-chip { font-weight: 700; color: var(--cyan); min-width: 34px; }
+  .ov-card-body { display: none; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11px; }
+  .ov-card.expanded .ov-card-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ov-kv { display: flex; flex-direction: column; gap: 2px; }
+  .ov-kv .k { font-size: 9px; color: var(--dim); text-transform: uppercase; letter-spacing: .1em; }
+  @media (max-width: 768px) {
+    .ov-table-wrap { display: none; }
+    .ov-cards { display: flex; }
+  }
+
   ::-webkit-scrollbar { height: 8px; width: 8px; }
   ::-webkit-scrollbar-thumb { background: var(--line); }
 
@@ -346,22 +439,219 @@ function f2(v) { return (v === null || v === undefined) ? '—' : Number(v).toFi
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 let SYS_NET = null;
 let tickCount = 0;
+let LAST_DATA = null;
+let ADV_OPEN = false;
+try {
+  ADV_OPEN = localStorage.getItem('ixos.info.adv') === '1';
+} catch (_) {}
+let SORT_COL = 'chip';
+let SORT_DIR = 'asc';
+const EXPANDED_CHIPS = new Set();
+
+// TODO: If the fan target temperature is exposed in /api/v0/system or a fan endpoint,
+// center the optimal A3197S band on that target instead of hardcoding 82-86 C.
+const TEMP_BEST_MIN = 82;
+const TEMP_BEST_MAX = 86;
+const TEMP_AMBER_MAX = 92;
+const BACKSTOP_TEMP_C = 97;
+
+const TIPS = {
+  enginesBySpeed: 'Each chip has 152 hashing engines spread over 4 clock zones, slowest (left) to fastest (right). The chip moves an engine to a slower zone when it makes errors at the faster one. More engines on the left means a struggling chip.',
+  voltsPerChip: 'Measured on the chip. 12 chips share the core rail in series, so ~3.57 V \u00f7 12 \u2248 0.3 V each. 0.27-0.31 V is normal.',
+  zoneMhz: 'Clock read back from the chip. Can differ from the commanded value by \u00b11 (PLL rounding) or by the per-chip tuner offset.',
+  chipErrors: 'Errors the chip detects in its own work. Not pool rejects. Under 1 % is good, 1-5 % fair, over 5 % the tuner will slow it.',
+  nonceCounters: 'Raw nonce-path counters for debugging.',
+  chainBaseClock: 'Base clock for all chips. Chips with a per-chip tuner offset run slightly higher or lower.',
+  sharesLocal: 'Shares the chips found before the pool checked them. Accepted can run slightly lower; a small gap is normal. Watch Rejected.',
+  tempA3197S: 'A3197S runs best at 82-86 \u00b0C. Hard safety cut at 97 \u00b0C.',
+  errCrc: 'Serial/bus CRC checksum errors between the controller and ASIC chain.',
+  nonceReadErr: 'Failed reads from the ASIC nonce FIFO/register path.',
+  nonceBadLen: 'Malformed or unexpected-length nonce packets from the chain.',
+  nonceOverflow: 'Nonce buffer overflows when work results arrive faster than read.',
+  regreadErr: 'Register read failures/timeouts polling ASIC telemetry or status.'
+};
+
+function tipIcon(key, domKey) {
+  const safe = esc(TIPS[key] || '');
+  const k = esc(domKey || key);
+  return `<button type="button" class="info-tip" title="${safe}" data-tip="${safe}" data-tip-key="${k}" aria-label="${safe}">\u24d8</button>`;
+}
+
+function positionPopover(pop, anchor) {
+  const r = anchor.getBoundingClientRect();
+  const pw = pop.offsetWidth || 260;
+  const ph = pop.offsetHeight || 60;
+  const left = Math.min(Math.max(8, r.left), window.innerWidth - pw - 8);
+  let top = r.bottom + 6;
+  if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+
+function showTipPopover(anchor, text) {
+  let pop = $('tipPopover');
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'tipPopover';
+    pop.className = 'tip-popover';
+    document.body.appendChild(pop);
+  }
+  const key = anchor.dataset.tipKey || '';
+  if (pop.style.display === 'block' && pop._key === key) {
+    pop.style.display = 'none';
+    pop._key = null;
+    return;
+  }
+  pop._key = key;
+  pop.textContent = text;
+  pop.style.display = 'block';
+  positionPopover(pop, anchor);
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.info-tip, .tip-tap');
+  if (btn && btn.dataset.tip) {
+    e.stopPropagation();
+    showTipPopover(btn, btn.dataset.tip);
+    return;
+  }
+  const pop = $('tipPopover');
+  if (pop && !pop.contains(e.target)) {
+    pop.style.display = 'none';
+    pop._key = null;
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const pop = $('tipPopover');
+    if (pop && pop.style.display === 'block') {
+      pop.style.display = 'none';
+      pop._key = null;
+    }
+  }
+});
+
+function tempClass(t) {
+  if (t === null || t === undefined || !Number.isFinite(Number(t))) return '';
+  const v = Number(t);
+  if (v >= TEMP_AMBER_MAX) return 'red';
+  if (v > TEMP_BEST_MAX) return 'amber';
+  if (v >= TEMP_BEST_MIN) return 'green';
+  return '';
+}
+
+function effectiveMhz(c) {
+  const cnt = c.pll_cnt || [];
+  const freq = c.pll_freq || [];
+  let sum = 0;
+  let total = 0;
+  for (let i = 0; i < cnt.length; i++) {
+    const k = Number(cnt[i]) || 0;
+    const f = Number(freq[i]) || 0;
+    sum += k * f;
+    total += k;
+  }
+  return total > 0 ? (sum / total) : null;
+}
+
+function chipHealth(c) {
+  const cnt = c.pll_cnt || [];
+  const total = cnt.reduce((a, b) => a + (Number(b) || 0), 0);
+  const fullCnt = cnt.length > 0 ? (Number(cnt[cnt.length - 1]) || 0) : 0;
+  const fullPct = total > 0 ? (fullCnt / total * 100) : 0;
+  const hasErr = c.spd_dh !== null && c.spd_dh !== undefined && Number.isFinite(Number(c.spd_dh));
+
+  if (total === 0 || !hasErr) {
+    return { status: 'unknown', fullCnt, total, fullPct, reason: 'No data: awaiting chip telemetry' };
+  }
+
+  const errs = Number(c.spd_dh);
+  let status = 'green';
+  if (errs > 5 || fullPct < 75) status = 'red';
+  else if (errs >= 1 || fullPct < 90) status = 'amber';
+
+  const reasons = [];
+  if (errs > 5) reasons.push(`errors ${errs.toFixed(2)}% (> 5%)`);
+  else if (errs >= 1) reasons.push(`errors ${errs.toFixed(2)}% (1-5%)`);
+  else reasons.push(`errors ${errs.toFixed(2)}% (< 1%)`);
+
+  if (fullPct < 75) reasons.push(`full speed ${fullPct.toFixed(1)}% (< 75%)`);
+  else if (fullPct < 90) reasons.push(`full speed ${fullPct.toFixed(1)}% (75-90%)`);
+  else reasons.push(`full speed ${fullPct.toFixed(1)}% (\u2265 90%)`);
+
+  const label = status === 'green' ? 'Healthy' : (status === 'amber' ? 'Fair' : 'Struggling');
+  return { status, fullCnt, total, fullPct, reason: `${label}: ${reasons.join(', ')}` };
+}
+
+function zoneLegendText(c) {
+  const cnt = c.pll_cnt || [];
+  const freq = c.pll_freq || [];
+  const parts = [];
+  for (let i = 0; i < Math.max(cnt.length, freq.length); i++) {
+    const f = freq[i] != null ? `${freq[i]} MHz` : '\u2014';
+    const k = cnt[i] != null ? cnt[i] : 0;
+    parts.push(`Zone ${i + 1} ${f} \u00b7 ${k}${i === 0 ? ' engines' : ''}`);
+  }
+  return parts.join(' / ');
+}
 
 function domainBar(cnt, total) {
-  const colors = ['#4a6a86', '#00f0ff', '#b967ff', '#ffb000'];
+  const colors = ['var(--dim)', 'var(--cyan)', 'var(--purple)', 'var(--amber)'];
   let html = '<div class="bar">';
   cnt.forEach((c, i) => {
     const pct = total > 0 ? (c / total * 100) : 0;
-    html += `<span style="width:${pct}%;background:${colors[i]}"></span>`;
+    html += `<span style="width:${pct}%;background:${colors[i % colors.length]}"></span>`;
   });
   html += '</div>';
   return html;
 }
 
+function toggleAdv() {
+  ADV_OPEN = !ADV_OPEN;
+  try { localStorage.setItem('ixos.info.adv', ADV_OPEN ? '1' : '0'); } catch (_) {}
+  const drawer = $('advDrawer');
+  if (drawer) drawer.classList.toggle('open', ADV_OPEN);
+  if (!ADV_OPEN) {
+    const pop = $('tipPopover');
+    if (pop && pop.style.display === 'block' && pop._key && (pop._key === 'chainBaseClock' || pop._key === 'errCrc' || pop._key === 'nonceReadErr' || pop._key === 'nonceBadLen' || pop._key === 'nonceOverflow' || pop._key === 'regreadErr')) {
+      pop.style.display = 'none';
+      pop._key = null;
+    }
+  }
+}
+
+function toggleSort(col) {
+  if (SORT_COL === col) {
+    SORT_DIR = SORT_DIR === 'asc' ? 'desc' : 'asc';
+  } else {
+    SORT_COL = col;
+    SORT_DIR = 'asc';
+  }
+  if (LAST_DATA) render(LAST_DATA);
+}
+
+function sortIndicator(col) {
+  if (SORT_COL !== col) return '';
+  return `<span class="sort-ind">${SORT_DIR === 'asc' ? '\u25b2' : '\u25bc'}</span>`;
+}
+
 function render(d) {
-  const total = d.asics_total || 12;
-  const failColor = d.spd_dh > 20 ? 'red' : (d.spd_dh > 10 ? 'amber' : 'green');
+  LAST_DATA = d;
+  const failColor = d.spd_dh > 5 ? 'red' : (d.spd_dh >= 1 ? 'amber' : 'green');
   const hashPct = d.ghsmm > 0 ? (d.ghsspd / d.ghsmm * 100) : 0;
+
+  const chips = (d.chips || []).map((c, idx) => {
+    const num = Number.isFinite(Number(c.chip)) ? Number(c.chip) : idx;
+    const eff = effectiveMhz(c);
+    const h = chipHealth(c);
+    return { raw: c, idx, num, label: `C${String(num + 1).padStart(2, '0')}`, eff, health: h };
+  });
+
+  // Temp band evaluation on Chain Summary (based on temp_max, or temp_avg if max missing)
+  const refTemp = (d.temp_max !== null && d.temp_max !== undefined) ? d.temp_max : d.temp_avg;
+  const tCls = tempClass(refTemp);
+  const tTag = tCls === 'green' ? '<span class="best-tag">in best range</span>' : '';
 
   let html = '';
 
@@ -370,89 +660,258 @@ function render(d) {
   html += stat('Hashrate (real)', f1(d.ghsspd), 'GH/s', 'cyan');
   html += stat('Hashrate (nameplate)', f1(d.ghsmm), 'GH/s', '');
   html += stat('Real / Nameplate', f1(hashPct), '%', '');
-  html += stat('SmartSpeed Fail Rate', f2(d.spd_dh), '%', failColor);
-  html += stat('Temp Avg / Max', `${f1(d.temp_avg)} / ${f1(d.temp_max)}`, '°C', d.temp_max > 80 ? 'red' : '');
+  html += stat(`Chip errors ${tipIcon('chipErrors')}`, f2(d.spd_dh), '%', failColor);
+  html += stat(`Temp Avg / Max ${tipIcon('tempA3197S')}`, `${f1(d.temp_avg)} / ${f1(d.temp_max)}${tTag}`, '\u00b0C', tCls);
   html += stat('Chips', n(d.asics_total), 'online', '');
   html += stat('Chain State', d.paused ? 'PAUSED' : 'MINING', '', d.paused ? 'amber' : 'green');
   html += stat('IPC', d.ipc_connected ? 'CONNECTED' : 'DOWN', '', d.ipc_connected ? 'green' : 'red');
   html += '</div>';
 
+  // Weakest-chip callout (hidden when every known chip is green)
+  if (chips.length > 0) {
+    const knownChips = chips.filter(ch => ch.health.status !== 'unknown');
+    const anyNotGreen = knownChips.some(ch => ch.health.status !== 'green');
+    if (anyNotGreen) {
+      const sortedWeak = [...knownChips].sort((a, b) => {
+        const ae = a.eff === null ? Infinity : a.eff;
+        const be = b.eff === null ? Infinity : b.eff;
+        if (ae !== be) return ae - be;
+        return (Number(b.raw.spd_dh) || 0) - (Number(a.raw.spd_dh) || 0);
+      });
+      const w = sortedWeak[0];
+      const wEff = w.eff !== null ? `${w.eff.toFixed(1)} MHz effective` : '\u2014';
+      const wErr = `${f2(w.raw.spd_dh)} % errors`;
+      const calloutCls = w.health.status === 'red' ? 'weakest-callout is-red' : 'weakest-callout';
+      html += `<div class="${calloutCls}"><span class="w-dot"></span><span>Weakest chip: <b>${w.label}</b> \u00b7 ${wEff} \u00b7 ${wErr}</span></div>`;
+    }
+  }
+
   if (SYS_NET) {
     const isEth = SYS_NET.type === 'ethernet';
-    const connLabel = isEth ? 'WIRED ETHERNET' : (SYS_NET.type === 'wifi' ? 'WI-FI' : '—');
+    const connLabel = isEth ? 'WIRED ETHERNET' : (SYS_NET.type === 'wifi' ? 'WI-FI' : '\u2014');
     const connCls = isEth ? 'green' : (SYS_NET.type === 'wifi' ? 'cyan' : '');
     const linkVal = isEth
       ? (SYS_NET.link_mbps >= 1000 ? '1 Gbps' : (SYS_NET.link_mbps ? `${SYS_NET.link_mbps} Mbps` : 'Wired'))
-      : (SYS_NET.rssi_dbm != null ? `${SYS_NET.rssi_dbm} dBm` : '—');
+      : (SYS_NET.rssi_dbm != null ? `${SYS_NET.rssi_dbm} dBm` : '\u2014');
     html += '<div class="sec">Network</div>';
     html += '<div class="grid">';
     html += stat('Connection', connLabel, '', connCls);
-    html += stat('Interface', SYS_NET.interface ? esc(SYS_NET.interface) : '—', '', '');
-    html += stat('IP Address', SYS_NET.ip ? esc(SYS_NET.ip) : '—', '', '');
+    html += stat('Interface', SYS_NET.interface ? esc(SYS_NET.interface) : '\u2014', '', '');
+    html += stat('IP Address', SYS_NET.ip ? esc(SYS_NET.ip) : '\u2014', '', '');
     html += stat('Link / Signal', linkVal, '', '');
     html += '</div>';
   }
-
-  html += '<div class="sec">Commanded PLL / Voltage</div>';
-  html += '<div class="grid">';
-  (d.pll_freq_commanded || []).forEach((f, i) => {
-    html += stat(`Domain ${i}`, n(f), 'MHz', '');
-  });
-  html += stat('Core Voltage', n(d.voltage_mv_commanded), 'mV', 'amber');
-  html += '</div>';
-
-  html += '<div class="sec">Error Counters (chain-wide)</div>';
-  html += '<div class="grid">';
-  html += stat('err_crc', n(d.err_crc), '', d.err_crc > 0 ? 'amber' : '');
-  html += stat('nonce_read_err', n(d.nonce_read_err), '', '');
-  html += stat('nonce_bad_len', n(d.nonce_bad_len), '', '');
-  html += stat('nonce_overflow', n(d.nonce_overflow), '', '');
-  html += stat('regread_err', n(d.regread_err), '', d.regread_err > 0 ? 'red' : '');
-  html += '</div>';
 
   html += '<div class="sec">Power (INA226, USB-C PD input rail)</div>';
   html += '<div class="grid">';
   html += stat('Bus Voltage', f2(d.ina_bus_v), 'V', '');
   html += stat('Current', f2(d.ina_current_a), 'A', '');
   html += stat('Power', f1(d.ina_power_w), 'W', 'amber');
-  html += stat('Efficiency', d.ina_power_w > 0 && d.ghsspd > 0 ? f2(d.ina_power_w / (d.ghsspd / 1000)) : '—', 'J/TH', '');
+  html += stat('Efficiency', d.ina_power_w > 0 && d.ghsspd > 0 ? f2(d.ina_power_w / (d.ghsspd / 1000)) : '\u2014', 'J/TH', '');
   html += '</div>';
 
   html += '<div class="sec">Pool</div>';
   html += '<div class="grid">';
-  html += stat('Job ID', d.job_id !== null && d.job_id !== undefined ? '0x' + Number(d.job_id).toString(16).padStart(8, '0') : '—', '', '');
+  html += stat('Job ID', d.job_id !== null && d.job_id !== undefined ? '0x' + Number(d.job_id).toString(16).padStart(8, '0') : '\u2014', '', '');
   html += stat('Difficulty', f2(d.difficulty), '', '');
-  html += stat('Shares Found (local)', n(d.shares_found), '', '');
+  html += stat(`Shares Found (local) ${tipIcon('sharesLocal')}`, n(d.shares_found), '', '');
   html += stat('Shares Accepted', n(d.shares_accepted), '', 'green');
   html += stat('Shares Rejected', n(d.shares_rejected), '', d.shares_rejected > 0 ? 'red' : '');
   html += '</div>';
 
+  html += '<div class="sec-row">';
   html += '<div class="sec">Per-Chip Detail</div>';
-  html += '<div class="table-wrap"><table><thead><tr>';
-  html += '<th>Chip</th><th>Temp °C</th><th>Volt (sense)</th><th>PLL Domains (engine count)</th>';
-  html += '<th>D0 MHz</th><th>D1 MHz</th><th>D2 MHz</th><th>D3 MHz</th>';
-  html += '<th>ghsspd</th><th>spd_dh</th>';
-  html += '<th>Timeout</th><th>Heartbeat</th><th>Data</th>';
+  html += '<span class="sec-hint">Click headers to sort \u00b7 click row for details \u00b7 hover or tap \u24d8 for help</span>';
+  html += '</div>';
+
+  const dir = SORT_DIR === 'asc' ? 1 : -1;
+  const rankMap = { green: 0, amber: 1, red: 2, unknown: 3 };
+  const sorted = [...chips].sort((a, b) => {
+    let va, vb;
+    switch (SORT_COL) {
+      case 'temp': va = Number(a.raw.temp_c) || 0; vb = Number(b.raw.temp_c) || 0; break;
+      case 'hash': va = Number(a.raw.ghsspd) || 0; vb = Number(b.raw.ghsspd) || 0; break;
+      case 'eff': va = a.eff === null ? -1 : a.eff; vb = b.eff === null ? -1 : b.eff; break;
+      case 'full': va = a.health.fullPct; vb = b.health.fullPct; break;
+      case 'err': va = Number(a.raw.spd_dh) || 0; vb = Number(b.raw.spd_dh) || 0; break;
+      case 'health': va = rankMap[a.health.status]; vb = rankMap[b.health.status]; break;
+      default: va = a.num; vb = b.num; break;
+    }
+    if (va === vb) return (a.num - b.num) * dir;
+    return (va < vb ? -1 : 1) * dir;
+  });
+
+  html += '<div class="table-wrap ov-table-wrap"><table><thead><tr>';
+  html += `<th class="sortable" data-sort="chip">Chip${sortIndicator('chip')}</th>`;
+  html += `<th class="sortable" data-sort="temp">Temp \u00b0C ${tipIcon('tempA3197S', 'ov:temp')}${sortIndicator('temp')}</th>`;
+  html += `<th class="sortable" data-sort="hash">Hashrate${sortIndicator('hash')}</th>`;
+  html += `<th class="sortable" data-sort="eff">Effective MHz${sortIndicator('eff')}</th>`;
+  html += `<th class="sortable" data-sort="full">Engines at full speed ${tipIcon('enginesBySpeed', 'ov:engines')}${sortIndicator('full')}</th>`;
+  html += `<th class="sortable" data-sort="err">Chip errors ${tipIcon('chipErrors', 'ov:errors')}${sortIndicator('err')}</th>`;
+  html += `<th class="sortable" data-sort="health">Health${sortIndicator('health')}</th>`;
   html += '</tr></thead><tbody>';
-  (d.chips || []).forEach((c, idx) => {
-    const cntTotal = (c.pll_cnt || []).reduce((a, b) => a + b, 0);
-    const dhColor = c.spd_dh > 20 ? 'var(--red)' : (c.spd_dh > 10 ? 'var(--amber)' : 'var(--green)');
-    html += '<tr>';
-    html += `<td class="chip-name">C${String((Number.isFinite(Number(c.chip)) ? Number(c.chip) : idx) + 1).padStart(2, '0')}</td>`;
-    html += `<td>${f1(c.temp_c)}</td>`;
-    html += `<td>${f1(c.volt_mv)}</td>`;
-    html += `<td><div class="domain-cell">${domainBar(c.pll_cnt || [], cntTotal)}${(c.pll_cnt||[]).join('/')}</div></td>`;
-    (c.pll_freq || []).forEach(f => { html += `<td>${n(f)}</td>`; });
+
+  sorted.forEach(ch => {
+    const c = ch.raw;
+    const expanded = EXPANDED_CHIPS.has(ch.label);
+    const tc = tempClass(c.temp_c);
+    const tStyle = tc ? ` style="color:var(--${tc})"` : '';
+    const errColor = c.spd_dh > 5 ? 'var(--red)' : (c.spd_dh >= 1 ? 'var(--amber)' : 'var(--green)');
+    const vSense = (c.volt_mv !== null && c.volt_mv !== undefined) ? `${f1(c.volt_mv)} mV (${(Number(c.volt_mv) / 1000).toFixed(3)} V)` : '\u2014';
+    const legend = zoneLegendText(c);
+    const effStr = ch.eff !== null ? `${ch.eff.toFixed(1)}<small style="color:var(--dim)"> MHz</small>` : '\u2014';
+    const cap = `${ch.health.fullCnt}/${ch.health.total}`;
+    html += `<tr class="chip-row${expanded ? ' expanded' : ''}" data-chip-row="${ch.label}">`;
+    html += `<td class="chip-name" title="Volts per chip: ${esc(vSense)}"><span class="row-chev">\u25b6</span>${ch.label}</td>`;
+    html += `<td${tStyle}>${f1(c.temp_c)}</td>`;
     html += `<td>${f1(c.ghsspd)}<small style="color:var(--dim)"> GH/s</small></td>`;
-    html += `<td style="color:${dhColor}">${f2(c.spd_dh)}%</td>`;
-    html += `<td>${n(c.nonce_timeout)}</td>`;
-    html += `<td>${n(c.nonce_heartbeat)}</td>`;
-    html += `<td>${n(c.nonce_data)}</td>`;
+    html += `<td>${effStr}</td>`;
+    html += `<td><div class="domain-cell tip-tap" title="${esc(legend)}" data-tip="${esc(legend)}" data-tip-key="${ch.label}:bar">${domainBar(c.pll_cnt || [], ch.health.total)}${cap}</div></td>`;
+    html += `<td style="color:${errColor}">${f2(c.spd_dh)}%</td>`;
+    html += `<td><span class="hdot ${ch.health.status} tip-tap" title="${esc(ch.health.reason)}" data-tip="${esc(ch.health.reason)}" data-tip-key="${ch.label}:health"></span></td>`;
     html += '</tr>';
+    if (expanded) {
+      const cnt = c.pll_cnt || [];
+      const freq = c.pll_freq || [];
+      const zones = [];
+      for (let i = 0; i < Math.max(cnt.length, freq.length); i++) {
+        zones.push(`Z${i + 1}: ${freq[i] != null ? freq[i] : '\u2014'} MHz (${cnt[i] != null ? cnt[i] : 0})`);
+      }
+      html += `<tr class="chip-detail-row"><td colspan="7"><div class="chip-detail-grid">`;
+      html += `<div class="chip-detail-kv"><span class="k">Volts per chip ${tipIcon('voltsPerChip', ch.label + ':volts')}</span><span>${esc(vSense)}</span></div>`;
+      html += `<div class="chip-detail-kv" style="grid-column:span 2"><span class="k">Zones (MHz \u00b7 engines) ${tipIcon('zoneMhz', ch.label + ':zones')}</span><span>${esc(zones.join(' \u00b7 '))}</span></div>`;
+      html += `<div class="chip-detail-kv"><span class="k">Timeout ${tipIcon('nonceCounters', ch.label + ':to')}</span><span>${n(c.nonce_timeout)}</span></div>`;
+      html += `<div class="chip-detail-kv"><span class="k">Heartbeat ${tipIcon('nonceCounters', ch.label + ':hb')}</span><span>${n(c.nonce_heartbeat)}</span></div>`;
+      html += `<div class="chip-detail-kv"><span class="k">Data ${tipIcon('nonceCounters', ch.label + ':data')}</span><span>${n(c.nonce_data)}</span></div>`;
+      html += `</div></td></tr>`;
+    }
   });
   html += '</tbody></table></div>';
 
-  $('body').innerHTML = html;
+  // Mobile card layout (<= 768px)
+  html += '<div class="ov-cards">';
+  sorted.forEach(ch => {
+    const c = ch.raw;
+    const expanded = EXPANDED_CHIPS.has(ch.label);
+    const tc = tempClass(c.temp_c);
+    const tStyle = tc ? ` style="color:var(--${tc})"` : '';
+    const errColor = c.spd_dh > 5 ? 'var(--red)' : (c.spd_dh >= 1 ? 'var(--amber)' : 'var(--green)');
+    const vSense = (c.volt_mv !== null && c.volt_mv !== undefined) ? `${f1(c.volt_mv)} mV (${(Number(c.volt_mv) / 1000).toFixed(3)} V)` : '\u2014';
+    const legend = zoneLegendText(c);
+    const effStr = ch.eff !== null ? `${ch.eff.toFixed(1)} MHz` : '\u2014';
+    html += `<div class="ov-card${expanded ? ' expanded' : ''}" data-chip-card="${ch.label}">`;
+    html += `<div class="ov-card-head">`;
+    html += `<div class="ov-card-main"><span class="ov-card-chip">${ch.label}</span><span>${f1(c.ghsspd)} GH/s</span><span style="color:var(--dim)">${effStr}</span></div>`;
+    html += `<span class="hdot ${ch.health.status}" title="${esc(ch.health.reason)}"></span>`;
+    html += `</div>`;
+    html += `<div class="ov-card-body">`;
+    html += `<div class="ov-kv"><span class="k">Temp \u00b0C</span><span${tStyle}>${f1(c.temp_c)} \u00b0C</span></div>`;
+    html += `<div class="ov-kv"><span class="k">Chip errors</span><span style="color:${errColor}">${f2(c.spd_dh)}%</span></div>`;
+    html += `<div class="ov-kv"><span class="k">Volts per chip</span><span>${vSense}</span></div>`;
+    html += `<div class="ov-kv"><span class="k">Engines at full speed</span><span>${ch.health.fullCnt}/${ch.health.total}</span></div>`;
+    html += `<div class="ov-kv" style="grid-column:1/-1"><span class="k">Zone breakdown</span><span style="color:var(--dim)">${esc(legend)}</span></div>`;
+    html += `<div class="ov-kv"><span class="k">Timeout / HB / Data</span><span>${n(c.nonce_timeout)} / ${n(c.nonce_heartbeat)} / ${n(c.nonce_data)}</span></div>`;
+    html += `</div></div>`;
+  });
+  html += '</div>';
+
+  // Compact legend directly under the table so colors are self-explanatory
+  html += '<div class="table-legend">';
+  html += '<div class="legend-group">';
+  html += '<span class="legend-item"><span class="lswatch" style="background:var(--dim)"></span>Zone 1</span>';
+  html += '<span class="legend-item"><span class="lswatch" style="background:var(--cyan)"></span>Zone 2</span>';
+  html += '<span class="legend-item"><span class="lswatch" style="background:var(--purple)"></span>Zone 3</span>';
+  html += '<span class="legend-item"><span class="lswatch" style="background:var(--amber)"></span>Zone 4 (full)</span>';
+  html += '</div>';
+  html += '<div class="legend-group">';
+  html += '<span class="legend-item"><span class="hdot green"></span>Healthy</span>';
+  html += '<span class="legend-item"><span class="hdot amber"></span>Fair</span>';
+  html += '<span class="legend-item"><span class="hdot red"></span>Struggling</span>';
+  html += '<span class="legend-item"><span class="hdot unknown"></span>No data</span>';
+  html += '</div></div>';
+
+  // Collapsible Advanced Diagnostics drawer at the bottom (zero jump above)
+  const errSum = (Number(d.err_crc) || 0) + (Number(d.nonce_read_err) || 0) + (Number(d.nonce_bad_len) || 0) + (Number(d.nonce_overflow) || 0) + (Number(d.regread_err) || 0);
+  const errBadge = errSum > 0
+    ? `<span class="adv-badge${(Number(d.regread_err) || 0) > 0 ? ' is-red' : ''}">${errSum} err</span>`
+    : '';
+
+  html += `<div class="adv-drawer${ADV_OPEN ? ' open' : ''}" id="advDrawer">`;
+  html += `<button type="button" class="adv-toggle" id="advToggle" aria-expanded="${ADV_OPEN ? 'true' : 'false'}">`;
+  html += `<span class="adv-title">Advanced Diagnostics <span class="adv-sub">Chain base clock, voltage &amp; error counters</span>${errBadge}</span>`;
+  html += `<span class="adv-chev">\u25b6</span>`;
+  html += `</button>`;
+  html += `<div class="adv-body">`;
+
+  html += `<div class="sec">Chain base clock / voltage ${tipIcon('chainBaseClock')}</div>`;
+  html += '<div class="grid">';
+  (d.pll_freq_commanded || []).forEach((f, i) => {
+    html += stat(`Zone ${i + 1}`, n(f), 'MHz', '');
+  });
+  html += stat('Core Voltage', n(d.voltage_mv_commanded), 'mV', 'amber');
+  html += '</div>';
+
+  html += '<div class="sec">Error Counters (chain-wide)</div>';
+  html += '<div class="grid">';
+  html += stat(`err_crc ${tipIcon('errCrc')}`, n(d.err_crc), '', d.err_crc > 0 ? 'amber' : '');
+  html += stat(`nonce_read_err ${tipIcon('nonceReadErr')}`, n(d.nonce_read_err), '', '');
+  html += stat(`nonce_bad_len ${tipIcon('nonceBadLen')}`, n(d.nonce_bad_len), '', '');
+  html += stat(`nonce_overflow ${tipIcon('nonceOverflow')}`, n(d.nonce_overflow), '', '');
+  html += stat(`regread_err ${tipIcon('regreadErr')}`, n(d.regread_err), '', d.regread_err > 0 ? 'red' : '');
+  html += '</div>';
+
+  html += '</div></div>';
+
+  const body = $('body');
+  body.innerHTML = html;
+
+  body.querySelectorAll('tr.chip-row').forEach(tr => {
+    tr.onclick = (e) => {
+      if (e.target.closest('.info-tip, .tip-tap')) return;
+      const key = tr.dataset.chipRow;
+      if (EXPANDED_CHIPS.has(key)) EXPANDED_CHIPS.delete(key);
+      else EXPANDED_CHIPS.add(key);
+      if (LAST_DATA) render(LAST_DATA);
+    };
+  });
+
+  const advBtn = $('advToggle');
+  if (advBtn) {
+    advBtn.onclick = () => {
+      toggleAdv();
+      advBtn.setAttribute('aria-expanded', ADV_OPEN ? 'true' : 'false');
+    };
+  }
+  body.querySelectorAll('th.sortable').forEach(th => {
+    th.onclick = (e) => {
+      if (e.target.closest('.info-tip')) return;
+      toggleSort(th.dataset.sort);
+    };
+  });
+  body.querySelectorAll('.ov-card-head').forEach(hd => {
+    hd.onclick = () => {
+      const card = hd.closest('.ov-card');
+      const key = card.dataset.chipCard;
+      if (EXPANDED_CHIPS.has(key)) EXPANDED_CHIPS.delete(key);
+      else EXPANDED_CHIPS.add(key);
+      card.classList.toggle('expanded');
+    };
+  });
+
+  const pop = $('tipPopover');
+  if (pop && pop.style.display === 'block' && pop._key) {
+    const escKey = (typeof CSS !== 'undefined' && CSS.escape)
+      ? CSS.escape(pop._key)
+      : pop._key.replace(/["\\]/g, '\\$&');
+    const nextAnchor = body.querySelector(`[data-tip-key="${escKey}"]`);
+    if (nextAnchor && nextAnchor.dataset.tip && nextAnchor.offsetParent !== null) {
+      pop.textContent = nextAnchor.dataset.tip;
+      positionPopover(pop, nextAnchor);
+    } else {
+      pop.style.display = 'none';
+      pop._key = null;
+    }
+  }
 }
 
 function stat(label, val, unit, cls) {

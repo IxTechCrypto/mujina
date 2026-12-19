@@ -53,6 +53,7 @@ enum BuzzerCmd {
 static CMD_TX: OnceLock<Sender<BuzzerCmd>> = OnceLock::new();
 static CURRENT_PLAYING: Mutex<Option<String>> = Mutex::new(None);
 static IS_MUTED: AtomicBool = AtomicBool::new(false);
+static CELEBRATE_BEST_SHARE: AtomicBool = AtomicBool::new(true);
 
 fn get_sender() -> &'static Sender<BuzzerCmd> {
     CMD_TX.get_or_init(|| {
@@ -222,12 +223,23 @@ pub fn set_mute(muted: bool) {
     let _ = get_sender().send(BuzzerCmd::SetMute(muted));
 }
 
+/// Enables or disables the automatic `high_diff` celebration chime.
+pub fn set_celebrate_best_share(enabled: bool) {
+    CELEBRATE_BEST_SHARE.store(enabled, Ordering::Relaxed);
+}
+
+/// Returns whether the automatic `high_diff` celebration chime is enabled.
+pub fn celebrate_best_share() -> bool {
+    CELEBRATE_BEST_SHARE.load(Ordering::Relaxed)
+}
+
 /// Returns the current sound status.
 pub fn get_sound_state() -> SoundState {
     SoundState {
         playing: CURRENT_PLAYING.lock().unwrap().clone(),
         available_tunes: AVAILABLE_TUNES.iter().map(|s| s.to_string()).collect(),
         muted: IS_MUTED.load(Ordering::Relaxed),
+        celebrate_best_share: celebrate_best_share(),
     }
 }
 

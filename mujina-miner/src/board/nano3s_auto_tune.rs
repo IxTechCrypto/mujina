@@ -47,8 +47,124 @@ pub(crate) const DOMAIN_SPACING_MHZ: u32 = 20;
 pub(crate) const MAX_DOMAIN_MHZ: u32 = 580;
 /// Voltage grid anchor: the DC/DC quantizes as 3600 +/- n*26 mV
 /// (POWER_TARGET_STEP_MV's comment in nano3s.rs).
-const VOLT_GRID_ANCHOR_MV: i32 = 3600;
-const VOLT_STEP_MV: i32 = 26;
+pub(crate) const VOLT_GRID_ANCHOR_MV: i32 = 3600;
+pub(crate) const VOLT_STEP_MV: i32 = 26;
+/// Minimum user-configurable power target (W).
+pub(crate) const POWER_TARGET_MIN_W: f64 = 20.0;
+/// Dead-band around the target -- avoids stepping on every check for
+/// sample-to-sample noise in `ina_power_w`.
+pub(crate) const POWER_TARGET_DEADBAND_W: f64 = 5.0;
+/// Hard safety trip, independent of the configured target: step down
+/// immediately, ignoring hysteresis/interval, if power ever reads above
+/// this. Raised from the original 120W (itself under a documented 133W
+/// device ceiling) to 137W on 2026-09-16 at explicit user request, after
+/// confirming this device's connected PSU (28V EPR, verified via
+/// `pd_ceiling_w_for_voltage`) can actually supply up to 140W, and after
+/// flagging that this overrides the previously-established 133W limit.
+pub(crate) const POWER_TARGET_SAFETY_W: f64 = 137.0;
+/// Margin subtracted from the classified/overridden PD ceiling before
+/// it's allowed to constrain `POWER_TARGET_SAFETY_W` (see
+/// `pd_ceiling_w_for_voltage` and `read_psu_status`). Originally 10W;
+/// narrowed to 3W on 2026-09-16 at explicit user request so a 137W
+/// safety ceiling stays reachable against this device's 140W EPR
+/// contract -- defensible here specifically because the 28V/36V/48V EPR
+/// tiers are a spec-guaranteed exact 5A pairing (not an estimate, see
+/// `pd_ceiling_w_for_voltage`'s doc comment), unlike the SPR tiers below
+/// it in that same function, where the assumed current is a real guess
+/// and this margin is the only thing guarding against it being wrong.
+pub(crate) const PD_CEILING_MARGIN_W: f64 = 3.0;
+/// Default maximum user power target (W) when no live PSU reading is available
+/// (137 - 5 = 132 W).
+pub(crate) const POWER_TARGET_DEFAULT_MAX_W: f64 = POWER_TARGET_SAFETY_W - POWER_TARGET_DEADBAND_W;
+
+/// Conservative USB-C PD power-contract ceiling, classified from
+/// measured INA226 bus voltage alone -- never from HUSB238A's own
+/// status codes (see `read_pd_attached` in `nano3s.rs` for why).
+/// Current is *assumed* at each voltage tier's typical/spec maximum,
+/// never measured, so this only ever misclassifies in the conservative
+/// direction -- it never raises the ceiling above what
+/// `POWER_TARGET_SAFETY_W` already validates, only ever adds a tighter
+/// cap when a weaker supply than the board's own 28V EPR design point
+/// is detected.
+///
+/// The 28V/36V/48V EPR tier is a hard USB PD 3.1 spec rule (Fixed EPR
+/// PDOs are always exactly 5A, unlike SPR tiers which vary by
+/// charger), so 140W at >=26V is not a guess. The SPR tiers below it
+/// are deliberately conservative real-world ceilings, since this board
+/// can't read the charger's actual advertised max current for those.
+/// Returns `f64::INFINITY` when `bus_v <= 0.0` (sensor unavailable).
+pub(crate) fn pd_ceiling_w_for_voltage(bus_v: f64) -> f64 {
+    if bus_v >= 26.0 {
+        140.0 // 28V EPR Fixed @ 5A (spec-mandated pairing)
+    } else if bus_v >= 18.0 {
+        100.0 // 20V SPR Fixed @ 5A (common PD3.0 100W ceiling)
+    } else if bus_v >= 13.0 {
+        45.0 // 15V @ 3A
+    } else if bus_v >= 7.0 {
+        27.0 // 9V @ 3A
+    } else if bus_v > 0.0 {
+        15.0 // 5V @ 3A
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// Maximum manual PSU override allowed for the measured input bus voltage:
+/// 160 W when >= 26 V (28 V EPR / external 200 W XT30 supply), 140 W otherwise.
+pub(crate) fn max_psu_override_w(bus_v: f64) -> f64 {
+    if bus_v >= 26.0 { 160.0 } else { 140.0 }
+}
+
+/// Compute the live power-target safety trip (W) from `(bus_v, psu_override_w)`.
+///
+/// Shared by the Nano 3S worker loop, `/api/v0/boards/{name}/psu`,
+/// `/api/v0/system`, and the power-target validators so they can never drift.
+/// - With a finite positive override: `clamp(override, 40, max_psu_override_w(bus_v)) * 1.03`,
+///   clamped to `40..=150` (or `40..=165` when `bus_v >= 26.0`).
+/// - Without an override: `min(POWER_TARGET_SAFETY_W, pd_ceiling_w_for_voltage(bus_v) - PD_CEILING_MARGIN_W)`.
+pub(crate) fn safety_trip_w_for_psu(bus_v: f64, psu_override_w: Option<f64>) -> f64 {
+    if let Some(override_w) = psu_override_w.filter(|w| w.is_finite() && *w > 0.0) {
+        let clamped_w = override_w.clamp(40.0, max_psu_override_w(bus_v));
+        let safety_max = if bus_v >= 26.0 { 165.0 } else { 150.0 };
+        (clamped_w * 1.03).clamp(40.0, safety_max)
+    } else {
+        let pd_contract = pd_ceiling_w_for_voltage(bus_v);
+        POWER_TARGET_SAFETY_W.min(pd_contract - PD_CEILING_MARGIN_W)
+    }
+}
+
+/// Maximum user-configurable power target (W) for the given PSU state:
+/// `safety_trip_w_for_psu(bus_v, psu_override_w) - POWER_TARGET_DEADBAND_W`,
+/// floored to 0.1 W so the displayed value is always accepted by the validator.
+pub(crate) fn power_target_max_w_for_psu(bus_v: f64, psu_override_w: Option<f64>) -> f64 {
+    let raw = safety_trip_w_for_psu(bus_v, psu_override_w) - POWER_TARGET_DEADBAND_W;
+    ((raw + 1e-9) * 10.0).floor() / 10.0
+}
+
+/// True when `mv` lies on the Nano 3S DC/DC grid (`3600 + n * 26 mV`).
+pub(crate) fn is_on_voltage_grid(mv: i32) -> bool {
+    (mv - VOLT_GRID_ANCHOR_MV).rem_euclid(VOLT_STEP_MV) == 0
+}
+
+/// Return the nearest valid (lower, upper) grid voltages around `mv`, skipping
+/// forbidden grid points and staying within `NANO3S_ENVELOPE`.
+pub(crate) fn nearest_valid_grid_voltages(mv: i32) -> (i32, i32) {
+    let min_mv = NANO3S_ENVELOPE.min_voltage_mv as i32;
+    let max_mv = NANO3S_ENVELOPE.max_voltage_mv as i32;
+    let is_forbidden = |v: i32| {
+        u16::try_from(v).is_ok_and(|u| NANO3S_ENVELOPE.forbidden_voltages_mv.contains(&u))
+    };
+    let rem = (mv - VOLT_GRID_ANCHOR_MV).rem_euclid(VOLT_STEP_MV);
+    let mut lo = if rem == 0 { mv - VOLT_STEP_MV } else { mv - rem };
+    while lo >= min_mv && is_forbidden(lo) {
+        lo -= VOLT_STEP_MV;
+    }
+    let mut hi = if rem == 0 { mv + VOLT_STEP_MV } else { mv + (VOLT_STEP_MV - rem) };
+    while hi <= max_mv && is_forbidden(hi) {
+        hi += VOLT_STEP_MV;
+    }
+    (lo.max(min_mv), hi.min(max_mv))
+}
 /// Hard backstop: a chip at or above this temperature gets an immediate
 /// emergency clock drop regardless of profile. Same number as
 /// AUTOTUNE_TEMP_CEILING_C in nano3s.rs (97 C), which previously only
@@ -56,6 +172,30 @@ const VOLT_STEP_MV: i32 = 26;
 pub(crate) const BACKSTOP_TEMP_C: f64 = 97.0;
 pub(crate) const BACKSTOP_STEP_MHZ: u32 = 30;
 pub(crate) const BACKSTOP_FLOOR_MHZ: u32 = 100;
+/// Default thermal hold-full cap (C) for manual fan duty when AutoTune is off
+/// (no active profile temp cap).
+pub(crate) const MANUAL_FAN_DEFAULT_CAP_C: f32 = 90.0;
+
+/// Thermal safety override for manual fan duty, shared between
+/// `AutoTune::fan_tick` and the AutoTune-off worker loop.
+/// - `force`, missing/implausible temp, or `temp >= cap_c` -> `(true, 100)`.
+/// - While held full, release below `cap_c - FAN_RELEASE_C` back to `manual_duty`.
+pub(crate) fn manual_fan_hold_full_step(
+    mut hold_full: bool,
+    temp_max_c: Option<f32>,
+    cap_c: f32,
+    force: bool,
+    manual_duty: u8,
+) -> (bool, u8) {
+    let t = plausible(temp_max_c);
+    if force || t.is_none_or(|t| t >= cap_c) {
+        hold_full = true;
+    } else if hold_full && t.is_some_and(|t| t < cap_c - FAN_RELEASE_C) {
+        hold_full = false;
+    }
+    let target_duty = if hold_full { 100 } else { manual_duty };
+    (hold_full, target_duty)
+}
 
 /// Nano 3S envelope. Sources:
 /// - frequency 210..440 base, step 10: aadhi's `tune:` clamp (LOW anchor
@@ -1098,12 +1238,9 @@ impl AutoTune {
         if let Some(d) = self.manual_fan_duty {
             let t = plausible(temp_max_c);
             self.fan.prev_temp = t;
-            if force || t.is_none_or(|t| t >= cap) {
-                self.fan.hold_full = true;
-            } else if self.fan.hold_full && t.is_some_and(|t| t < cap - FAN_RELEASE_C) {
-                self.fan.hold_full = false;
-            }
-            let target_duty = if self.fan.hold_full { 100 } else { d };
+            let (hold_full, target_duty) =
+                manual_fan_hold_full_step(self.fan.hold_full, temp_max_c, cap, force, d);
+            self.fan.hold_full = hold_full;
             self.fan.duty = target_duty as f32;
             if self.fan.sent != Some(target_duty) {
                 self.fan.sent = Some(target_duty);
@@ -2115,5 +2252,75 @@ mod tests {
             }
         }
         assert_eq!(reverted, Some(3626));
+    }
+
+    #[test]
+    fn safety_trip_and_power_target_max_five_cases() {
+        let approx = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "expected {b}, got {a}");
+
+        // 1. 140 W PSU (28 V EPR), no override -> trip 137, max 132 W.
+        approx(safety_trip_w_for_psu(28.0, None), 137.0);
+        approx(power_target_max_w_for_psu(28.0, None), 132.0);
+
+        // 2. 100 W PD contract (20 V SPR), no override -> trip 97, max 92 W.
+        approx(safety_trip_w_for_psu(20.0, None), 97.0);
+        approx(power_target_max_w_for_psu(20.0, None), 92.0);
+
+        // 3. PSU not detected (bus_v <= 0 -> INFINITY), no override -> trip 137, max 132 W.
+        approx(safety_trip_w_for_psu(0.0, None), 137.0);
+        approx(power_target_max_w_for_psu(0.0, None), 132.0);
+
+        // 4. 140 W override -> trip 144.2, max 139.2 W.
+        approx(safety_trip_w_for_psu(20.0, Some(140.0)), 144.2);
+        approx(power_target_max_w_for_psu(20.0, Some(140.0)), 139.2);
+
+        // 5. 160 W override at bus >= 26 V -> trip 164.8, max 159.8 W.
+        approx(safety_trip_w_for_psu(28.0, Some(160.0)), 164.8);
+        approx(power_target_max_w_for_psu(28.0, Some(160.0)), 159.8);
+
+        // 6. 135 W override -> trip 139.05, max floors to 134.0 W (not 134.1 W).
+        approx(safety_trip_w_for_psu(20.0, Some(135.0)), 139.05);
+        approx(power_target_max_w_for_psu(20.0, Some(135.0)), 134.0);
+    }
+
+    #[test]
+    fn voltage_grid_alignment_and_neighbors_skip_3600() {
+        assert!(is_on_voltage_grid(3392));
+        assert!(is_on_voltage_grid(3496));
+        assert!(is_on_voltage_grid(3600));
+        assert!(is_on_voltage_grid(3704));
+        assert!(is_on_voltage_grid(3912));
+        assert!(!is_on_voltage_grid(3300));
+        assert!(!is_on_voltage_grid(3592));
+        assert!(!is_on_voltage_grid(3605));
+        assert!(!is_on_voltage_grid(3608));
+
+        assert_eq!(nearest_valid_grid_voltages(3600), (3574, 3626));
+        assert_eq!(nearest_valid_grid_voltages(3592), (3574, 3626));
+        assert_eq!(nearest_valid_grid_voltages(3608), (3574, 3626));
+        assert_eq!(nearest_valid_grid_voltages(3605), (3574, 3626));
+    }
+
+    #[test]
+    fn manual_fan_hold_full_override_cases() {
+        let cap = MANUAL_FAN_DEFAULT_CAP_C;
+        // Normal cool temp -> keeps user duty.
+        assert_eq!(manual_fan_hold_full_step(false, Some(75.0), cap, false, 45), (false, 45));
+        // Hot (>= cap) -> holds 100%.
+        assert_eq!(manual_fan_hold_full_step(false, Some(cap), cap, false, 20), (true, 100));
+        assert_eq!(manual_fan_hold_full_step(false, Some(cap + 2.0), cap, false, 20), (true, 100));
+        // Missing / implausible temp -> holds 100%.
+        assert_eq!(manual_fan_hold_full_step(false, None, cap, false, 20), (true, 100));
+        assert_eq!(manual_fan_hold_full_step(false, Some(0.0), cap, false, 20), (true, 100));
+        // Inside release band (cap - FAN_RELEASE_C .. cap) -> stays held at 100%.
+        assert_eq!(
+            manual_fan_hold_full_step(true, Some(cap - FAN_RELEASE_C + 1.0), cap, false, 45),
+            (true, 100)
+        );
+        // Below cap - FAN_RELEASE_C -> releases back to user duty.
+        assert_eq!(
+            manual_fan_hold_full_step(true, Some(cap - FAN_RELEASE_C - 0.1), cap, false, 45),
+            (false, 45)
+        );
     }
 }
