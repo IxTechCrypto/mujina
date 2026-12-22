@@ -2,6 +2,7 @@
 
 ## v6.0.0-rc2 (2026-12-22)
 - **Aggressive PD / PSU Override Power Target Fix:** Changed the Nano 3S manual PSU override safety trip from `override * 1.03` to `override + 5 W` (still clamped to `40..=150 W` / `40..=165 W` at `≥ 26 V`). Fixes **Aggressive PD (130 W)** capping Live Tuning power targets at `128.9 W` (now `130.0 W` max, trip `135.0 W`) so **HIGH mode (130 W)** applies directly without switching to `Custom`.
+- **Per-Chip Offset Reset Fix:** Added a dirty flag (`CHIP_OFFSETS_DIRTY`) to prevent background telemetry polling from overwriting unsaved per-chip MHz offset edits or **Reset to 0** clicks before **Apply Chip Offsets** is pressed.
 - **`/info` Chip Health Overhaul:** Decoupled `chipHealth()` from PLL clock-zone distribution so healthy chips are no longer flagged red/amber based on zone spread; now scores on hashrate (`<1 GH/s` or `<60%`/`<80%` median), `spd_dh` (`>10%`/`>20%`), and temp (`>86 °C`/`>=92 °C`). Renamed `"Engines at full speed"` to `"Clock zones"` (`Z1–Z4`, sorted by `zoneScore`) and updated tooltips.
 - **Chip Temp Bands & 4-Stage Clock-Zone Bars:** Aligned Nano 3S chip temperature bands to `<75 °C / 75–85 °C (Best) / 85–90 °C / >90 °C`, added a compact 4th `.chip-zone-row` stacked bar with `a/b/c/d` counts and `Z1–Z4` legend on `/dashboard` chip cards, and widened `.ov-zone-cell` on `/info` mobile cards.
 

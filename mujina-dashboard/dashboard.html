@@ -2376,7 +2376,7 @@ function setMsg(id, text, ok) { const m = $(id); m.textContent = text; m.classNa
 
 let SYS = null;                 // last good /api/v0/system document
 let LAST = null, ACTIVE_NAME = null, CHIP_FILTER = 'all';
-let PAUSE_AVAILABLE = false, DETAIL_STATE = 0, PAUSED = false, CHIP_OFFSETS = [], DETAIL_CACHE = null;
+let PAUSE_AVAILABLE = false, DETAIL_STATE = 0, PAUSED = false, CHIP_OFFSETS = [], CHIP_OFFSETS_DIRTY = false, DETAIL_CACHE = null;
 let LAST_OWNER_STATUS = null, USER_EDITING_CONTINUOUS = false;
 let MOUSE_POS = { fleetChart: null, chart: null };
 let TICKS = 0;
@@ -2880,9 +2880,11 @@ function setActive(name) {
   ACTIVE_NAME = name;
   OWN_SYNCED = false;
   TUNE_FOR = null;
+  CHIP_OFFSETS_DIRTY = false;
   setMsg('ownMsg', '');
   setMsg('tuneMsg', '');
   setMsg('fanMsg', '');
+  setMsg('chipOffsetMsg', '');
   if (LAST) render(LAST);
   renderModalBoardTabs('tuneBoardTabs');
   renderModalBoardTabs('fanBoardTabs');
@@ -3809,6 +3811,7 @@ function renderChipOffsetInputs() {
   if (grid.children.length > 0 && document.activeElement && grid.contains(document.activeElement)) return;
   const count = (CHIP_OFFSETS && CHIP_OFFSETS.length > 0) ? CHIP_OFFSETS.length : 12;
   if (grid.children.length === count) {
+    if (CHIP_OFFSETS_DIRTY) return;
     for (let i = 0; i < count; i++) {
       const inp = $('chipOffset' + i);
       if (inp && document.activeElement !== inp) {
@@ -3831,6 +3834,7 @@ function renderChipOffsetInputs() {
 function resetChipOffsets() {
   const grid = $('chipOffsetGrid');
   if (!grid) return;
+  CHIP_OFFSETS_DIRTY = true;
   for (let i = 0; i < grid.children.length; i++) {
     const inp = $('chipOffset' + i);
     if (inp) inp.value = 0;
@@ -3858,6 +3862,8 @@ async function applyChipOffsets() {
   lockWrites();
   try {
     await sendJson('PATCH', url, { chip_offsets: offsets });
+    CHIP_OFFSETS_DIRTY = false;
+    CHIP_OFFSETS = offsets.slice();
     setMsg('chipOffsetMsg', 'applied: per-chip MHz offsets ✓ (Manual mode)', true);
     await pollOwnerTune();
     setTimeout(pollOwnerTune, 1000);
@@ -4858,6 +4864,7 @@ if ($('powerLimitsLink')) $('powerLimitsLink').addEventListener('click', ev => {
     requestAnimationFrame(() => box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   }
 });
+$('chipOffsetGrid').addEventListener('input', () => { CHIP_OFFSETS_DIRTY = true; });
 $('chipOffsetApply').addEventListener('click', applyChipOffsets);
 $('chipOffsetReset').addEventListener('click', resetChipOffsets);
 $('fanModeAuto').addEventListener('click', () => setFanMode('auto'));
