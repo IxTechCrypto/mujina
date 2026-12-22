@@ -1351,6 +1351,29 @@
     }
     body.theme-parasite .chip-cell.t-hot { background: rgba(255,68,68,0.16); border-color: #ff4444; }
     body.theme-parasite .chip-cell.t-hot .chip-idx { color: #ffffff; text-shadow: none; }
+    .chip-cell.t-cool .hud-seg.lit { background: var(--cyan); }
+    .chip-cell.t-normal .hud-seg.lit { background: var(--green); }
+    .chip-cell.t-warm .hud-seg.lit { background: var(--amber); }
+    .chip-cell.t-hot .hud-seg.lit { background: var(--hud-hot); }
+    body.theme-cyberpunk .chip-cell.t-cool .hud-seg.lit { box-shadow: 0 0 4px var(--cyan); }
+    body.theme-cyberpunk .chip-cell.t-normal .hud-seg.lit { box-shadow: 0 0 4px var(--green); }
+    body.theme-cyberpunk .chip-cell.t-warm .hud-seg.lit { box-shadow: 0 0 4px var(--amber); }
+    body.theme-cyberpunk .chip-cell.t-hot .hud-seg.lit { box-shadow: 0 0 4px var(--hud-hot); }
+    body.theme-parasite .chip-cell.t-hot .hud-seg.lit { background: #ff4444; }
+    .chip-zone-row { display: flex; align-items: center; gap: 6px; margin-top: 1px; }
+    .chip-zone-bar {
+      display: flex; flex: 1; height: 4px; border-radius: 2px; overflow: hidden;
+      background: var(--hud-unlit); min-width: 36px;
+    }
+    .chip-zone-bar span { display: block; height: 100%; }
+    .chip-zone-txt {
+      font-family: 'Share Tech Mono', monospace; font-size: 9px; line-height: 1;
+      color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    body.theme-minimal .chip-zone-bar { background: rgba(45,62,80,0.12); }
+    body.theme-parasite .chip-zone-bar { background: rgba(255,255,255,0.14); border-radius: 0; }
+    .chip-legend-zones { display: inline-flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-left: auto; }
+    .chip-legend-zones i { width: 10px; height: 6px; border-radius: 1px; }
 
     .sound-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; }
 .sound-tile { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); }
@@ -2989,7 +3012,8 @@ function renderChipTemps(chips, perChip) {
   const minT = validTemps.length ? Math.min(...validTemps) : 0;
   const maxT = validTemps.length ? Math.max(...validTemps) : 0;
   const avgT = validTemps.length ? (validTemps.reduce((a, b) => a + b, 0) / validTemps.length) : 0;
-  const ceiling = 90;
+  const tb = chipTempBands();
+  const ceiling = tb.isNano3s ? 95 : 90;
 
   let pvtVolts = [];
   if (DETAIL_CACHE && Array.isArray(DETAIL_CACHE.chips)) {
@@ -2999,7 +3023,6 @@ function renderChipTemps(chips, perChip) {
     ? (' · PVT ' + Math.round(Math.min(...pvtVolts)) + '–' + Math.round(Math.max(...pvtVolts)) + ' mV')
     : '';
 
-  const tb = chipTempBands();
   renderChipTempLegend(tb);
   const sumHost = $('chipTempSummary');
   if (sumHost) {
@@ -3013,11 +3036,12 @@ function renderChipTemps(chips, perChip) {
       mk('span', null, 'SPREAD ' + Math.round(minT) + '°–' + Math.round(maxT) + '°C (Δ' + Math.round(maxT - minT) + '°C)' + pvtTxt),
       mk('span', null, 'AVG ' + avgT.toFixed(1) + '°C')
     );
+    const maxTDisp = Math.round(maxT);
     const ratio = Math.max(0.08, Math.min(1, maxT / ceiling));
-    const sumCol = tb.summaryColor(maxT, ratio);
-    if (maxT >= tb.hotAt) metrics.lastChild.style.color = 'var(--hud-hot)';
-    else if (tb.isNano3s && maxT > 86) metrics.lastChild.style.color = 'var(--amber)';
-    else if (tb.isNano3s && maxT >= 82) metrics.lastChild.style.color = 'var(--green)';
+    const sumCol = tb.summaryColor(maxTDisp, ratio);
+    if (maxTDisp >= tb.hotAt) metrics.lastChild.style.color = 'var(--hud-hot)';
+    else if (tb.isNano3s && maxTDisp > 85) metrics.lastChild.style.color = 'var(--amber)';
+    else if (tb.isNano3s && maxTDisp >= 75) metrics.lastChild.style.color = 'var(--green)';
     const track = mk('div', 'hud-stamina-track');
     const fill = mk('div', 'hud-stamina-fill');
     fill.style.width = (ratio * 100).toFixed(1) + '%';
@@ -3032,14 +3056,15 @@ function renderChipTemps(chips, perChip) {
   const activeOffsets = (caps && caps.tuner) ? CHIP_OFFSETS : [];
   const grid = $('chipTempGrid');
   grid.textContent = '';
-  const th = hudThemeMode();
+  const zoneColors = ['var(--dim)', 'var(--cyan)', 'var(--purple)', 'var(--amber)'];
+  let anyZones = false;
 
   chips.forEach((c, pos) => {
     const idx = Number.isFinite(Number(c.index)) ? Number(c.index) : pos;
     const t = c.temp_c;
     const isNum = typeof t === 'number' && Number.isFinite(t);
-    const isHot = isNum && t >= tb.hotAt;
-    const band = !isNum ? '' : tb.bandClass(t);
+    const tDisp = isNum ? Math.round(t) : null;
+    const band = !isNum ? '' : tb.bandClass(tDisp);
     const cell = mk('div', 'chip-cell' + band);
 
     let dChip = null;
@@ -3058,7 +3083,7 @@ function renderChipTemps(chips, perChip) {
     const hdr = mk('div', 'chip-cell-hdr');
     hdr.appendChild(mk('span', 'chip-idx', 'C' + String(idx + 1).padStart(2, '0')));
     if (midTxt) hdr.appendChild(mk('span', 'chip-mid' + (off !== 0 ? ' has-off' : ''), midTxt));
-    hdr.appendChild(mk('span', 'chip-temp', isNum ? Math.round(t) + '°' : '--'));
+    hdr.appendChild(mk('span', 'chip-temp', isNum ? tDisp + '°' : '--'));
     cell.appendChild(hdr);
     const sub = mk('div', 'chip-cell-sub');
     const ghs = (typeof c.ghs === 'number' && Number.isFinite(c.ghs)) ? c.ghs : null;
@@ -3074,20 +3099,38 @@ function renderChipTemps(chips, perChip) {
 
     const segRow = mk('div', 'hud-seg-row');
     const segTotal = 6;
-    const ratio = isNum ? Math.max(0.15, Math.min(1, (t - 40) / Math.max(20, ceiling - 40))) : 0;
+    const ratio = isNum ? Math.max(0.15, Math.min(1, (tDisp - 40) / Math.max(20, ceiling - 40))) : 0;
     const lit = isNum ? Math.max(1, Math.min(segTotal, Math.round(ratio * segTotal))) : 0;
     for (let s = 0; s < segTotal; s++) {
-      const seg = mk('div', 'hud-seg');
-      if (s < lit) {
-        const col = hudSegColor(s, segTotal, isHot);
-        seg.style.background = col;
-        if (th === 'cyberpunk') seg.style.boxShadow = '0 0 4px ' + col;
-      }
-      segRow.appendChild(seg);
+      segRow.appendChild(mk('div', s < lit ? 'hud-seg lit' : 'hud-seg'));
     }
     cell.appendChild(segRow);
+
+    const pCnt = (dChip && Array.isArray(dChip.pll_cnt) && dChip.pll_cnt.length)
+      ? dChip.pll_cnt.map(v => Math.max(0, Number(v) || 0))
+      : null;
+    const pTotal = pCnt ? pCnt.reduce((a, b) => a + b, 0) : 0;
+    if (pCnt && pTotal > 0) {
+      anyZones = true;
+      const pFreq = (dChip && Array.isArray(dChip.pll_freq)) ? dChip.pll_freq : [];
+      const zParts = [];
+      const zRow = mk('div', 'chip-zone-row');
+      const zBar = mk('div', 'chip-zone-bar');
+      pCnt.forEach((k, zi) => {
+        const sp = document.createElement('span');
+        sp.style.width = ((k / pTotal) * 100).toFixed(2) + '%';
+        sp.style.background = zoneColors[zi % zoneColors.length];
+        zBar.appendChild(sp);
+        const fTxt = pFreq[zi] != null ? (pFreq[zi] + ' MHz') : '—';
+        zParts.push('Zone ' + (zi + 1) + ' ' + fTxt + ' · ' + k + (zi === 0 ? ' engines' : ''));
+      });
+      zRow.title = 'Clock zones: ' + zParts.join(' / ');
+      zRow.append(zBar, mk('span', 'chip-zone-txt', pCnt.join('/')));
+      cell.appendChild(zRow);
+    }
     grid.appendChild(cell);
   });
+  renderChipTempLegend(tb, anyZones);
 }
 
 function renderFans(fans) {
@@ -3485,17 +3528,17 @@ function chipTempBands() {
   if (boardFamily() === 'nano3s') {
     return {
       isNano3s: true,
-      hotAt: 92,
+      hotAt: 91,
       dhBad: 5,
       dhWarn: 1,
       legend: [
-        { color: 'var(--cyan)', text: '< 82\u00b0C' },
-        { color: 'var(--green)', text: '82\u201386\u00b0C (Best)' },
-        { color: 'var(--amber)', text: '86\u201392\u00b0C' },
-        { color: 'var(--mag)', text: '\u2265 92\u00b0C' },
+        { color: 'var(--cyan)', text: '< 75\u00b0C' },
+        { color: 'var(--green)', text: '75\u201385\u00b0C (Best)' },
+        { color: 'var(--amber)', text: '85\u201390\u00b0C' },
+        { color: 'var(--hud-hot)', text: '> 90\u00b0C' },
       ],
-      bandClass: t => t < 82 ? ' t-cool' : t <= 86 ? ' t-normal' : t < 92 ? ' t-warm' : ' t-hot',
-      summaryColor: maxT => maxT >= 92 ? 'var(--hud-hot)' : (maxT > 86 ? 'var(--amber)' : (maxT >= 82 ? 'var(--green)' : 'var(--cyan)')),
+      bandClass: t => t < 75 ? ' t-cool' : t <= 85 ? ' t-normal' : t <= 90 ? ' t-warm' : ' t-hot',
+      summaryColor: maxT => maxT > 90 ? 'var(--hud-hot)' : (maxT > 85 ? 'var(--amber)' : (maxT >= 75 ? 'var(--green)' : 'var(--cyan)')),
     };
   }
   return {
@@ -3507,13 +3550,13 @@ function chipTempBands() {
       { color: 'var(--cyan)', text: '< 50\u00b0C' },
       { color: 'var(--green)', text: '50\u201370\u00b0C' },
       { color: 'var(--amber)', text: '70\u201385\u00b0C' },
-      { color: 'var(--mag)', text: '> 85\u00b0C' },
+      { color: 'var(--hud-hot)', text: '> 85\u00b0C' },
     ],
     bandClass: t => t < 50 ? ' t-cool' : t < 70 ? ' t-normal' : t < 85 ? ' t-warm' : ' t-hot',
     summaryColor: (maxT, ratio) => maxT >= 85 ? 'var(--hud-hot)' : (ratio >= 0.82 ? 'var(--amber)' : 'var(--cyan)'),
   };
 }
-function renderChipTempLegend(tb) {
+function renderChipTempLegend(tb, showZones) {
   const el = $('chipTempLegend');
   if (!el) return;
   el.textContent = '';
@@ -3524,6 +3567,22 @@ function renderChipTempLegend(tb) {
     sp.append(sw, document.createTextNode(item.text));
     el.appendChild(sp);
   });
+  if (showZones) {
+    const zGrp = mk('span', 'chip-legend-zones');
+    [
+      { color: 'var(--dim)', text: 'Z1 (slowest)' },
+      { color: 'var(--cyan)', text: 'Z2' },
+      { color: 'var(--purple)', text: 'Z3' },
+      { color: 'var(--amber)', text: 'Z4 (fastest)' },
+    ].forEach(item => {
+      const sp = mk('span');
+      const sw = document.createElement('i');
+      sw.style.background = item.color;
+      sp.append(sw, document.createTextNode(item.text));
+      zGrp.appendChild(sp);
+    });
+    el.appendChild(zGrp);
+  }
 }
 function syncTuneManualBadge() {
   const badge = $('tuneManualBadge');

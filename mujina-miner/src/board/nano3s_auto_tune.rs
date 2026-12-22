@@ -119,14 +119,15 @@ pub(crate) fn max_psu_override_w(bus_v: f64) -> f64 {
 ///
 /// Shared by the Nano 3S worker loop, `/api/v0/boards/{name}/psu`,
 /// `/api/v0/system`, and the power-target validators so they can never drift.
-/// - With a finite positive override: `clamp(override, 40, max_psu_override_w(bus_v)) * 1.03`,
-///   clamped to `40..=150` (or `40..=165` when `bus_v >= 26.0`).
+/// - With a finite positive override: `clamp(override, 40, max_psu_override_w(bus_v)) + POWER_TARGET_DEADBAND_W`,
+///   clamped to `40..=150` (or `40..=165` when `bus_v >= 26.0`), so a user can
+///   set a power target up to the full override wattage (e.g. 130 W Aggressive PD).
 /// - Without an override: `min(POWER_TARGET_SAFETY_W, pd_ceiling_w_for_voltage(bus_v) - PD_CEILING_MARGIN_W)`.
 pub(crate) fn safety_trip_w_for_psu(bus_v: f64, psu_override_w: Option<f64>) -> f64 {
     if let Some(override_w) = psu_override_w.filter(|w| w.is_finite() && *w > 0.0) {
         let clamped_w = override_w.clamp(40.0, max_psu_override_w(bus_v));
         let safety_max = if bus_v >= 26.0 { 165.0 } else { 150.0 };
-        (clamped_w * 1.03).clamp(40.0, safety_max)
+        (clamped_w + POWER_TARGET_DEADBAND_W).clamp(40.0, safety_max)
     } else {
         let pd_contract = pd_ceiling_w_for_voltage(bus_v);
         POWER_TARGET_SAFETY_W.min(pd_contract - PD_CEILING_MARGIN_W)
@@ -2270,17 +2271,21 @@ mod tests {
         approx(safety_trip_w_for_psu(0.0, None), 137.0);
         approx(power_target_max_w_for_psu(0.0, None), 132.0);
 
-        // 4. 140 W override -> trip 144.2, max 139.2 W.
-        approx(safety_trip_w_for_psu(20.0, Some(140.0)), 144.2);
-        approx(power_target_max_w_for_psu(20.0, Some(140.0)), 139.2);
+        // 4. 140 W override -> trip 145, max 140 W.
+        approx(safety_trip_w_for_psu(20.0, Some(140.0)), 145.0);
+        approx(power_target_max_w_for_psu(20.0, Some(140.0)), 140.0);
 
-        // 5. 160 W override at bus >= 26 V -> trip 164.8, max 159.8 W.
-        approx(safety_trip_w_for_psu(28.0, Some(160.0)), 164.8);
-        approx(power_target_max_w_for_psu(28.0, Some(160.0)), 159.8);
+        // 5. 160 W override at bus >= 26 V -> trip 165, max 160 W.
+        approx(safety_trip_w_for_psu(28.0, Some(160.0)), 165.0);
+        approx(power_target_max_w_for_psu(28.0, Some(160.0)), 160.0);
 
-        // 6. 135 W override -> trip 139.05, max floors to 134.0 W (not 134.1 W).
-        approx(safety_trip_w_for_psu(20.0, Some(135.0)), 139.05);
-        approx(power_target_max_w_for_psu(20.0, Some(135.0)), 134.0);
+        // 6. 130 W override (Aggressive PD) -> trip 135, max 130 W (allows HIGH mode).
+        approx(safety_trip_w_for_psu(28.0, Some(130.0)), 135.0);
+        approx(power_target_max_w_for_psu(28.0, Some(130.0)), 130.0);
+
+        // 7. 135 W override -> trip 140, max 135 W.
+        approx(safety_trip_w_for_psu(20.0, Some(135.0)), 140.0);
+        approx(power_target_max_w_for_psu(20.0, Some(135.0)), 135.0);
     }
 
     #[test]

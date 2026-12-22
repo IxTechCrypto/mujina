@@ -4287,7 +4287,7 @@ fn run_worker(
             // Without an override, the trip is min(POWER_TARGET_SAFETY_W,
             // pd_contract - PD_CEILING_MARGIN_W). With a manual override,
             // the override branch ignores POWER_TARGET_SAFETY_W and trips
-            // at override * 1.03, clamped to 40..150 W (40..165 W at bus >= 26 V).
+            // at override + POWER_TARGET_DEADBAND_W, clamped to 40..150 W (40..165 W at bus >= 26 V).
             let effective_safety_w = auto_tune::safety_trip_w_for_psu(last_bus_v, psu_override_max_w);
             let tuner_power_ceiling_w = if let Some(override_w) = psu_override_max_w.filter(|w| w.is_finite() && *w > 0.0) {
                 override_w.clamp(40.0, max_psu_override_w(last_bus_v)) as f32

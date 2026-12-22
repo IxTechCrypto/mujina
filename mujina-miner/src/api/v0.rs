@@ -3072,19 +3072,24 @@ mod tests {
         let mut bad_pwr = tuning_req(None, None);
         bad_pwr.power_target_w = Some(133.0);
         assert_400(validate_board_tuning(&bad_pwr, trip), "20-132.0 W");
-        // With 160 W override trip (via shared safety_trip_w_for_psu), 159.8 W is allowed.
+        // With 160 W override trip (via shared safety_trip_w_for_psu), 160.0 W is allowed.
         let ov_trip = crate::board::nano3s_auto_tune::safety_trip_w_for_psu(28.0, Some(160.0));
         let mut ov_pwr = tuning_req(None, None);
-        ov_pwr.power_target_w = Some(159.8);
+        ov_pwr.power_target_w = Some(160.0);
         assert_eq!(validate_board_tuning(&ov_pwr, ov_trip), Ok(()));
-        // With 135 W override (trip 139.05 W -> max floored to 134.0 W), 134.1 W is rejected.
+        // With 130 W override (Aggressive PD: trip 135 W -> max 130.0 W), HIGH mode 130.0 W is allowed.
+        let ov130 = crate::board::nano3s_auto_tune::safety_trip_w_for_psu(28.0, Some(130.0));
+        let mut p130 = tuning_req(None, None);
+        p130.power_target_w = Some(130.0);
+        assert_eq!(validate_board_tuning(&p130, ov130), Ok(()));
+        // With 135 W override (trip 140 W -> max 135.0 W), 135.1 W is rejected.
         let ov135 = crate::board::nano3s_auto_tune::safety_trip_w_for_psu(20.0, Some(135.0));
-        let mut p134_1 = tuning_req(None, None);
-        p134_1.power_target_w = Some(134.1);
-        assert_400(validate_board_tuning(&p134_1, ov135), "20-134.0 W");
+        let mut p135_1 = tuning_req(None, None);
+        p135_1.power_target_w = Some(135.1);
+        assert_400(validate_board_tuning(&p135_1, ov135), "20-135.0 W");
         // Under 25 W trip (e.g. 9 V contract -> 24 W), power target is unavailable.
         let trip_9v = crate::board::nano3s_auto_tune::safety_trip_w_for_psu(9.0, None);
-        assert_400(validate_board_tuning(&p134_1, trip_9v), "unavailable");
+        assert_400(validate_board_tuning(&p135_1, trip_9v), "unavailable");
     }
 
     #[tokio::test]

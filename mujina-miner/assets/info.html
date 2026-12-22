@@ -130,6 +130,7 @@
     vertical-align: middle; margin-right: 8px; background: #000; }
   .bar span { display: block; height: 100%; }
   .domain-cell { display: flex; align-items: center; justify-content: flex-end; gap: 0; }
+  .ov-zone-cell { justify-content: flex-start; }
 
   .msg { padding: 40px; text-align: center; color: var(--dim); font-size: 13px; letter-spacing: .05em; }
   .msg.err { color: var(--red); }
@@ -456,10 +457,10 @@ const TEMP_AMBER_MAX = 92;
 const BACKSTOP_TEMP_C = 97;
 
 const TIPS = {
-  enginesBySpeed: 'Each chip has 152 hashing engines spread over 4 clock zones, slowest (left) to fastest (right). The chip moves an engine to a slower zone when it makes errors at the faster one. More engines on the left means a struggling chip.',
+  enginesBySpeed: 'Each chip has 152 hashing engines distributed across 4 clock zones (slowest left, fastest right) by Canaan SmartSpeed. Spreading across zones is normal \u2014 it reflects where the commanded clock window sits relative to the chip\u2019s voltage/frequency knee, not chip damage.',
   voltsPerChip: 'Measured on the chip. 12 chips share the core rail in series, so ~3.57 V \u00f7 12 \u2248 0.3 V each. 0.27-0.31 V is normal.',
   zoneMhz: 'Clock read back from the chip. Can differ from the commanded value by \u00b11 (PLL rounding) or by the per-chip tuner offset.',
-  chipErrors: 'Errors the chip detects in its own work. Not pool rejects. Under 1 % is good, 1-5 % fair, over 5 % the tuner will slow it.',
+  chipErrors: 'Errors the chip detects in its own work (discarded on-chip, not pool rejects). Under 10 % is normal under AutoTune; 10-20 % is elevated; over 20 % indicates a struggling chip.',
   nonceCounters: 'Raw nonce-path counters for debugging.',
   chainBaseClock: 'Base clock for all chips. Chips with a per-chip tuner offset run slightly higher or lower.',
   sharesLocal: 'Shares the chips found before the pool checked them. Accepted can run slightly lower; a small gap is normal. Watch Rejected.',
@@ -555,33 +556,64 @@ function effectiveMhz(c) {
   return total > 0 ? (sum / total) : null;
 }
 
-function chipHealth(c) {
+function medianPositive(vals) {
+  const nums = vals
+    .filter(v => v !== null && v !== undefined && Number.isFinite(Number(v)))
+    .map(Number)
+    .filter(v => v > 0)
+    .sort((a, b) => a - b);
+  if (nums.length === 0) return null;
+  const mid = Math.floor(nums.length / 2);
+  return nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+}
+
+function chipHealth(c, medianGhs) {
   const cnt = c.pll_cnt || [];
   const total = cnt.reduce((a, b) => a + (Number(b) || 0), 0);
   const fullCnt = cnt.length > 0 ? (Number(cnt[cnt.length - 1]) || 0) : 0;
   const fullPct = total > 0 ? (fullCnt / total * 100) : 0;
+  const zoneDist = cnt.length > 0 ? cnt.map(v => Number(v) || 0).join('/') : '\u2014';
+  const zoneScore = total > 0 ? cnt.reduce((s, v, i) => s + i * (Number(v) || 0), 0) / total : -1;
   const hasErr = c.spd_dh !== null && c.spd_dh !== undefined && Number.isFinite(Number(c.spd_dh));
+  const hasHash = c.ghsspd !== null && c.ghsspd !== undefined && Number.isFinite(Number(c.ghsspd));
 
-  if (total === 0 || !hasErr) {
-    return { status: 'unknown', fullCnt, total, fullPct, reason: 'No data: awaiting chip telemetry' };
+  if (!hasErr || (total === 0 && !hasHash)) {
+    return { status: 'unknown', fullCnt, total, fullPct, zoneDist, zoneScore, reason: 'No data: awaiting chip telemetry' };
   }
 
   const errs = Number(c.spd_dh);
+  const ghs = hasHash ? Number(c.ghsspd) : null;
+  const temp = (c.temp_c !== null && c.temp_c !== undefined && Number.isFinite(Number(c.temp_c))) ? Number(c.temp_c) : null;
+  const hashRatio = (ghs !== null && medianGhs && medianGhs > 0) ? (ghs / medianGhs) : null;
+
   let status = 'green';
-  if (errs > 5 || fullPct < 75) status = 'red';
-  else if (errs >= 1 || fullPct < 90) status = 'amber';
+  if ((ghs !== null && ghs < 1) || (hashRatio !== null && hashRatio < 0.60) || errs > 20 || (temp !== null && temp >= TEMP_AMBER_MAX)) {
+    status = 'red';
+  } else if (errs > 10 || (hashRatio !== null && hashRatio < 0.80) || (temp !== null && temp > TEMP_BEST_MAX)) {
+    status = 'amber';
+  }
 
   const reasons = [];
-  if (errs > 5) reasons.push(`errors ${errs.toFixed(2)}% (> 5%)`);
-  else if (errs >= 1) reasons.push(`errors ${errs.toFixed(2)}% (1-5%)`);
-  else reasons.push(`errors ${errs.toFixed(2)}% (< 1%)`);
+  if (errs > 20) reasons.push(`errors ${errs.toFixed(2)}% (> 20%)`);
+  else if (errs > 10) reasons.push(`errors ${errs.toFixed(2)}% (10-20%)`);
+  else reasons.push(`errors ${errs.toFixed(2)}% (\u2264 10%)`);
 
-  if (fullPct < 75) reasons.push(`full speed ${fullPct.toFixed(1)}% (< 75%)`);
-  else if (fullPct < 90) reasons.push(`full speed ${fullPct.toFixed(1)}% (75-90%)`);
-  else reasons.push(`full speed ${fullPct.toFixed(1)}% (\u2265 90%)`);
+  if (ghs !== null && ghs < 1) {
+    reasons.push(`hashrate ${ghs.toFixed(1)} GH/s (offline/stalled)`);
+  } else if (hashRatio !== null && hashRatio < 0.60) {
+    reasons.push(`hashrate ${(hashRatio * 100).toFixed(0)}% of median (< 60%)`);
+  } else if (hashRatio !== null && hashRatio < 0.80) {
+    reasons.push(`hashrate ${(hashRatio * 100).toFixed(0)}% of median (60-80%)`);
+  }
+
+  if (temp !== null && temp >= TEMP_AMBER_MAX) {
+    reasons.push(`temp ${temp.toFixed(1)} \u00b0C (\u2265 ${TEMP_AMBER_MAX} \u00b0C)`);
+  } else if (temp !== null && temp > TEMP_BEST_MAX) {
+    reasons.push(`temp ${temp.toFixed(1)} \u00b0C (> ${TEMP_BEST_MAX} \u00b0C)`);
+  }
 
   const label = status === 'green' ? 'Healthy' : (status === 'amber' ? 'Fair' : 'Struggling');
-  return { status, fullCnt, total, fullPct, reason: `${label}: ${reasons.join(', ')}` };
+  return { status, fullCnt, total, fullPct, zoneDist, zoneScore, reason: `${label}: ${reasons.join(', ')}` };
 }
 
 function zoneLegendText(c) {
@@ -638,13 +670,14 @@ function sortIndicator(col) {
 
 function render(d) {
   LAST_DATA = d;
-  const failColor = d.spd_dh > 5 ? 'red' : (d.spd_dh >= 1 ? 'amber' : 'green');
+  const failColor = d.spd_dh > 20 ? 'red' : (d.spd_dh > 10 ? 'amber' : 'green');
   const hashPct = d.ghsmm > 0 ? (d.ghsspd / d.ghsmm * 100) : 0;
+  const medianGhs = medianPositive((d.chips || []).map(c => c.ghsspd));
 
   const chips = (d.chips || []).map((c, idx) => {
     const num = Number.isFinite(Number(c.chip)) ? Number(c.chip) : idx;
     const eff = effectiveMhz(c);
-    const h = chipHealth(c);
+    const h = chipHealth(c, medianGhs);
     return { raw: c, idx, num, label: `C${String(num + 1).padStart(2, '0')}`, eff, health: h };
   });
 
@@ -670,19 +703,25 @@ function render(d) {
   // Weakest-chip callout (hidden when every known chip is green)
   if (chips.length > 0) {
     const knownChips = chips.filter(ch => ch.health.status !== 'unknown');
-    const anyNotGreen = knownChips.some(ch => ch.health.status !== 'green');
-    if (anyNotGreen) {
-      const sortedWeak = [...knownChips].sort((a, b) => {
-        const ae = a.eff === null ? Infinity : a.eff;
-        const be = b.eff === null ? Infinity : b.eff;
-        if (ae !== be) return ae - be;
+    const notGreen = knownChips.filter(ch => ch.health.status !== 'green');
+    if (notGreen.length > 0) {
+      const sevRank = { red: 0, amber: 1 };
+      const sortedWeak = [...notGreen].sort((a, b) => {
+        const sr = (sevRank[a.health.status] ?? 2) - (sevRank[b.health.status] ?? 2);
+        if (sr !== 0) return sr;
+        const ag = (a.raw.ghsspd !== null && a.raw.ghsspd !== undefined && Number.isFinite(Number(a.raw.ghsspd))) ? Number(a.raw.ghsspd) : Infinity;
+        const bg = (b.raw.ghsspd !== null && b.raw.ghsspd !== undefined && Number.isFinite(Number(b.raw.ghsspd))) ? Number(b.raw.ghsspd) : Infinity;
+        if (ag !== bg) return ag - bg;
         return (Number(b.raw.spd_dh) || 0) - (Number(a.raw.spd_dh) || 0);
       });
       const w = sortedWeak[0];
-      const wEff = w.eff !== null ? `${w.eff.toFixed(1)} MHz effective` : '\u2014';
+      const wHash = `${f1(w.raw.ghsspd)} GH/s`;
       const wErr = `${f2(w.raw.spd_dh)} % errors`;
+      const wTemp = (w.raw.temp_c !== null && w.raw.temp_c !== undefined && Number.isFinite(Number(w.raw.temp_c)) && Number(w.raw.temp_c) > TEMP_BEST_MAX)
+        ? ` \u00b7 ${f1(w.raw.temp_c)} \u00b0C`
+        : '';
       const calloutCls = w.health.status === 'red' ? 'weakest-callout is-red' : 'weakest-callout';
-      html += `<div class="${calloutCls}"><span class="w-dot"></span><span>Weakest chip: <b>${w.label}</b> \u00b7 ${wEff} \u00b7 ${wErr}</span></div>`;
+      html += `<div class="${calloutCls}"><span class="w-dot"></span><span>Weakest chip: <b>${w.label}</b> \u00b7 ${wHash} \u00b7 ${wErr}${wTemp}</span></div>`;
     }
   }
 
@@ -732,7 +771,7 @@ function render(d) {
       case 'temp': va = Number(a.raw.temp_c) || 0; vb = Number(b.raw.temp_c) || 0; break;
       case 'hash': va = Number(a.raw.ghsspd) || 0; vb = Number(b.raw.ghsspd) || 0; break;
       case 'eff': va = a.eff === null ? -1 : a.eff; vb = b.eff === null ? -1 : b.eff; break;
-      case 'full': va = a.health.fullPct; vb = b.health.fullPct; break;
+      case 'full': va = a.health.zoneScore; vb = b.health.zoneScore; break;
       case 'err': va = Number(a.raw.spd_dh) || 0; vb = Number(b.raw.spd_dh) || 0; break;
       case 'health': va = rankMap[a.health.status]; vb = rankMap[b.health.status]; break;
       default: va = a.num; vb = b.num; break;
@@ -746,7 +785,7 @@ function render(d) {
   html += `<th class="sortable" data-sort="temp">Temp \u00b0C ${tipIcon('tempA3197S', 'ov:temp')}${sortIndicator('temp')}</th>`;
   html += `<th class="sortable" data-sort="hash">Hashrate${sortIndicator('hash')}</th>`;
   html += `<th class="sortable" data-sort="eff">Effective MHz${sortIndicator('eff')}</th>`;
-  html += `<th class="sortable" data-sort="full">Engines at full speed ${tipIcon('enginesBySpeed', 'ov:engines')}${sortIndicator('full')}</th>`;
+  html += `<th class="sortable" data-sort="full">Clock zones ${tipIcon('enginesBySpeed', 'ov:engines')}${sortIndicator('full')}</th>`;
   html += `<th class="sortable" data-sort="err">Chip errors ${tipIcon('chipErrors', 'ov:errors')}${sortIndicator('err')}</th>`;
   html += `<th class="sortable" data-sort="health">Health${sortIndicator('health')}</th>`;
   html += '</tr></thead><tbody>';
@@ -756,11 +795,11 @@ function render(d) {
     const expanded = EXPANDED_CHIPS.has(ch.label);
     const tc = tempClass(c.temp_c);
     const tStyle = tc ? ` style="color:var(--${tc})"` : '';
-    const errColor = c.spd_dh > 5 ? 'var(--red)' : (c.spd_dh >= 1 ? 'var(--amber)' : 'var(--green)');
+    const errColor = c.spd_dh > 20 ? 'var(--red)' : (c.spd_dh > 10 ? 'var(--amber)' : 'var(--green)');
     const vSense = (c.volt_mv !== null && c.volt_mv !== undefined) ? `${f1(c.volt_mv)} mV (${(Number(c.volt_mv) / 1000).toFixed(3)} V)` : '\u2014';
     const legend = zoneLegendText(c);
     const effStr = ch.eff !== null ? `${ch.eff.toFixed(1)}<small style="color:var(--dim)"> MHz</small>` : '\u2014';
-    const cap = `${ch.health.fullCnt}/${ch.health.total}`;
+    const cap = ch.health.zoneDist;
     html += `<tr class="chip-row${expanded ? ' expanded' : ''}" data-chip-row="${ch.label}">`;
     html += `<td class="chip-name" title="Volts per chip: ${esc(vSense)}"><span class="row-chev">\u25b6</span>${ch.label}</td>`;
     html += `<td${tStyle}>${f1(c.temp_c)}</td>`;
@@ -795,7 +834,7 @@ function render(d) {
     const expanded = EXPANDED_CHIPS.has(ch.label);
     const tc = tempClass(c.temp_c);
     const tStyle = tc ? ` style="color:var(--${tc})"` : '';
-    const errColor = c.spd_dh > 5 ? 'var(--red)' : (c.spd_dh >= 1 ? 'var(--amber)' : 'var(--green)');
+    const errColor = c.spd_dh > 20 ? 'var(--red)' : (c.spd_dh > 10 ? 'var(--amber)' : 'var(--green)');
     const vSense = (c.volt_mv !== null && c.volt_mv !== undefined) ? `${f1(c.volt_mv)} mV (${(Number(c.volt_mv) / 1000).toFixed(3)} V)` : '\u2014';
     const legend = zoneLegendText(c);
     const effStr = ch.eff !== null ? `${ch.eff.toFixed(1)} MHz` : '\u2014';
@@ -808,7 +847,7 @@ function render(d) {
     html += `<div class="ov-kv"><span class="k">Temp \u00b0C</span><span${tStyle}>${f1(c.temp_c)} \u00b0C</span></div>`;
     html += `<div class="ov-kv"><span class="k">Chip errors</span><span style="color:${errColor}">${f2(c.spd_dh)}%</span></div>`;
     html += `<div class="ov-kv"><span class="k">Volts per chip</span><span>${vSense}</span></div>`;
-    html += `<div class="ov-kv"><span class="k">Engines at full speed</span><span>${ch.health.fullCnt}/${ch.health.total}</span></div>`;
+    html += `<div class="ov-kv" style="grid-column:1/-1"><span class="k">Clock zones</span><div class="domain-cell ov-zone-cell">${domainBar(c.pll_cnt || [], ch.health.total)}<span>${ch.health.zoneDist}</span></div></div>`;
     html += `<div class="ov-kv" style="grid-column:1/-1"><span class="k">Zone breakdown</span><span style="color:var(--dim)">${esc(legend)}</span></div>`;
     html += `<div class="ov-kv"><span class="k">Timeout / HB / Data</span><span>${n(c.nonce_timeout)} / ${n(c.nonce_heartbeat)} / ${n(c.nonce_data)}</span></div>`;
     html += `</div></div>`;
@@ -818,10 +857,10 @@ function render(d) {
   // Compact legend directly under the table so colors are self-explanatory
   html += '<div class="table-legend">';
   html += '<div class="legend-group">';
-  html += '<span class="legend-item"><span class="lswatch" style="background:var(--dim)"></span>Zone 1</span>';
+  html += '<span class="legend-item"><span class="lswatch" style="background:var(--dim)"></span>Zone 1 (slowest)</span>';
   html += '<span class="legend-item"><span class="lswatch" style="background:var(--cyan)"></span>Zone 2</span>';
   html += '<span class="legend-item"><span class="lswatch" style="background:var(--purple)"></span>Zone 3</span>';
-  html += '<span class="legend-item"><span class="lswatch" style="background:var(--amber)"></span>Zone 4 (full)</span>';
+  html += '<span class="legend-item"><span class="lswatch" style="background:var(--amber)"></span>Zone 4 (fastest)</span>';
   html += '</div>';
   html += '<div class="legend-group">';
   html += '<span class="legend-item"><span class="hdot green"></span>Healthy</span>';

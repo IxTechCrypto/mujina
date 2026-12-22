@@ -300,7 +300,7 @@ print(f"kdimg SHA-256: {kdimg_sha256}")
 print(f"app   SHA-256: {app_sha256}")
 print(f"data  SHA-256: {data_sha256}")
 
-VERSION = "v6.0.0-rc1"
+VERSION = "v6.0.0-rc2"
 
 for dl_dir in ["/mnt/c/Users/grant/Downloads", "/mnt/d/downloads"]:
     if os.path.isdir(dl_dir):
