@@ -4256,9 +4256,9 @@ function mpRender() {
     const sv2Ok = mpSupportsSv2();
     const sv2Badge = sv2Ok && /^stratum2\+tcp:\/\//i.test(String(p.url || ''))
       ? ' <span class="badge" title="Stratum V2: encrypted and pool-authenticated">SV2 · encrypted</span>'
-      : '';
+      : /^stratum\+(ssl|tls):\/\//i.test(String(p.url || '')) ? ' <span class="badge" title="Stratum V1 over TLS: encrypted, certificate checked">TLS · encrypted</span>' : '';
     const urlPh = sv2Ok
-      ? 'stratum+tcp://pool.example.com:3333 or stratum2+tcp://host:port/key'
+      ? 'stratum+tcp://host:port, stratum+ssl://host:port or stratum2+tcp://host:port/key'
       : 'stratum+tcp://pool.example.com:3333';
     const ri = mpRoleInfo(p.weight);
     card.innerHTML =
@@ -4405,7 +4405,7 @@ async function savePool() {
     const r = await fetch('/api/v0/pools', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) {
       const detail = await r.text();
-      setMsg('poolMsg', r.status === 400 ? (detail || 'rejected: URL must start with stratum+tcp:// (stratum+ssl:// is not supported)') : 'save failed (HTTP ' + r.status + ')');
+      setMsg('poolMsg', r.status === 400 ? (detail || 'rejected: URL must be stratum+tcp://host:port or stratum+ssl://host:port') : 'save failed (HTTP ' + r.status + ')');
       return;
     }
     setMsg('poolMsg', 'saved ✓ — applied live, no reboot', true);
