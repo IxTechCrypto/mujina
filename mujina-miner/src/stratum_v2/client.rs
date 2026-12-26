@@ -60,7 +60,11 @@ pub mod constants {
     /// rollable bytes space wraps fast, causing share collisions at high
     /// hashrates. If the pool assigns fewer bytes than this minimum, the
     /// channel is rejected.
-    pub const MIN_EXTRANONCE_SIZE: u16 = 8;
+    ///
+    /// Two bytes are 65,536 coinbases per job, each good for 2^48 hashes with
+    /// version rolling: weeks of work for a job that lasts under a minute.
+    /// Pools do assign fewer than eight bytes (Braiins Pool does).
+    pub const MIN_EXTRANONCE_SIZE: u16 = 2;
 
     /// Maximum total extranonce size (in bytes) accepted from the pool.
     ///
