@@ -4754,7 +4754,10 @@ fn run_worker(
                                     &chip_offset_mhz,
                                     "auto-tune chain re-init",
                                 );
-                                if let Some(task) = current_task.as_ref() {
+                                if let Some(task) = current_task.as_mut() {
+                                    // Same job from the start: a new time keeps it from finding
+                                    // the shares it already sent.
+                                    task.ntime = task.ntime.saturating_add(1);
                                     let job_id = job_id_counter.fetch_add(1, Ordering::Relaxed);
                                     match send_task_to_chain(job_id, task, true) {
                                         Ok(Some(ctx)) => {

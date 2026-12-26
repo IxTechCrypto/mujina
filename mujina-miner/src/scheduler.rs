@@ -152,6 +152,9 @@ struct SourceEntry {
     /// Debounced alarm for high-difficulty warnings.
     difficulty_alarm: DebouncedAlarm,
 
+    /// When the chain last started on this source's job. See `start_time`.
+    last_start: Option<JobStart>,
+
     /// Percent of hash time. 0 is a failover-only backup.
     weight: u16,
 
@@ -180,6 +183,39 @@ struct SourceEntry {
 
     /// Last connect or handshake error. Cleared once the session is up.
     last_error: Option<String>,
+}
+
+/// A job the chain has worked on, and the header time it last started with.
+#[derive(Debug, Clone)]
+struct JobStart {
+    job_id: String,
+    job_time: u32,
+    first: tokio::time::Instant,
+    ntime: u32,
+}
+
+impl JobStart {
+    /// Header time for starting `template` now.
+    ///
+    /// Work always begins at the first extranonce, so starting the same job a
+    /// second time would repeat the first run hash for hash, and the pool
+    /// would reject every share as a duplicate. The clock has moved on since,
+    /// so a repeat start uses the later time, which makes the work new.
+    fn next(last: Option<&Self>, template: &JobTemplate) -> Self {
+        match last {
+            Some(last) if last.job_id == template.id && last.job_time == template.time => {
+                let elapsed = u32::try_from(last.first.elapsed().as_secs()).unwrap_or(u32::MAX);
+                let ntime = last.job_time.saturating_add(elapsed).max(last.ntime.saturating_add(1));
+                Self { ntime, ..last.clone() }
+            }
+            _ => Self {
+                job_id: template.id.clone(),
+                job_time: template.time,
+                first: tokio::time::Instant::now(),
+                ntime: template.time,
+            },
+        }
+    }
 }
 
 /// Whether to update alongside existing work or replace it.
@@ -486,6 +522,7 @@ impl Scheduler {
             command_tx: registration.command_tx,
             last_job: None,
             difficulty_alarm: DebouncedAlarm::new(HIGH_DIFFICULTY_DEBOUNCE),
+            last_start: None,
             weight: registration.weight,
             up: true,
             credit: 0,
@@ -615,6 +652,13 @@ impl Scheduler {
             .split(eligible.len())
             .expect("Failed to split extranonce range among threads");
 
+        let mut ntime = template.time;
+        if let Some(source) = self.sources.get_mut(source_id) {
+            let start = JobStart::next(source.last_start.as_ref(), &template);
+            ntime = start.ntime;
+            source.last_start = Some(start);
+        }
+
         for (thread_id, extranonce_range) in eligible.into_iter().zip(extranonce_slices) {
             let starting_extranonce = Some(extranonce_range.start());
             let entry = self
@@ -637,7 +681,7 @@ impl Scheduler {
                 extranonce_range: Some(extranonce_range),
                 extranonce: starting_extranonce,
                 share_target,
-                ntime: template.time,
+                ntime,
                 share_tx,
             };
 
@@ -911,7 +955,7 @@ impl Scheduler {
                 .unwrap_or_default()
         };
 
-        for (source_id, source) in self.sources.iter() {
+        for (source_id, source) in self.sources.iter_mut() {
             if self.mining != Some(source_id) {
                 continue;
             }
@@ -927,6 +971,9 @@ impl Scheduler {
 
             let share_target =
                 Self::compute_scheduler_target(thread_hashrate, template.share_target);
+            let start = JobStart::next(source.last_start.as_ref(), template);
+            let ntime = start.ntime;
+            source.last_start = Some(start);
 
             let (share_tx, share_rx) = mpsc::channel(256);
             let hash_task = HashTask {
@@ -934,7 +981,7 @@ impl Scheduler {
                 extranonce_range: Some(full_extranonce_range),
                 extranonce: Some(full_extranonce_range.start()),
                 share_target,
-                ntime: template.time,
+                ntime,
                 share_tx,
             };
 
@@ -1587,6 +1634,7 @@ mod tests {
             command_tx,
             last_job: has_job.then(test_job),
             difficulty_alarm: DebouncedAlarm::new(HIGH_DIFFICULTY_DEBOUNCE),
+            last_start: None,
             weight,
             up: true,
             credit: 0,
@@ -1656,6 +1704,23 @@ mod tests {
         s.sources[a].last_job = None;
         s.fail_over_from(a, &mut shares).await;
         assert_eq!(s.mining, None);
+    }
+
+    /// Contract: no two starts of one job do the same work.
+    #[tokio::test(start_paused = true)]
+    async fn starting_a_job_again_never_repeats_its_work() {
+        let job = test_job();
+        let first = JobStart::next(None, &job);
+        assert_eq!(first.ntime, job.time);
+        let again = JobStart::next(Some(&first), &job);
+        assert_eq!(again.ntime, job.time + 1);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        let later = JobStart::next(Some(&again), &job);
+        assert_eq!(later.ntime, job.time + 60);
+
+        let mut next_job = (*job).clone();
+        next_job.id = "another".to_string();
+        assert_eq!(JobStart::next(Some(&later), &next_job).ntime, next_job.time);
     }
 
     #[test]
@@ -1830,6 +1895,7 @@ mod tests {
             command_tx,
             last_job: Some(test_job()),
             difficulty_alarm: DebouncedAlarm::new(HIGH_DIFFICULTY_DEBOUNCE),
+            last_start: None,
             weight: 100,
             up: true,
             credit: 0,
