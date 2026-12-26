@@ -91,7 +91,8 @@ typedef enum {
     THEME_CYBERPUNK = 0,
     THEME_MINIMAL = 1,
     THEME_PARASITE = 2,
-    THEME_DUNE = 3
+    THEME_DUNE = 3,
+    THEME_COUNT
 } ui_theme_t;
 
 /* ── Display flush ────────────────────────────────────────────────────── */
@@ -1364,8 +1365,8 @@ static void ui_draw_bt_symbol(float cx, float cy, float scale, uint16_t rune_col
     ui_draw_aa_line(cx + hw, cy + hy, cx - hw, cy - hy, stroke, rune_col, 255);
 }
 
-static uint16_t ble_bg_cache[3][HOR_RES * VER_RES];
-static int ble_bg_inited[3] = {0, 0, 0};
+static uint16_t ble_bg_cache[THEME_COUNT][HOR_RES * VER_RES];
+static int ble_bg_inited[THEME_COUNT] = {0};
 
 static void init_ble_bg_theme(ui_theme_t theme) {
     if (ble_bg_inited[theme]) return;
