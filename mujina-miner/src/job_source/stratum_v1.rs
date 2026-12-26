@@ -1890,10 +1890,14 @@ mod tests {
         let start = Instant::now();
         let feeder = tokio::spawn(async move {
             loop {
-                let _ = command_tx.send(SourceCommand::SubmitShare(Share {
-                    job_id: "job".into(), nonce: 1, time: 1,
-                    version: Version::from_consensus(0x20000000), extranonce: None,
-                })).await;
+                let found = crate::asic::hash_thread::Share {
+                    nonce: 1, ntime: 1, extranonce: None,
+                    version: Version::from_consensus(0x20000000),
+                    hash: <bitcoin::BlockHash as bitcoin::hashes::Hash>::from_byte_array(std::array::from_fn(|i| u8::from(i == 0))),
+                    expected_work: bitcoin::pow::Work::from_be_bytes([0; 32]),
+                };
+                let share = Share::from((found, "job".to_string()));
+                let _ = command_tx.send(SourceCommand::SubmitShare(share)).await;
                 time::sleep(Duration::from_secs(20)).await;
             }
         });
