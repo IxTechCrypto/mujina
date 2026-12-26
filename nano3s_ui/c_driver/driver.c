@@ -54,16 +54,17 @@
 #define COL_CYBER_PILL   RGB565(10, 28, 24)
 #define COL_CYBER_WARN   RGB565(35, 10, 18)
 
-#define COL_MIN_ROYAL    RGB565(0, 102, 204)
-#define COL_MIN_SKY      RGB565(2, 132, 199)
-#define COL_MIN_SKY_BRT  RGB565(56, 189, 248)
-#define COL_MIN_MINT     RGB565(16, 185, 129)
-#define COL_MIN_MINT_BRT RGB565(52, 211, 153)
-#define COL_MIN_BLUE     RGB565(59, 130, 246)
-#define COL_MIN_WARM     RGB565(217, 119, 6)
+/* Minimal Soft-UI Palette (Matte White & Safety Orange #f05223) */
+#define COL_MIN_ROYAL    RGB565(240, 82, 35)
+#define COL_MIN_SKY      RGB565(255, 116, 68)
+#define COL_MIN_SKY_BRT  RGB565(255, 138, 92)
+#define COL_MIN_MINT     RGB565(31, 157, 85)
+#define COL_MIN_MINT_BRT RGB565(56, 188, 112)
+#define COL_MIN_BLUE     RGB565(222, 68, 20)
+#define COL_MIN_WARM     RGB565(230, 126, 23)
 #define COL_MIN_HOT      RGB565(220, 38, 38)
-#define COL_MIN_INK      RGB565(45, 62, 80)
-#define COL_MIN_SUB      RGB565(78, 95, 118)
+#define COL_MIN_INK      RGB565(27, 31, 35)
+#define COL_MIN_SUB      RGB565(108, 116, 122)
 
 #define COL_PARA_DIM     RGB565(165, 165, 165)
 #define COL_PARA_COOL    RGB565(130, 130, 130)
@@ -932,12 +933,12 @@ static void refresh_splash_themed(ui_theme_t theme, uint32_t ms) {
     if (theme == THEME_MINIMAL) {
         memcpy(ui_fb, bg_splash_minimal, sizeof(ui_fb));
         float rot = fmodf(t * 36.0f, 360.0f);
-        ui_draw_smooth_arc(107.0f, rot, 130.0f, 6.0f, COL_MIN_ROYAL, COL_MIN_SKY_BRT, 255);
-        ui_draw_smooth_arc(107.0f, rot + 180.0f, 120.0f, 6.0f, COL_MIN_MINT, COL_MIN_MINT_BRT, 255);
-        /* Subtle orbiting specular glass beads on inner radius */
+        ui_draw_smooth_arc(107.0f, rot, 135.0f, 6.0f, COL_MIN_ROYAL, COL_MIN_SKY_BRT, 255);
+        ui_draw_smooth_arc(107.0f, rot + 180.0f, 95.0f, 6.0f, COL_MIN_INK, COL_MIN_SUB, 175);
+        /* Subtle orbiting tactile beads on inner radius */
         float orb = fmodf(-t * 28.0f, 360.0f) * 0.0174532925f;
-        ui_fill_circle(119.5f + 95.0f * cosf(orb), 119.5f + 95.0f * sinf(orb), 2.8f, COL_WHITE, 210);
-        ui_fill_circle(119.5f - 95.0f * cosf(orb), 119.5f - 95.0f * sinf(orb), 2.8f, COL_MIN_SKY_BRT, 190);
+        ui_fill_circle(119.5f + 95.0f * cosf(orb), 119.5f + 95.0f * sinf(orb), 2.8f, COL_MIN_ROYAL, 230);
+        ui_fill_circle(119.5f - 95.0f * cosf(orb), 119.5f - 95.0f * sinf(orb), 2.8f, COL_WHITE, 225);
     } else if (theme == THEME_DUNE) {
         draw_dune_bg();
         float rot1 = fmodf(t * 32.0f, 360.0f);
@@ -1015,17 +1016,18 @@ static void refresh_live_themed(ui_theme_t theme) {
     if (theme == THEME_MINIMAL) {
         memcpy(ui_fb, bg_live_minimal, sizeof(ui_fb));
         ui_draw_smooth_arc(104.0f, 145.0f, 250.0f * (float)hr_frac, 7.5f, COL_MIN_ROYAL, COL_MIN_SKY, 255);
-        ui_draw_smooth_arc(91.0f, 115.0f, 85.0f * (float)t_frac, 5.5f, COL_MIN_MINT, COL_MIN_MINT, 255);
-        ui_draw_smooth_arc(91.0f, 425.0f - 85.0f * (float)p_frac, 85.0f * (float)p_frac, 5.5f, COL_MIN_BLUE, COL_MIN_BLUE, 255);
+        uint16_t t_arc_col = minimal_temp_color(temp_max > 0.0 ? temp_max : temp_show);
+        ui_draw_smooth_arc(91.0f, 115.0f, 85.0f * (float)t_frac, 5.5f, t_arc_col, t_arc_col, 255);
+        ui_draw_smooth_arc(91.0f, 425.0f - 85.0f * (float)p_frac, 85.0f * (float)p_frac, 5.5f, COL_MIN_ROYAL, COL_MIN_SKY, 255);
 
-        uint16_t dot_c = (!ipc_ok) ? COL_MIN_HOT : (paused ? COL_MIN_WARM : COL_MIN_MINT);
+        uint16_t dot_c = (!ipc_ok) ? COL_MIN_HOT : (paused ? COL_MIN_WARM : COL_MIN_ROYAL);
         ui_fill_circle(73.0f, 55.0f, 3.0f, dot_c, 255);
         if (!ipc_ok) snprintf(pill_buf, sizeof(pill_buf), "IPC Offline");
         else if (paused) snprintf(pill_buf, sizeof(pill_buf), "Paused");
         else snprintf(pill_buf, sizeof(pill_buf), "Mining \xe2\x80\xa2 %s", mode_raw ? mode_raw : "Auto");
         draw_text_xy(&font_segoe_8, 81, 49, pill_buf, COL_MIN_INK);
 
-        draw_text_centered(&font_bahn_33, 120, 78, hr_buf, COL_MIN_ROYAL);
+        draw_text_centered(&font_bahn_33, 120, 78, hr_buf, COL_MIN_INK);
         draw_text_centered(&font_bahn_13, 86, 150, temp_buf, COL_MIN_INK);
         draw_text_centered(&font_bahn_13, 154, 150, pwr_buf, COL_MIN_ROYAL);
 
@@ -1173,7 +1175,7 @@ static void refresh_tuner_themed(ui_theme_t theme) {
         const ui_font_t *mf = fit_font_or_fallback(&font_bahn_22, &font_bahn_13, 126, mode_disp);
         draw_text_centered(mf, 120, (mf == &font_bahn_22) ? 77 : 82, mode_disp, COL_MIN_ROYAL);
 
-        ui_fill_circle(67.0f, 123.0f, 2.8f, cont ? COL_MIN_MINT : COL_MIN_SUB, 255);
+        ui_fill_circle(67.0f, 123.0f, 2.8f, cont ? COL_MIN_ROYAL : COL_MIN_SUB, 255);
         snprintf(cont_buf, sizeof(cont_buf), "Continuous \xe2\x80\xa2 %s", cont ? "ON" : "OFF");
         draw_text_xy(&font_segoe_8, 75, 117, cont_buf, COL_MIN_INK);
 
@@ -1183,9 +1185,9 @@ static void refresh_tuner_themed(ui_theme_t theme) {
         if (have_max) snprintf(max_val, sizeof(max_val), "%.1f\xc2\xb0""C", max_t); else snprintf(max_val, sizeof(max_val), "--");
 
         draw_text_centered(&font_segoe_8, 84, 143, min_lbl, COL_MIN_SUB);
-        draw_text_centered(&font_bahn_13, 84, 155, min_val, COL_MIN_MINT);
+        draw_text_centered(&font_bahn_13, 84, 155, min_val, COL_MIN_INK);
         draw_text_centered(&font_segoe_8, 156, 143, max_lbl, COL_MIN_SUB);
-        draw_text_centered(&font_bahn_13, 156, 155, max_val, COL_MIN_HOT);
+        draw_text_centered(&font_bahn_13, 156, 155, max_val, COL_MIN_ROYAL);
 
         if (have_avg) snprintf(avg_buf, sizeof(avg_buf), "Avg Chip \xe2\x80\xa2 %.1f\xc2\xb0""C", avg_t);
         else snprintf(avg_buf, sizeof(avg_buf), "Avg Chip \xe2\x80\xa2 --");
@@ -1329,21 +1331,21 @@ static void refresh_ip_themed(ui_theme_t theme) {
     if (theme == THEME_MINIMAL) {
         memcpy(ui_fb, bg_ip_minimal, sizeof(ui_fb));
         float sig_sweep = online ? (110.0f * (float)sig_segs / 6.0f) : 18.0f;
-        ui_draw_smooth_arc(107.0f, 125.0f, sig_sweep, 6.5f, online ? COL_MIN_MINT : COL_MIN_HOT, online ? COL_MIN_MINT : COL_MIN_HOT, 255);
-        ui_draw_smooth_arc(107.0f, 305.0f, online ? 110.0f : 22.0f, 6.5f, COL_MIN_ROYAL, COL_MIN_SKY, 255);
+        ui_draw_smooth_arc(107.0f, 125.0f, sig_sweep, 6.5f, online ? COL_MIN_ROYAL : COL_MIN_HOT, online ? COL_MIN_SKY : COL_MIN_HOT, 255);
+        ui_draw_smooth_arc(107.0f, 305.0f, online ? 110.0f : 22.0f, 6.5f, online ? COL_MIN_ROYAL : COL_MIN_SUB, online ? COL_MIN_SKY : COL_MIN_SUB, 255);
 
-        ui_fill_circle(68.0f, 63.0f, 3.0f, online ? COL_MIN_MINT : COL_MIN_HOT, 255);
+        ui_fill_circle(68.0f, 63.0f, 3.0f, online ? COL_MIN_ROYAL : COL_MIN_HOT, 255);
         const char *min_badge = online ? (is_eth ? "eth0 \xe2\x80\xa2 Wired" : "wlan0 \xe2\x80\xa2 Wi-Fi") : (has_eth_dev ? "eth0 \xe2\x80\xa2 No Link" : "wlan0 \xe2\x80\xa2 Offline");
         draw_text_xy(&font_segoe_8, 76, 57, min_badge, COL_MIN_INK);
 
         const char *ip_txt = online ? ip : (has_eth_dev ? "NO LINK" : "NO WIFI");
         const ui_font_t *ipf = fit_font_or_fallback(&font_bahn_28, &font_bahn_22, 166, ip_txt);
-        draw_text_centered(ipf, 120, (ipf == &font_bahn_28) ? 97 : 100, ip_txt, online ? COL_MIN_ROYAL : COL_MIN_HOT);
+        draw_text_centered(ipf, 120, (ipf == &font_bahn_28) ? 97 : 100, ip_txt, online ? COL_MIN_INK : COL_MIN_HOT);
 
         const char *min_lbl = (is_eth || has_eth_dev) ? "Wired Speed" : "Wi-Fi Signal";
         draw_text_centered(&font_segoe_8, 120, 144, min_lbl, COL_MIN_SUB);
         const ui_font_t *lf = fit_font_or_fallback(&font_bahn_22, &font_bahn_13, 132, rssi_buf);
-        draw_text_centered(lf, 120, (lf == &font_bahn_22) ? 157 : 161, rssi_buf, online ? COL_MIN_MINT : COL_MIN_HOT);
+        draw_text_centered(lf, 120, (lf == &font_bahn_22) ? 157 : 161, rssi_buf, online ? COL_MIN_ROYAL : COL_MIN_HOT);
         if (!online) draw_text_centered(&font_segoe_8, 120, 187, "Waiting for DHCP", COL_MIN_SUB);
     } else if (theme == THEME_PARASITE) {
         memcpy(ui_fb, bg_ip_parasite, sizeof(ui_fb));
@@ -1563,27 +1565,26 @@ static void init_ble_bg_theme(ui_theme_t theme) {
     if (theme == THEME_MINIMAL) {
         for (int y = 0; y < VER_RES; y++) {
             for (int x = 0; x < HOR_RES; x++) {
-                float dx1 = (float)(x - 62), dy1 = (float)(y - 62);
-                float dx2 = (float)(x - 182), dy2 = (float)(y - 105);
-                float dx3 = (float)(x - 125), dy3 = (float)(y - 190);
-                float w1 = expf(-(dx1 * dx1 + dy1 * dy1) / 5600.0f);
-                float w2 = expf(-(dx2 * dx2 + dy2 * dy2) / 6200.0f);
-                float w3 = expf(-(dx3 * dx3 + dy3 * dy3) / 6000.0f);
-                float r = 216.0f - 38.0f * w1 + 4.0f * w2 + 34.0f * w3;
-                float g = 232.0f - 18.0f * w1 - 28.0f * w2 - 10.0f * w3;
-                float b = 252.0f + 3.0f * w1 - 2.0f * w2 - 16.0f * w3;
+                float dx1 = (float)(x - 52), dy1 = (float)(y - 52);
+                float dx2 = (float)(x - 190), dy2 = (float)(y - 190);
+                float w1 = expf(-(dx1 * dx1 + dy1 * dy1) / 8400.0f);
+                float w2 = expf(-(dx2 * dx2 + dy2 * dy2) / 8400.0f);
+                float r = 231.0f + 16.0f * w1 - 12.0f * w2;
+                float g = 235.0f + 15.0f * w1 - 11.0f * w2;
+                float b = 234.0f + 15.0f * w1 - 10.0f * w2;
                 if (r < 0.0f) r = 0.0f; if (r > 255.0f) r = 255.0f;
                 if (g < 0.0f) g = 0.0f; if (g > 255.0f) g = 255.0f;
                 if (b < 0.0f) b = 0.0f; if (b > 255.0f) b = 255.0f;
                 ui_fb[y * HOR_RES + x] = RGB565((int)r, (int)g, (int)b);
             }
         }
-        /* Frosted outer ring track + hero medallion + rounded info glass card */
-        ui_draw_smooth_arc(107.0f, 0.0f, 360.0f, 6.0f, RGB565(225, 236, 250), RGB565(225, 236, 250), 190);
-        ui_fill_circle(120.0f, 65.5f, 23.0f, RGB565(155, 175, 205), 85);
-        ui_fill_circle(120.0f, 63.0f, 23.0f, COL_WHITE, 210);
-        ui_fill_circle(120.0f, 63.0f, 22.0f, RGB565(245, 250, 255), 180);
-        ui_fill_rect(42, 118, 156, 56, RGB565(248, 251, 255));
+        /* Soft-UI recessed outer ring track + extruded medallion + card */
+        ui_draw_smooth_arc(107.0f, 0.0f, 360.0f, 6.0f, RGB565(214, 219, 221), RGB565(214, 219, 221), 235);
+        ui_fill_circle(122.0f, 65.0f, 23.0f, RGB565(155, 165, 170), 90);
+        ui_fill_circle(118.0f, 61.0f, 23.0f, COL_WHITE, 210);
+        ui_fill_circle(120.0f, 63.0f, 22.5f, RGB565(239, 243, 242), 255);
+        ui_fill_rect(44, 120, 156, 56, RGB565(198, 206, 209));
+        ui_fill_rect(42, 118, 156, 56, RGB565(239, 243, 242));
         ui_draw_rect_outline(42, 118, 156, 56, 1, COL_WHITE);
     } else if (theme == THEME_PARASITE) {
         memset(ui_fb, 0, sizeof(ui_fb));
@@ -1706,7 +1707,7 @@ static void refresh_wifi_setup_themed(ui_theme_t theme, uint32_t ms) {
         float rot = fmodf(t * 36.0f, 360.0f);
         ui_draw_smooth_arc(107.0f, -90.0f, 360.0f * progress, 6.0f, acc_col, wave1, 140);
         ui_draw_smooth_arc(107.0f, rot, 95.0f, 6.0f, acc_col, wave1, 255);
-        ui_draw_smooth_arc(107.0f, rot + 180.0f, 70.0f, 6.0f, COL_MIN_MINT, COL_MIN_MINT_BRT, 220);
+        ui_draw_smooth_arc(107.0f, rot + 180.0f, 60.0f, 6.0f, COL_MIN_INK, COL_MIN_SUB, 165);
 
         ui_draw_bt_symbol(120.0f, 63.0f, 0.92f, acc_col, acc_col, wave1, wave2, t);
 
@@ -1715,7 +1716,7 @@ static void refresh_wifi_setup_themed(ui_theme_t theme, uint32_t ms) {
         int pw = measure_text_px(&font_segoe_8, pill_buf) + 22;
         if (pw < 98) pw = 98;
         int px = 120 - pw / 2;
-        ui_fill_rect(px, 95, pw, 16, RGB565(250, 252, 255));
+        ui_fill_rect(px, 95, pw, 16, RGB565(240, 244, 243));
         ui_draw_rect_outline(px, 95, pw, 16, 1, COL_WHITE);
         ui_fill_circle((float)(px + 9), 103.0f, 2.8f, acc_col, 255);
         draw_text_xy(&font_segoe_8, px + 16, 97, pill_buf, COL_MIN_INK);

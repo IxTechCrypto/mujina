@@ -237,18 +237,48 @@ def draw_cyberpunk_bg(scr):
         sd.line([(CX - dx, y), (CX + dx, y)], fill=(0, 0, 0, 48), width=max(1, SCALE))
 
 
+def draw_neumorphic_card(scr, x, y, w, h, radius, fill=(239, 243, 242, 255), rim=(255, 255, 255, 232)):
+    """Draws a tactile soft-UI extruded card with top-left light and bottom-right shadow."""
+    sh_layer = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh_layer, "RGBA")
+    off = 2.6 * SCALE
+    sd.rounded_rectangle([x + off, y + off, x + w + off, y + h + off], radius=radius, fill=(148, 160, 166, 128))
+    sd.rounded_rectangle([x - off * 0.85, y - off * 0.85, x + w - off * 0.85, y + h - off * 0.85], radius=radius, fill=(255, 255, 255, 215))
+    sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=2.2 * SCALE))
+    scr.alpha_composite(sh_layer)
+
+    body = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(body, "RGBA")
+    bd.rounded_rectangle([x, y, x + w, y + h], radius=radius, fill=fill, outline=rim, width=max(1, int(1.1 * SCALE)))
+    scr.alpha_composite(body)
+
+
+def draw_recessed_arc_track(scr, r_mid, start_deg, end_deg, width):
+    """Draws a recessed soft-UI circular channel track matching neumorphic dials."""
+    lip = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
+    draw_smooth_arc(ImageDraw.Draw(lip), CX + 1.0 * SCALE, CY + 1.0 * SCALE, r_mid, start_deg, end_deg, width + 1.6 * SCALE, (255, 255, 255, 215), round_caps=True)
+    scr.alpha_composite(lip)
+
+    sh = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
+    draw_smooth_arc(ImageDraw.Draw(sh), CX - 0.9 * SCALE, CY - 0.9 * SCALE, r_mid, start_deg, end_deg, width + 1.2 * SCALE, (152, 163, 169, 120), round_caps=True)
+    scr.alpha_composite(sh)
+
+    tr = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
+    draw_smooth_arc(ImageDraw.Draw(tr), CX, CY, r_mid, start_deg, end_deg, width, (217, 222, 224, 255), round_caps=True)
+    scr.alpha_composite(tr)
+
+
 def draw_minimal_bg(scr, dark=False):
-    """Draws smooth pastel (light) or midnight slate (dark) liquid gradient inside circle."""
+    """Draws tactile matte off-white studio surface (or midnight slate when dark=True)."""
     d = ImageDraw.Draw(scr, "RGBA")
     if not dark:
-        d.rectangle([0, 0, TOTAL_SIZE, TOTAL_SIZE], fill=(216, 232, 252, 255))
-        blobs = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-        bd = ImageDraw.Draw(blobs, "RGBA")
-        bd.ellipse([CX - 145 * SCALE, CY - 145 * SCALE, CX + 35 * SCALE, CY + 35 * SCALE], fill=(168, 212, 255, 225))
-        bd.ellipse([CX - 20 * SCALE, CY - 95 * SCALE, CX + 140 * SCALE, CY + 80 * SCALE], fill=(218, 198, 250, 220))
-        bd.ellipse([CX - 95 * SCALE, CY + 5 * SCALE, CX + 125 * SCALE, CY + 145 * SCALE], fill=(250, 218, 232, 225))
-        blobs = blobs.filter(ImageFilter.GaussianBlur(radius=28 * SCALE))
-        scr.alpha_composite(blobs)
+        d.rectangle([0, 0, TOTAL_SIZE, TOTAL_SIZE], fill=(231, 235, 234, 255))
+        studio = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(studio, "RGBA")
+        sd.ellipse([CX - 150 * SCALE, CY - 150 * SCALE, CX + 45 * SCALE, CY + 45 * SCALE], fill=(248, 251, 250, 195))
+        sd.ellipse([CX - 30 * SCALE, CY - 15 * SCALE, CX + 150 * SCALE, CY + 150 * SCALE], fill=(212, 219, 221, 130))
+        studio = studio.filter(ImageFilter.GaussianBlur(radius=30 * SCALE))
+        scr.alpha_composite(studio)
     else:
         d.rectangle([0, 0, TOTAL_SIZE, TOTAL_SIZE], fill=(12, 18, 34, 255))
         blobs = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
@@ -551,23 +581,24 @@ def tpl_splash_minimal():
     scr = make_screen_canvas()
     draw_minimal_bg(scr, dark=False)
     r_ring, w_ring = 107 * SCALE, 6 * SCALE
-    rim_l = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-    draw_smooth_arc(ImageDraw.Draw(rim_l), CX, CY, r_ring, 0, 360, w_ring + 1.8 * SCALE, (255, 255, 255, 195), round_caps=True)
-    scr.alpha_composite(rim_l)
-    tr_l = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-    draw_smooth_arc(ImageDraw.Draw(tr_l), CX, CY, r_ring, 0, 360, w_ring, (15, 23, 42, 24), round_caps=True)
-    scr.alpha_composite(tr_l)
+    draw_recessed_arc_track(scr, r_ring, 0, 360, w_ring)
 
     mr = 49 * SCALE
     mcy = CY - 24 * SCALE
+    sh = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh, "RGBA")
+    sd.ellipse([CX - mr + 3.5 * SCALE, mcy - mr + 3.5 * SCALE, CX + mr + 3.5 * SCALE, mcy + mr + 3.5 * SCALE], fill=(148, 160, 166, 130))
+    sd.ellipse([CX - mr - 3 * SCALE, mcy - mr - 3 * SCALE, CX + mr - 3 * SCALE, mcy + mr - 3 * SCALE], fill=(255, 255, 255, 225))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=3 * SCALE))
+    scr.alpha_composite(sh)
+
     med = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
     md = ImageDraw.Draw(med, "RGBA")
-    md.ellipse([CX - mr, mcy - mr + 3 * SCALE, CX + mr, mcy + mr + 3 * SCALE], fill=(115, 135, 170, 55))
-    md.ellipse([CX - mr, mcy - mr, CX + mr, mcy + mr], fill=(255, 255, 255, 195), outline=(255, 255, 255, 250), width=int(1.6 * SCALE))
+    md.ellipse([CX - mr, mcy - mr, CX + mr, mcy + mr], fill=(239, 243, 242, 255), outline=(255, 255, 255, 240), width=int(1.4 * SCALE))
     scr.alpha_composite(med)
 
     rac = resize_raccoon(80 * SCALE)
-    r_sh = Image.composite(Image.new("RGBA", rac.size, (115, 135, 170, 55)), Image.new("RGBA", rac.size, (0, 0, 0, 0)), rac.split()[3]).filter(ImageFilter.GaussianBlur(radius=2 * SCALE))
+    r_sh = Image.composite(Image.new("RGBA", rac.size, (140, 152, 158, 70)), Image.new("RGBA", rac.size, (0, 0, 0, 0)), rac.split()[3]).filter(ImageFilter.GaussianBlur(radius=2 * SCALE))
     rx, ry = CX - rac.width // 2, mcy - rac.height // 2
     scr.alpha_composite(r_sh, (rx, ry + int(1.8 * SCALE)))
     scr.alpha_composite(rac, (rx, ry))
@@ -575,17 +606,17 @@ def tpl_splash_minimal():
     d = ImageDraw.Draw(scr, "RGBA")
     f_title = get_font(SEGOE_BOLD, 24 * SCALE)
     f_pill = get_font(SEGOE_BOLD, 8.2 * SCALE)
-    draw_centered_text(d, CX, CY + 24 * SCALE, "MUJINA", f_title, (30, 41, 59, 255))
-    bar_w, bar_h = 34 * SCALE, 3 * SCALE
-    d.rounded_rectangle([CX - bar_w // 2, CY + 57 * SCALE, CX + bar_w // 2, CY + 57 * SCALE + bar_h], radius=bar_h // 2, fill=(0, 102, 204, 255))
+    draw_centered_text(d, CX, CY + 24 * SCALE, "ixOS", f_title, (27, 31, 35, 255))
+    bar_w, bar_h = 36 * SCALE, 3.4 * SCALE
+    d.rounded_rectangle([CX - bar_w // 2, CY + 57 * SCALE, CX + bar_w // 2, CY + 57 * SCALE + bar_h], radius=bar_h // 2, fill=(240, 82, 35, 255))
 
     pw, ph = 108 * SCALE, 18 * SCALE
     px, py = CX - pw // 2, CY + 67 * SCALE
-    draw_glass_card(scr, px, py, pw, ph, 9 * SCALE, (255, 255, 255, 195), (255, 255, 255, 250), (115, 135, 170, 55), rim_w=1.2)
+    draw_neumorphic_card(scr, px, py, pw, ph, 9 * SCALE)
     d = ImageDraw.Draw(scr, "RGBA")
     dr = 2.8 * SCALE
-    d.ellipse([px + 11 * SCALE - dr, py + ph // 2 - dr, px + 11 * SCALE + dr, py + ph // 2 + dr], fill=(16, 185, 129, 255))
-    d.text((px + 19 * SCALE, py + 3.2 * SCALE), "Avalon Nano 3S", font=f_pill, fill=(92, 111, 132, 255))
+    d.ellipse([px + 11 * SCALE - dr, py + ph // 2 - dr, px + 11 * SCALE + dr, py + ph // 2 + dr], fill=(240, 82, 35, 255))
+    d.text((px + 19 * SCALE, py + 3.2 * SCALE), "Avalon Nano 3S", font=f_pill, fill=(108, 116, 122, 255))
     return crop_to_240(scr)
 
 
@@ -665,40 +696,25 @@ def tpl_live_minimal():
     r_outer, w_outer = 104 * SCALE, 7.5 * SCALE
     r_inner, w_inner = 91 * SCALE, 5.5 * SCALE
 
-    rim_l = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-    rd = ImageDraw.Draw(rim_l)
-    draw_smooth_arc(rd, CX, CY, r_outer, 145, 395, w_outer + 2 * SCALE, (255, 255, 255, 195), round_caps=True)
-    draw_smooth_arc(rd, CX, CY, r_inner, 115, 200, w_inner + 1.8 * SCALE, (255, 255, 255, 195), round_caps=True)
-    draw_smooth_arc(rd, CX, CY, r_inner, 340, 425, w_inner + 1.8 * SCALE, (255, 255, 255, 195), round_caps=True)
-    scr.alpha_composite(rim_l)
+    draw_recessed_arc_track(scr, r_outer, 145, 395, w_outer)
+    draw_recessed_arc_track(scr, r_inner, 115, 200, w_inner)
+    draw_recessed_arc_track(scr, r_inner, 340, 425, w_inner)
 
-    tr_l = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-    td = ImageDraw.Draw(tr_l)
-    draw_smooth_arc(td, CX, CY, r_outer, 145, 395, w_outer, (15, 23, 42, 24), round_caps=True)
-    draw_smooth_arc(td, CX, CY, r_inner, 115, 200, w_inner, (15, 23, 42, 24), round_caps=True)
-    draw_smooth_arc(td, CX, CY, r_inner, 340, 425, w_inner, (15, 23, 42, 24), round_caps=True)
-    scr.alpha_composite(tr_l)
-
-    glass_fill = (255, 255, 255, 182)
-    glass_pill = (255, 255, 255, 208)
-    glass_rim = (255, 255, 255, 248)
-    shadow_col = (115, 135, 170, 50)
-
-    draw_glass_card(scr, CX - 57 * SCALE, CY - 74 * SCALE, 114 * SCALE, 18 * SCALE, 9 * SCALE, glass_pill, glass_rim, shadow_col, rim_w=1.2)
-    draw_glass_card(scr, CX - 66 * SCALE, CY - 46 * SCALE, 132 * SCALE, 56 * SCALE, 16 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.5)
+    draw_neumorphic_card(scr, CX - 57 * SCALE, CY - 74 * SCALE, 114 * SCALE, 18 * SCALE, 9 * SCALE)
+    draw_neumorphic_card(scr, CX - 66 * SCALE, CY - 46 * SCALE, 132 * SCALE, 56 * SCALE, 16 * SCALE)
     pw, ph = 62 * SCALE, 32 * SCALE
     pgap = 6 * SCALE
     px1, px2 = CX - pw - pgap // 2, CX + pgap // 2
     py = CY + 17 * SCALE
-    draw_glass_card(scr, px1, py, pw, ph, 11 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.2)
-    draw_glass_card(scr, px2, py, pw, ph, 11 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.2)
+    draw_neumorphic_card(scr, px1, py, pw, ph, 11 * SCALE)
+    draw_neumorphic_card(scr, px2, py, pw, ph, 11 * SCALE)
 
     d = ImageDraw.Draw(scr, "RGBA")
     f_unit = get_font(SEGOE_BOLD, 9.5 * SCALE)
     f_lbl = get_font(SEGOE_REG, 7.5 * SCALE)
-    draw_centered_text(d, CX, CY - 46 * SCALE + 37 * SCALE, "TH/s", f_unit, (78, 95, 118, 255))
-    draw_centered_text(d, px1 + pw // 2, py + 3 * SCALE, "Temp", f_lbl, (78, 95, 118, 255))
-    draw_centered_text(d, px2 + pw // 2, py + 3 * SCALE, "Power", f_lbl, (78, 95, 118, 255))
+    draw_centered_text(d, CX, CY - 46 * SCALE + 37 * SCALE, "TH/s", f_unit, (108, 116, 122, 255))
+    draw_centered_text(d, px1 + pw // 2, py + 3 * SCALE, "Temp", f_lbl, (108, 116, 122, 255))
+    draw_centered_text(d, px2 + pw // 2, py + 3 * SCALE, "Power", f_lbl, (108, 116, 122, 255))
     return crop_to_240(scr)
 
 
@@ -778,31 +794,21 @@ def tpl_tuner_minimal():
     scr = make_screen_canvas()
     draw_minimal_bg(scr, dark=False)
     r_track, w_track = 105.5 * SCALE, 11 * SCALE
-    rim_l = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-    draw_smooth_arc(ImageDraw.Draw(rim_l), CX, CY, r_track, 0, 360, w_track + 1.8 * SCALE, (255, 255, 255, 195), round_caps=True)
-    scr.alpha_composite(rim_l)
-    tr_l = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-    draw_smooth_arc(ImageDraw.Draw(tr_l), CX, CY, r_track, 0, 360, w_track, (15, 23, 42, 22), round_caps=True)
-    scr.alpha_composite(tr_l)
-
-    glass_fill = (255, 255, 255, 188)
-    glass_pill = (255, 255, 255, 212)
-    glass_rim = (255, 255, 255, 248)
-    shadow_col = (115, 135, 170, 50)
+    draw_recessed_arc_track(scr, r_track, 0, 360, w_track)
 
     d = ImageDraw.Draw(scr, "RGBA")
-    draw_centered_text(d, CX, CY - 79 * SCALE, "AUTO TUNER", get_font(SEGOE_BOLD, 9.2 * SCALE), (45, 62, 80, 255))
-    draw_glass_card(scr, CX - 72 * SCALE, CY - 59 * SCALE, 144 * SCALE, 46 * SCALE, 13 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.4)
-    draw_glass_card(scr, CX - 64 * SCALE, CY - 6 * SCALE, 128 * SCALE, 18 * SCALE, 9 * SCALE, glass_pill, glass_rim, shadow_col, rim_w=1.2)
+    draw_centered_text(d, CX, CY - 79 * SCALE, "AUTO TUNER", get_font(SEGOE_BOLD, 9.2 * SCALE), (27, 31, 35, 255))
+    draw_neumorphic_card(scr, CX - 72 * SCALE, CY - 59 * SCALE, 144 * SCALE, 46 * SCALE, 13 * SCALE)
+    draw_neumorphic_card(scr, CX - 64 * SCALE, CY - 6 * SCALE, 128 * SCALE, 18 * SCALE, 9 * SCALE)
     tw, th = 66 * SCALE, 38 * SCALE
     gap = 6 * SCALE
     tx1, tx2 = CX - tw - gap // 2, CX + gap // 2
     ty = CY + 19 * SCALE
-    draw_glass_card(scr, tx1, ty, tw, th, 11 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.2)
-    draw_glass_card(scr, tx2, ty, tw, th, 11 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.2)
+    draw_neumorphic_card(scr, tx1, ty, tw, th, 11 * SCALE)
+    draw_neumorphic_card(scr, tx2, ty, tw, th, 11 * SCALE)
 
     d = ImageDraw.Draw(scr, "RGBA")
-    draw_centered_text(d, CX, CY - 59 * SCALE + 4.5 * SCALE, "Target Profile", get_font(SEGOE_REG, 7.2 * SCALE), (78, 95, 118, 255))
+    draw_centered_text(d, CX, CY - 59 * SCALE + 4.5 * SCALE, "Target Profile", get_font(SEGOE_REG, 7.2 * SCALE), (108, 116, 122, 255))
     return crop_to_240(scr)
 
 
@@ -869,32 +875,18 @@ def tpl_ip_minimal():
     scr = make_screen_canvas()
     draw_minimal_bg(scr, dark=False)
     r_ring, w_ring = 107 * SCALE, 6.5 * SCALE
-    rim_l = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-    rd = ImageDraw.Draw(rim_l)
-    draw_smooth_arc(rd, CX, CY, r_ring, 125, 235, w_ring + 1.8 * SCALE, (255, 255, 255, 195), round_caps=True)
-    draw_smooth_arc(rd, CX, CY, r_ring, 305, 415, w_ring + 1.8 * SCALE, (255, 255, 255, 195), round_caps=True)
-    scr.alpha_composite(rim_l)
-
-    tr_l = Image.new("RGBA", (TOTAL_SIZE, TOTAL_SIZE), (0, 0, 0, 0))
-    td = ImageDraw.Draw(tr_l)
-    draw_smooth_arc(td, CX, CY, r_ring, 125, 235, w_ring, (15, 23, 42, 24), round_caps=True)
-    draw_smooth_arc(td, CX, CY, r_ring, 305, 415, w_ring, (15, 23, 42, 24), round_caps=True)
-    scr.alpha_composite(tr_l)
-
-    glass_fill = (255, 255, 255, 188)
-    glass_pill = (255, 255, 255, 212)
-    glass_rim = (255, 255, 255, 248)
-    shadow_col = (115, 135, 170, 50)
+    draw_recessed_arc_track(scr, r_ring, 125, 235, w_ring)
+    draw_recessed_arc_track(scr, r_ring, 305, 415, w_ring)
 
     d = ImageDraw.Draw(scr, "RGBA")
-    draw_centered_text(d, CX, CY - 82 * SCALE, "NETWORK", get_font(SEGOE_BOLD, 9.5 * SCALE), (45, 62, 80, 255))
-    draw_glass_card(scr, CX - 63 * SCALE, CY - 66 * SCALE, 126 * SCALE, 18 * SCALE, 9 * SCALE, glass_pill, glass_rim, shadow_col, rim_w=1.2)
-    draw_glass_card(scr, CX - 90 * SCALE, CY - 42 * SCALE, 180 * SCALE, 54 * SCALE, 15 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.5)
-    draw_glass_card(scr, CX - 72 * SCALE, CY + 19 * SCALE, 144 * SCALE, 44 * SCALE, 12 * SCALE, glass_fill, glass_rim, shadow_col, rim_w=1.3)
+    draw_centered_text(d, CX, CY - 82 * SCALE, "NETWORK", get_font(SEGOE_BOLD, 9.5 * SCALE), (27, 31, 35, 255))
+    draw_neumorphic_card(scr, CX - 63 * SCALE, CY - 66 * SCALE, 126 * SCALE, 18 * SCALE, 9 * SCALE)
+    draw_neumorphic_card(scr, CX - 90 * SCALE, CY - 42 * SCALE, 180 * SCALE, 54 * SCALE, 15 * SCALE)
+    draw_neumorphic_card(scr, CX - 72 * SCALE, CY + 19 * SCALE, 144 * SCALE, 44 * SCALE, 12 * SCALE)
 
     d = ImageDraw.Draw(scr, "RGBA")
     f_lbl = get_font(SEGOE_REG, 7.2 * SCALE)
-    draw_centered_text(d, CX, CY - 42 * SCALE + 4.5 * SCALE, "IPv4 Address", f_lbl, (78, 95, 118, 255))
+    draw_centered_text(d, CX, CY - 42 * SCALE + 4.5 * SCALE, "IPv4 Address", f_lbl, (108, 116, 122, 255))
     return crop_to_240(scr)
 
 

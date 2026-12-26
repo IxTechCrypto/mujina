@@ -1,10 +1,17 @@
 # Changelog
 
-## v6.0.0-rc2 (2026-12-22)
+## v6.1.0 (Planned Roadmap)
+- **1-Click GitHub OTA Updates (`/firmware`):** Check latest `IxTechCrypto/mujina` GitHub release directly from the dashboard, display changelog, verify SHA-256 (with optional signature verification), and apply updates with one click.
+- **Per-Chip Spatial Split Mining & Daily Pool Schedules:** Optional chip-partitioned multi-pool mode (assigning subsets of the 12 ASICs directly to separate pools simultaneously alongside existing 60 s time-slicing) plus local time-of-day scheduled pool switching.
+- **Custom LCD Photo Wallpaper & 1-Click Dark Mode:** Upload and center-crop custom JPEG/PNG/WebP wallpaper photos onto the 240×240 round LCD, plus a 1-click Dark Mode toggle to black out both LCD and front WS2812 LEDs.
+
+## v6.0.0 (2026-12-25)
+- **Tactile Soft-UI Minimal Theme (Web + Nano 3S Circular LCD):** Redesigned the Minimal theme across all six web pages (`dashboard`, `info`, `led`, `firmware`, `pool`, `tuning`), the ESP32 gzipped bundle (`dashboard.html.gz`, reduced from `95.9 KB` to `66.9 KB`), and the 240×240 circular LCD (`nano3s_ui`) to a matte off-white (`#e7ebea`) sculpted neumorphic surface with safety orange (`#f05223`) highlights, charcoal ink (`#1b1f23`), and crisp active navigation pills.
+- **`/info` Responsiveness, Header Consistency & Clock Zones Toggle:** Made external font stylesheets non-render-blocking across all pages, parallelized `/api/v0/system` + `/nano3s-detail` on `/info`, removed `text-transform: uppercase` from subpage `h1` headers so `//ixOS` casing and `26px` sizing stay uniform, added a **Show Clock Zones on Dashboard** toggle in `/info` (off by default, saved in `localStorage`), and added a headless Chrome E2E UI/UX test suite (`scripts/test_ui_e2e.py`, `just ui-e2e`).
 - **Aggressive PD / PSU Override Power Target Fix:** Changed the Nano 3S manual PSU override safety trip from `override * 1.03` to `override + 5 W` (still clamped to `40..=150 W` / `40..=165 W` at `≥ 26 V`). Fixes **Aggressive PD (130 W)** capping Live Tuning power targets at `128.9 W` (now `130.0 W` max, trip `135.0 W`) so **HIGH mode (130 W)** applies directly without switching to `Custom`.
 - **Per-Chip Offset Reset Fix:** Added a dirty flag (`CHIP_OFFSETS_DIRTY`) to prevent background telemetry polling from overwriting unsaved per-chip MHz offset edits or **Reset to 0** clicks before **Apply Chip Offsets** is pressed.
 - **`/info` Chip Health Overhaul:** Decoupled `chipHealth()` from PLL clock-zone distribution so healthy chips are no longer flagged red/amber based on zone spread; now scores on hashrate (`<1 GH/s` or `<60%`/`<80%` median), `spd_dh` (`>10%`/`>20%`), and temp (`>86 °C`/`>=92 °C`). Renamed `"Engines at full speed"` to `"Clock zones"` (`Z1–Z4`, sorted by `zoneScore`) and updated tooltips.
-- **Chip Temp Bands & 4-Stage Clock-Zone Bars:** Aligned Nano 3S chip temperature bands to `<75 °C / 75–85 °C (Best) / 85–90 °C / >90 °C`, added a compact 4th `.chip-zone-row` stacked bar with `a/b/c/d` counts and `Z1–Z4` legend on `/dashboard` chip cards, and widened `.ov-zone-cell` on `/info` mobile cards.
+- **Chip Temp Bands & 4-Stage Clock-Zone Bars:** Aligned Nano 3S chip temperature bands to `<75 °C / 75–85 °C (Best) / 85–90 °C / >90 °C`, added a compact 4th `.chip-zone-row` stacked bar with `a/b/c/d` counts and `Z1–Z4` legend on `/dashboard` chip cards (toggled via `/info`, off by default), and widened `.ov-zone-cell` on `/info` mobile cards.
 
 ## v6.0.0-rc1 (2026-12-19)
 - **Persistent Fan & Tuning Settings:** Manual fan duty now persists across both UI refreshes and full miner reboots (with automatic 90 °C thermal override when AutoTune is off, and automatic return to Auto when setting a chip temperature target). Saved Live Tuning settings also reload cleanly on page refresh.
@@ -13,7 +20,7 @@
 - **Mining Celebration Sounds:** Wired `high_diff` (new best share) and `block_found` buzzer alerts with a persisted toggle, removed the broken `voodoo_people` tile, and standardized Sounds UI cards.
 - **Dashboard Polish:** Added live Fan/Power bars, Pool role badges, 2-tap confirmation for destructive actions, theme swatches, UI contract checks (`scripts/test_ui_contracts.py`), and synced the ESP32 `dashboard.html.gz` bundle.
 
-## v6.0.0 (2026-12-14) — ixOS Rebrand
+## v6.0.0-beta1 (2026-12-14) — ixOS Rebrand
 - **Stratum V2 Extended-Channel Multi-Pool Support (`IxTechCrypto/mujina#4`, `karpuzmining`, `256foundation/mujina` #65 & #125):**
   - Added Noise_NX encrypted, authority-key-authenticated Stratum V2 (`stratum2+tcp://host:port/<authority_key>`) alongside Stratum V1 in the live multi-pool scheduler, with Base58Check validation on `PUT /api/v0/pools`, NTP clock-sync floor, `[SV2]` dashboard/pool badges, and protocol-neutral extranonce handling.
 - **Canaan A3197S V/F Sequencing Fix (`IxTechCrypto/mujina#5`, `karpuzmining`):**

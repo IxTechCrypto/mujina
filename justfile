@@ -17,6 +17,10 @@ test:
 ui-contracts:
     python3 scripts/test_ui_contracts.py
 
+[group('dev')]
+ui-e2e *args:
+    python3 scripts/test_ui_e2e.py {{args}}
+
 # Run all checks (before commit, push, merge, release)
 [group('dev')]
 @checks: (fmt "--check") lint test ui-contracts
