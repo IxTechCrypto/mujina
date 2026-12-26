@@ -1490,6 +1490,9 @@ struct PersistedTuning {
     /// Fixed manual fan duty (0..=100%) set via `PATCH /boards/{name}/fan`;
     /// `None` = automatic fan control.
     manual_fan_percent: Option<u8>,
+    /// Average chip temperature the fan holds while AutoTune is off, set by
+    /// `fan_chip_temp_target:<C>`; `None` = the harness's curve.
+    chip_fan_target_c: Option<f32>,
     /// Per-chip clock offsets, MHz; `None` = uniform clocks.
     chip_offset_mhz: Option<[i16; CHIP_COUNT]>,
     /// AutoTune search memory and the profile it belongs to.
@@ -1640,6 +1643,10 @@ fn load_tuning_from(path: &std::path::Path) -> PersistedTuning {
             "manual_fan_percent" => {
                 cfg.manual_fan_percent = value.parse::<u8>().ok().filter(|&p| p <= 100)
             }
+            "chip_fan_target_c" => {
+                cfg.chip_fan_target_c =
+                    value.parse::<f32>().ok().filter(|c| CHIP_FAN_RANGE_C.contains(c))
+            }
             "chip_offset_mhz" => cfg.chip_offset_mhz = parse_chip_offsets(value),
             "auto_memory" | "owner_memory" => cfg.auto_memory = parse_auto_memory(value),
             "target_memory" => cfg.target_memory = auto_tune::parse_target_memory(value),
@@ -1683,6 +1690,9 @@ fn write_tuning_conf_to(path: &std::path::Path, cfg: &PersistedTuning) {
     }
     if let Some(pct) = cfg.manual_fan_percent {
         out.push_str(&format!("manual_fan_percent={pct}\n"));
+    }
+    if let Some(c) = cfg.chip_fan_target_c {
+        out.push_str(&format!("chip_fan_target_c={c}\n"));
     }
     if let Some(m) = &cfg.auto_memory {
         out.push_str(&format!("auto_memory={}\n", format_auto_memory(m)));
@@ -2061,12 +2071,33 @@ pub(crate) fn write_pause_command(pause: bool) -> std::io::Result<()> {
 /// run_worker() reads). `fan:` commands only touch PWM/fan state on the
 /// harness side, never `power_en_set()`/`harness_apply_idle()`.
 static MANUAL_FAN_DUTY: std::sync::Mutex<Option<u8>> = std::sync::Mutex::new(None);
+/// Set by `fan_chip_temp_target:<C>`; see [`super::nano3s_chip_temp_fan`]. The
+/// harness has no such command, so it is handled here and never forwarded.
+static CHIP_FAN_TARGET: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
+/// Until the first temperature arrives; losing telemetry later means full fan.
+const CHIP_FAN_START_DUTY: u8 = 30;
+const CHIP_FAN_BLIND_GRACE: Duration = Duration::from_secs(90);
+const CHIP_FAN_RANGE_C: std::ops::RangeInclusive<f32> = 40.0..=92.0;
+
+fn chip_fan_target() -> Option<f32> {
+    *CHIP_FAN_TARGET.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn set_chip_fan_target(target: Option<f32>) {
+    let mut current = CHIP_FAN_TARGET.lock().unwrap_or_else(|e| e.into_inner());
+    if *current != target {
+        *current = target;
+        update_tuning_conf(|cfg| cfg.chip_fan_target_c = target);
+    }
+}
+
 static MANUAL_FAN_CONF_LOADED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 fn ensure_manual_fan_loaded() {
     MANUAL_FAN_CONF_LOADED.get_or_init(|| {
-        let pct = load_tuning().manual_fan_percent;
-        *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner()) = pct;
+        let cfg = load_tuning();
+        *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner()) = cfg.manual_fan_percent;
+        *CHIP_FAN_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = cfg.chip_fan_target_c;
     });
 }
 
@@ -2088,6 +2119,19 @@ pub(crate) fn read_persisted_manual_tuning() -> (Option<[u32; 4]>, Option<u32>, 
 
 pub(crate) fn write_fan_control_command(cmd: &str) -> std::io::Result<()> {
     ensure_manual_fan_loaded();
+    if let Some(value) = cmd.strip_prefix("fan_chip_temp_target:") {
+        let target = value
+            .parse::<f32>()
+            .ok()
+            .filter(|c| CHIP_FAN_RANGE_C.contains(c))
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        persist_manual_fan_percent(None);
+        set_chip_fan_target(Some(target));
+        return Ok(());
+    }
+    // A fixed duty, or "auto" for the curve, replaces the target.
+    set_chip_fan_target(None);
     std::fs::write(HARNESS_CONTROL_FILE, cmd)?;
     if let Some(ov) = auto_tune::parse_fan_control_override(cmd) {
         *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner()) = ov;
@@ -2132,6 +2176,8 @@ pub(crate) fn write_fan_curve_command(points: &[(f64, f64)]) -> std::io::Result<
         .map(|(t, d)| format!("{t}:{d}"))
         .collect::<Vec<_>>()
         .join(",");
+    ensure_manual_fan_loaded();
+    set_chip_fan_target(None);
     std::fs::write(HARNESS_CONTROL_FILE, format!("fancurve:{body}"))
 }
 
@@ -3605,9 +3651,13 @@ fn run_worker(
         let _ = auto_tuner.set_manual_fan(Some(d));
         write_harness_control(&format!("fan:manual,{d}"));
         eprintln!("[nano3s] fan: restored manual duty {d}% from {TUNING_CONF_PATH}");
+    } else if chip_fan_target().is_some() {
+        write_harness_control(&format!("fan:manual,{CHIP_FAN_START_DUTY}"));
     } else {
         write_harness_control("fan:auto,");
     }
+    let mut chip_fan: Option<super::nano3s_chip_temp_fan::ChipTempFan> = None;
+    let mut next_chip_fan = std::time::Instant::now();
     let mut manual_fan_hold_full = false;
     let mut manual_fan_prev_duty: Option<u8> = startup_manual_fan;
     let mut manual_fan_last_sent: Option<u8> = startup_manual_fan;
@@ -4238,6 +4288,7 @@ fn run_worker(
         } else if stale_fan_forced {
             stale_fan_forced = false;
             eprintln!("[nano3s] Core 1 status recovered fresh: restoring fan control");
+            chip_fan = None;
             if auto_tuner.is_enabled() {
                 auto_tuner.invalidate_fan_cache();
             } else {
@@ -4864,12 +4915,14 @@ fn run_worker(
                         last_target_memory = tmem;
                     }
                 }
+                chip_fan = None;
                 manual_fan_hold_full = false;
                 manual_fan_prev_duty = None;
                 manual_fan_last_sent = None;
             } else {
                 let cur_manual_fan = *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(d) = cur_manual_fan {
+                    chip_fan = None;
                     if manual_fan_prev_duty != Some(d) {
                         manual_fan_prev_duty = Some(d);
                         manual_fan_last_sent = None;
@@ -4895,6 +4948,31 @@ fn run_worker(
                     manual_fan_hold_full = false;
                     manual_fan_prev_duty = None;
                     manual_fan_last_sent = None;
+                    let mining = !is_idle && !manual_pause && st.paused == 0 && current_task.is_some();
+                    let no_temps_yet = !(st.temp_avg > 0.0 && st.temp_max > 0.0)
+                        && (!mining || worker_startup_instant.elapsed() < CHIP_FAN_BLIND_GRACE);
+                    match chip_fan_target() {
+                        // Stale status already forces full fan above.
+                        Some(_) if status_age_ms > 60_000 || no_temps_yet => {}
+                        Some(target_c) if std::time::Instant::now() >= next_chip_fan => {
+                            next_chip_fan = std::time::Instant::now() + super::nano3s_chip_temp_fan::TICK;
+                            let now = read_fan_status();
+                            let percent = now.as_ref().and_then(|f| f.percent);
+                            let fan = chip_fan
+                                .get_or_insert_with(|| super::nano3s_chip_temp_fan::ChipTempFan::new(percent));
+                            let changed = fan.step(st.temp_avg, st.temp_max, target_c, now.and_then(|f| f.rpm));
+                            // Also repeat a duty the harness lost, e.g. by restarting.
+                            if let Some(d) = changed.or(fan.sent().filter(|d| percent != Some(*d))) {
+                                write_harness_control(&format!("fan:manual,{d}"));
+                            }
+                        }
+                        Some(_) => {}
+                        None => {
+                            if chip_fan.take().is_some() {
+                                write_harness_control("fan:auto,");
+                            }
+                        }
+                    }
                 }
             }
 
