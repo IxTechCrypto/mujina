@@ -84,4 +84,7 @@ pub struct Share {
 
     /// Extranonce
     pub extranonce: Option<Extranonce>,
+
+    /// Difficulty the share reached, when known
+    pub difficulty: Option<f64>,
 }

@@ -757,6 +757,16 @@ impl StratumV1Client {
                 } => {
                     match cmd {
                         ClientCommand::SubmitShare(params) => {
+                            // Shares go out one reply at a time. One found before the
+                            // pool raised its difficulty can still be waiting here, and
+                            // the pool would only reject it.
+                            let need = self.state.as_ref().and_then(|s| s.difficulty);
+                            if let (Some(got), Some(need)) = (params.difficulty, need)
+                                && got < need
+                            {
+                                debug!(job_id = %params.job_id, got, need, "Queued share is below the new difficulty; not sent");
+                                continue;
+                            }
                             debug!(pool = %self.config.url, job_id = %params.job_id, "Submitting share");
                             if let Err(e) = self.submit(&mut conn, params).await {
                                 warn!(pool = %self.config.url, error = %e, "Failed to submit share");
@@ -1267,6 +1277,7 @@ mod tests {
             ntime: 0x12345678,
             nonce: 0xdeadbeef,
             version_bits: Some(0x20000000),
+            difficulty: None,
         };
 
         let accepted = client.submit(&mut transport, params).await.unwrap();
@@ -1310,6 +1321,7 @@ mod tests {
             ntime: 0x12345678,
             nonce: 0xdeadbeef,
             version_bits: None,
+            difficulty: None,
         };
 
         let accepted = client.submit(&mut transport, params).await.unwrap();
@@ -1354,6 +1366,7 @@ mod tests {
             ntime: 0x12345678,
             nonce: 0xdeadbeef,
             version_bits: None,
+            difficulty: None,
         };
 
         let accepted = client.submit(&mut transport, params).await.unwrap();

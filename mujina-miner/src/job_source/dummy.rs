@@ -179,6 +179,7 @@ mod tests {
             time: block_881423::TIME,
             version: *block_881423::VERSION,
             extranonce: None,
+            difficulty: None,
         };
         command_tx
             .send(SourceCommand::SubmitShare(share))
