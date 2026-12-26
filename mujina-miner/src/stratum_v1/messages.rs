@@ -247,6 +247,9 @@ pub struct SubmitParams {
 
     /// Version bits used (optional, for version rolling)
     pub version_bits: Option<u32>,
+
+    /// Difficulty the share reached, when known (not sent)
+    pub difficulty: Option<f64>,
 }
 
 impl SubmitParams {
@@ -489,6 +492,7 @@ mod tests {
             ntime: 0x65432100,
             nonce: 0x12345678,
             version_bits: Some(0x20000000),
+            difficulty: None,
         };
 
         let json = params.to_stratum_json();
@@ -510,6 +514,7 @@ mod tests {
             ntime: 0x11223344,
             nonce: 0x55667788,
             version_bits: None,
+            difficulty: None,
         };
 
         let json = params.to_stratum_json();
@@ -613,6 +618,7 @@ mod tests {
             ntime: *submit::NTIME,
             nonce: *submit::NONCE,
             version_bits: Some(*submit::VERSION),
+            difficulty: None,
         };
 
         let json_array = params.to_stratum_json();

@@ -421,6 +421,7 @@ impl StratumV1Source {
             // header bytes our own hash verification expects.
             nonce: share.nonce.swap_bytes(),
             version_bits,
+            difficulty: share.difficulty,
         })
     }
 
@@ -983,6 +984,7 @@ mod tests {
             time: *submit::NTIME,
             version: full_version,
             extranonce: Some(Extranonce::from_array(*submit::EXTRANONCE2)),
+            difficulty: None,
         };
 
         // Convert to SubmitParams
@@ -1037,6 +1039,7 @@ mod tests {
             time: 0x65432100,
             version: Version::from_consensus(0x20000000),
             extranonce: Some(Extranonce::from_bytes(&[0xde, 0xad, 0xbe, 0xef]).unwrap()),
+            difficulty: None,
         };
 
         let params = source.share_to_submit_params(share).unwrap();
@@ -1064,7 +1067,8 @@ mod tests {
             nonce: 0x12345678,
             time: 0x65432100,
             version: Version::from_consensus(0x20000000),
-            extranonce: None, // Not provided
+            extranonce: None, // Not provided,
+            difficulty: None,
         };
 
         let params = source.share_to_submit_params(share).unwrap();
@@ -1098,6 +1102,7 @@ mod tests {
             time: *submit::NTIME,
             version: full_version,
             extranonce: Some(Extranonce::from_array(*submit::EXTRANONCE2)),
+            difficulty: None,
         };
 
         // Convert to SubmitParams and then to JSON
@@ -1873,5 +1878,33 @@ mod tests {
 
         shutdown.cancel();
         source_handle.await.unwrap().unwrap();
+    }
+
+    /// Contract: a share that waited in line while the pool raised its
+    /// difficulty is not sent, and the next good one is.
+    #[tokio::test(start_paused = true)]
+    async fn a_queued_share_below_the_new_difficulty_is_not_sent() {
+        let (source, mut event_rx, command_tx, mock_tx, shutdown) = source_with_mock_transports();
+        let (transport, mut handle) = MockTransport::pair();
+        mock_tx.send(transport).await.unwrap();
+        let task = tokio::spawn(source.run());
+        command_tx.send(SourceCommand::UpdateHashRate(HashRate::from_gigahashes(500.0))).await.unwrap();
+        do_handshake(&mut handle).await;
+        handle.send(JsonRpcMessage::notification("mining.set_difficulty", json!([1000])));
+        handle.send(job_notification("job"));
+        while !matches!(event_rx.recv().await, Some(SourceEvent::ReplaceJob(_))) {}
+        for (nonce, difficulty) in [(0x01010101, 10.0), (0x02020202, 2000.0)] {
+            command_tx.send(SourceCommand::SubmitShare(Share {
+                job_id: "job".into(), nonce, time: 1,
+                version: Version::from_consensus(0x20000000), extranonce: None,
+                difficulty: Some(difficulty),
+            })).await.unwrap();
+        }
+        let sent = loop {
+            let msg = serde_json::to_value(handle.recv().await).unwrap();
+            if msg["method"] == "mining.submit" { break msg; }
+        };
+        assert_eq!(sent["params"][4], "02020202");
+        shutdown.cancel(); drop(handle); let _ = task.await;
     }
 }

@@ -338,6 +338,7 @@ impl From<(Share, String)> for crate::job_source::Share {
             time: share.ntime,
             version: share.version,
             extranonce: share.extranonce,
+            difficulty: Some(crate::types::Difficulty::from_hash(&share.hash).as_f64()),
         }
     }
 }
