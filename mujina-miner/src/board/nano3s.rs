@@ -1384,6 +1384,11 @@ fn write_harness_control(cmd: &str) {
     if let Err(e) = std::fs::write(HARNESS_CONTROL_FILE, cmd) {
         eprintln!("[nano3s] failed to write {HARNESS_CONTROL_FILE}: {e}");
     }
+    // The file holds one command and the harness looks once a second. Without
+    // this wait a fan speed sent next replaces the order to cut the power.
+    if cmd == "pause" {
+        std::thread::sleep(Duration::from_millis(2200));
+    }
 }
 
 /// Status file the harness's `fan_tach_loop()` writes once per second:
