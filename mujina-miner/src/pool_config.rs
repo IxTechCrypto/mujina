@@ -128,10 +128,9 @@ pub struct PoolEntry {
 }
 
 /// Rejects a set that is not 1..=4 pools, whose weights do not sum to 100,
-/// or whose URL is not `stratum+tcp://` or a Stratum V2
-/// `stratum2+tcp://host:port/<authority_key>` with a valid Base58Check key.
-/// `stratum+ssl://` is refused: the stratum client has no TLS, so it would
-/// send plaintext to a TLS port.
+/// or whose URL is not `stratum+tcp://`, `stratum+ssl://` (or its synonym
+/// `stratum+tls://`) or a Stratum V2 `stratum2+tcp://host:port/<authority_key>`
+/// with a valid Base58Check key.
 pub fn validate(pools: &[PoolEntry]) -> Result<(), &'static str> {
     if pools.is_empty() || pools.len() > MAX_POOLS {
         return Err("need 1 to 4 pools");
@@ -176,15 +175,25 @@ pub fn pool_url_error(url: &str) -> Option<&'static str> {
             Err(_) => Some("stratum2+tcp:// url must be stratum2+tcp://host:port/<key>"),
         };
     }
-    if url.starts_with("stratum+ssl://") {
-        return Some(
-            "stratum+ssl:// is not supported; use stratum+tcp:// or stratum2+tcp://host:port/<key>",
-        );
+    if let Some(rest) = crate::stratum_v1::strip_tls_scheme(url) {
+        // Unlike plain TCP there is no de facto default, and a missing port
+        // is the usual typo when moving a pool to its TLS address.
+        return match Endpoint::parse(rest) {
+            Ok(_) => None,
+            Err(_) => Some("stratum+ssl:// url must be stratum+ssl://host:port"),
+        };
     }
     match url.strip_prefix("stratum+tcp://") {
         Some(host) if !host.is_empty() => None,
-        _ => Some("url must be stratum+tcp:// or stratum2+tcp://host:port/<key>"),
+        _ => Some(
+            "url must be stratum+tcp://, stratum+ssl:// or stratum2+tcp://host:port/<key>",
+        ),
     }
+}
+
+/// True when traffic to `url` is encrypted: Stratum V2, or V1 over TLS.
+pub fn is_encrypted_url(url: &str) -> bool {
+    is_sv2_url(url) || crate::stratum_v1::strip_tls_scheme(url).is_some()
 }
 
 /// Loads `pools.conf`, or migrates a legacy `pool.conf` into one pool at
@@ -384,16 +393,21 @@ mod tests {
     }
 
     #[test]
-    fn stratum_ssl_is_refused_because_there_is_no_tls_client() {
+    fn tls_urls_need_a_host_and_port() {
         let pool = |url: &str| PoolEntry {
             url: url.into(),
             user: "a".into(),
             pass: "x".into(),
             weight: 100,
         };
-        assert!(validate(&[pool("stratum+ssl://b.example:3333")]).is_err());
+        assert!(validate(&[pool("stratum+ssl://b.example:3333")]).is_ok());
         assert!(validate(&[pool("stratum+tcp://b.example:3333")]).is_ok());
-        assert!(!stratum_url("stratum+ssl://b.example:3333"));
+        assert!(stratum_url("stratum+ssl://b.example:3333"));
+        assert!(stratum_url("stratum+tls://[2001:db8::1]:3333"));
+        assert!(!stratum_url("stratum+ssl://b.example"));
+        assert!(!stratum_url("stratum+ssl://"));
+        assert!(is_encrypted_url("stratum+ssl://b.example:3333"));
+        assert!(!is_encrypted_url("stratum+tcp://b.example:3333"));
     }
 
     #[test]
@@ -491,7 +505,7 @@ mod tests {
         assert!(pool_url_error("stratum2+ssl://sv2.example:3336").is_some());
         // V1 behaviour is unchanged.
         assert_eq!(pool_url_error("stratum+tcp://a.example:3333"), None);
-        assert!(pool_url_error("stratum+ssl://a.example:3333").is_some());
+        assert!(pool_url_error("stratum+ssl://a.example:3333").is_none());
         assert!(pool_url_error("stratum+tcp://").is_some());
         assert!(pool_url_error("http://nope").is_some());
     }

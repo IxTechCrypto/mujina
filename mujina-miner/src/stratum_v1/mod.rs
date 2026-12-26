@@ -47,6 +47,7 @@ mod error;
 mod messages;
 
 pub use client::{PoolConfig, StratumV1Client};
+pub(crate) use connection::strip_tls_scheme;
 pub use connection::{Connector, TcpConnector, Transport};
 #[cfg(test)]
 pub(crate) use connection::{MockConnector, MockTransport, MockTransportHandle};

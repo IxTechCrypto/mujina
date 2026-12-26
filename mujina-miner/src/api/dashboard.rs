@@ -273,7 +273,7 @@ async fn serve_data(
         "pool_protocol": pool_protocol(src.and_then(|s| s.url.as_deref())),
         "pool_encrypted": src
             .and_then(|s| s.url.as_deref())
-            .is_some_and(crate::pool_config::is_sv2_url),
+            .is_some_and(crate::pool_config::is_encrypted_url),
     }))
 }
 

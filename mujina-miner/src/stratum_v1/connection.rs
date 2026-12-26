@@ -1,4 +1,4 @@
-//! TCP connection management with line-delimited I/O.
+//! TCP and TLS connection management with line-delimited I/O.
 //!
 //! Stratum v1 uses newline-delimited JSON over TCP. This module provides a
 //! wrapper around tokio's TCP stream that handles buffered reading and writing
@@ -12,10 +12,17 @@ use super::messages::JsonRpcMessage;
 use crate::tracing::prelude::*;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use std::sync::{Arc, LazyLock};
+use tokio::io::{
+    AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, BufWriter, ReadHalf,
+    WriteHalf,
+};
 use tokio::net::{TcpStream, lookup_host};
 use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::{
+    CertificateError, ClientConfig, Error as TlsError, RootCertStore, pki_types::ServerName,
+};
 
 /// Message-level I/O for Stratum protocol.
 ///
@@ -32,17 +39,21 @@ pub trait Transport: Send {
     async fn write_message(&mut self, msg: &JsonRpcMessage) -> StratumResult<()>;
 }
 
-/// Buffered TCP connection for Stratum protocol.
+/// A plain or TLS byte stream to a pool.
+trait PoolStream: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> PoolStream for T {}
+
+/// Buffered connection for Stratum protocol, over TCP or TLS.
 ///
-/// Wraps a TCP stream with buffered readers/writers optimized for
+/// Wraps the stream with buffered readers/writers optimized for
 /// line-delimited JSON messages. Messages are automatically serialized
 /// and deserialized, with newlines added/stripped.
 pub struct Connection {
     /// Buffered reader for incoming messages
-    reader: BufReader<OwnedReadHalf>,
+    reader: BufReader<ReadHalf<Box<dyn PoolStream>>>,
 
     /// Buffered writer for outgoing messages
-    writer: BufWriter<OwnedWriteHalf>,
+    writer: BufWriter<WriteHalf<Box<dyn PoolStream>>>,
 
     /// Line buffer for reading messages
     line_buf: String,
@@ -51,8 +62,12 @@ pub struct Connection {
 impl Connection {
     /// Create a new connection from a TCP stream.
     pub fn new(stream: TcpStream) -> Self {
+        Self::from_stream(Box::new(stream))
+    }
+
+    fn from_stream(stream: Box<dyn PoolStream>) -> Self {
         // Split the stream for independent reading and writing
-        let (read_half, write_half) = stream.into_split();
+        let (read_half, write_half) = tokio::io::split(stream);
 
         Self {
             reader: BufReader::new(read_half),
@@ -63,18 +78,18 @@ impl Connection {
 
     /// Connect to a Stratum pool.
     ///
-    /// Parses the URL, establishes TCP connection, and wraps it in a buffered
-    /// connection. Supports both `stratum+tcp://` and plain `tcp://` schemes.
+    /// `stratum+tcp://` and `tcp://` are plain TCP. `stratum+ssl://` and
+    /// `stratum+tls://` are TLS: the pool's certificate must chain to a
+    /// public root and match the host name, and nothing is sent if it does
+    /// not. There is no fallback to plaintext.
     pub async fn connect(url: &str) -> StratumResult<Self> {
-        // There is no TLS client. Stripping `stratum+ssl://` and connecting
-        // in plaintext would send the login to a TLS port and never work.
-        if url.starts_with("stratum+ssl://") {
-            return Err(StratumError::ConnectionFailed(
-                "stratum+ssl:// (TLS) is not supported; use stratum+tcp://".into(),
-            ));
-        }
-        let hostport = url
-            .strip_prefix("stratum+tcp://")
+        Self::connect_with(url, &TLS_CONFIG).await
+    }
+
+    async fn connect_with(url: &str, tls: &Arc<ClientConfig>) -> StratumResult<Self> {
+        let secure = strip_tls_scheme(url);
+        let hostport = secure
+            .or_else(|| url.strip_prefix("stratum+tcp://"))
             .or_else(|| url.strip_prefix("tcp://"))
             .unwrap_or(url);
         let (host, port) = split_host_port(hostport)
@@ -100,8 +115,16 @@ impl Connection {
         for addr in addrs {
             match timeout(Duration::from_secs(8), TcpStream::connect(addr)).await {
                 Ok(Ok(stream)) => {
-                    debug!(%addr, "Connected to pool");
-                    return Ok(Self::new(stream));
+                    debug!(%addr, tls = secure.is_some(), "Connected to pool");
+                    if secure.is_none() {
+                        return Ok(Self::new(stream));
+                    }
+                    // A bad certificate is the answer; another address of the
+                    // same host would only hide it behind a vaguer error.
+                    return match tls_handshake(stream, &host, tls).await {
+                        Ok(stream) => Ok(Self::from_stream(stream)),
+                        Err(e) => Err(StratumError::ConnectionFailed(format!("tls {addr}: {e}"))),
+                    };
                 }
                 Ok(Err(e)) => last = format!("connect {addr}: {e}"),
                 Err(_) => last = format!("connect {addr}: timed out"),
@@ -109,6 +132,77 @@ impl Connection {
             debug!(%addr, error = %last, "Pool address failed");
         }
         Err(StratumError::ConnectionFailed(last))
+    }
+}
+
+/// The part after a TLS pool scheme, or `None` for a plaintext URL. Both
+/// spellings are in use; pools mostly document `stratum+ssl://`.
+pub(crate) fn strip_tls_scheme(url: &str) -> Option<&str> {
+    url.strip_prefix("stratum+ssl://")
+        .or_else(|| url.strip_prefix("stratum+tls://"))
+}
+
+/// Mozilla's public roots, compiled in: the Nano 3S has no system store.
+static TLS_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
+    tls_config(public_roots())
+});
+
+/// Mozilla's list without eMudhra/emSign. In October 2026 private keys of
+/// eMudhra intermediates turned out to be guessable. The root they chained to
+/// is gone since webpki-roots 1.0.10; browsers are phasing the last one out by
+/// issue date, which this verifier cannot do, so it is left out entirely.
+fn public_roots() -> RootCertStore {
+    let distrusted = |subject: &[u8]| {
+        let name = String::from_utf8_lossy(subject).to_ascii_lowercase();
+        name.contains("emudhra") || name.contains("emsign")
+    };
+    webpki_roots::TLS_SERVER_ROOTS
+        .iter()
+        .filter(|root| !distrusted(root.subject.as_ref()))
+        .cloned()
+        .collect()
+}
+
+fn tls_config(roots: RootCertStore) -> Arc<ClientConfig> {
+    // Named explicitly so another crate's choice of provider cannot matter.
+    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    Arc::new(
+        ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("ring supports TLS 1.2 and 1.3")
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
+}
+
+async fn tls_handshake(
+    stream: TcpStream,
+    host: &str,
+    config: &Arc<ClientConfig>,
+) -> Result<Box<dyn PoolStream>, String> {
+    let name = ServerName::try_from(host.to_owned()).map_err(|e| e.to_string())?;
+    let connector = TlsConnector::from(config.clone());
+    match timeout(Duration::from_secs(10), connector.connect(name, stream)).await {
+        Ok(Ok(stream)) => Ok(Box::new(stream)),
+        Ok(Err(e)) => {
+            let early = e.get_ref().and_then(|e| e.downcast_ref::<TlsError>()).is_some_and(|e| {
+                matches!(
+                    e,
+                    TlsError::InvalidCertificate(
+                        CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. }
+                    )
+                )
+            });
+            let e = e.to_string();
+            // The Nano 3S has no battery-backed clock, so right after power-on
+            // every certificate looks "not valid yet". The caller retries.
+            Err(if early {
+                format!("{e} (is the clock set yet?)")
+            } else {
+                e
+            })
+        }
+        Err(_) => Err("handshake timed out".into()),
     }
 }
 
@@ -342,13 +436,124 @@ mod tests {
         assert_eq!(split_host_port("solo.atlaspool.io:3333").unwrap().1, 3333);
     }
 
+    /// A throwaway self-signed certificate for `localhost`, valid to 2126.
+    const TEST_CERT: &[u8] = include_bytes!("testdata/localhost.der");
+    const TEST_KEY: &[u8] = include_bytes!("testdata/localhost.key.der");
+
+    /// A TLS server that echoes one message. Returns its port and whether
+    /// the client got as far as sending application data.
+    async fn tls_echo() -> (u16, tokio::task::JoinHandle<bool>) {
+        use tokio_rustls::rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![TEST_CERT.into()],
+                PrivatePkcs8KeyDer::from(TEST_KEY).into(),
+            )
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+            let Ok(stream) = acceptor.accept(socket).await else {
+                return false;
+            };
+            let mut conn = Connection::from_stream(Box::new(stream));
+            match conn.read_message().await {
+                Ok(Some(msg)) => {
+                    conn.write_message(&msg).await.unwrap();
+                    true
+                }
+                _ => false,
+            }
+        });
+        (port, task)
+    }
+
+    fn trusting_test_cert() -> Arc<ClientConfig> {
+        let mut roots = RootCertStore::empty();
+        roots.add(TEST_CERT.into()).unwrap();
+        tls_config(roots)
+    }
+
     #[tokio::test]
-    async fn stratum_ssl_fails_instead_of_sending_plaintext() {
-        let err = match Connection::connect("stratum+ssl://127.0.0.1:1").await {
-            Ok(_) => panic!("stratum+ssl:// must not connect"),
-            Err(e) => e.to_string(),
+    async fn tls_pool_roundtrip() {
+        for scheme in ["stratum+ssl", "stratum+tls"] {
+            let (port, server) = tls_echo().await;
+            let url = format!("{scheme}://localhost:{port}");
+            let mut conn = Connection::connect_with(&url, &trusting_test_cert()).await.unwrap();
+            conn.write_message(&JsonRpcMessage::request(7, "mining.subscribe", json!([])))
+                .await
+                .unwrap();
+            assert_eq!(conn.read_message().await.unwrap().unwrap().id(), Some(7));
+            assert!(server.await.unwrap());
+        }
+    }
+
+    #[test]
+    fn emudhra_roots_are_not_trusted() {
+        let roots = public_roots();
+        assert!(roots.len() > 90, "{}", roots.len());
+        for root in &roots.roots {
+            let name = String::from_utf8_lossy(root.subject.as_ref()).to_lowercase();
+            assert!(!name.contains("emudhra") && !name.contains("emsign"), "{name}");
+        }
+    }
+
+    /// The login must never reach a pool that cannot prove who it is.
+    #[tokio::test]
+    async fn untrusted_or_misnamed_certificates_are_refused() {
+        let (port, server) = tls_echo().await;
+        let url = format!("stratum+ssl://localhost:{port}");
+        let err = Connection::connect(&url).await.err().unwrap().to_string();
+        assert!(err.contains("UnknownIssuer"), "{err}");
+        assert!(!server.await.unwrap());
+
+        let (port, server) = tls_echo().await;
+        let url = format!("stratum+ssl://127.0.0.1:{port}");
+        let err = Connection::connect_with(&url, &trusting_test_cert()).await.err().unwrap();
+        assert!(err.to_string().contains("not valid for name"), "{err}");
+        assert!(!server.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn tls_never_falls_back_to_plaintext() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut first = [0u8; 1];
+            socket.read_exact(&mut first).await.unwrap();
+            socket.write_all(b"{}\n").await.unwrap();
+            first[0]
+        });
+        let url = format!("stratum+ssl://localhost:{port}");
+        assert!(Connection::connect(&url).await.is_err());
+        // 0x16 is a TLS handshake record, not a JSON message.
+        assert_eq!(server.await.unwrap(), 0x16);
+    }
+
+    #[tokio::test]
+    async fn plain_pool_over_ipv6() {
+        // Hosts without IPv6 have nothing to test here.
+        let Ok(listener) = TcpListener::bind("[::1]:0").await else {
+            return;
         };
-        assert!(err.contains("not supported"), "{err}");
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut conn = Connection::new(socket);
+            let msg = conn.read_message().await.unwrap().unwrap();
+            conn.write_message(&msg).await.unwrap();
+        });
+        let mut conn = Connection::connect(&format!("stratum+tcp://[::1]:{port}")).await.unwrap();
+        conn.write_message(&JsonRpcMessage::request(1, "m", json!([]))).await.unwrap();
+        assert_eq!(conn.read_message().await.unwrap().unwrap().id(), Some(1));
     }
 
     #[tokio::test]

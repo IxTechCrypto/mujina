@@ -211,6 +211,7 @@ impl StratumV1Source {
         self.config
             .url
             .strip_prefix("stratum+tcp://")
+            .or_else(|| crate::stratum_v1::strip_tls_scheme(&self.config.url))
             .or_else(|| self.config.url.strip_prefix("stratum://"))
             .or_else(|| self.config.url.strip_prefix("tcp://"))
             .unwrap_or(&self.config.url)

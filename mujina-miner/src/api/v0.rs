@@ -2188,7 +2188,7 @@ async fn get_pool() -> Json<PoolConfigResponse> {
     responses(
         (status = OK, description = "Pool 1 saved and applied", body = PoolConfigResponse),
         (status = BAD_REQUEST, description = "No fields set, or url isn't a stratum+tcp:// or \
-            valid stratum2+tcp://host:port/key URL (stratum+ssl:// is not supported)"),
+            valid stratum2+tcp://host:port/key URL or stratum+ssl://host:port"),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to write the config file"),
     ),
 )]
@@ -2281,6 +2281,7 @@ async fn get_pools(State(state): State<SharedState>) -> Json<PoolsResponse> {
             let live = telemetry.sources.iter().find(|s| s.url.as_deref() == Some(pool.url.as_str()));
             let connected = live.map(|s| s.connected).unwrap_or(false);
             let sv2 = crate::pool_config::is_sv2_url(&pool.url);
+            let encrypted = crate::pool_config::is_encrypted_url(&pool.url);
             PoolStatus {
                 url: pool.url,
                 user: pool.user,
@@ -2301,7 +2302,7 @@ async fn get_pools(State(state): State<SharedState>) -> Json<PoolsResponse> {
                 ),
                 last_error: live.and_then(|s| s.last_error.clone()),
                 protocol: if sv2 { "sv2" } else { "sv1" }.to_string(),
-                encrypted: sv2,
+                encrypted,
             }
         })
         .collect();
@@ -2312,8 +2313,8 @@ async fn get_pools(State(state): State<SharedState>) -> Json<PoolsResponse> {
 ///
 /// At most 4 pools. Weights are percents and must sum to 100. A weight of
 /// 0 keeps the pool as a failover backup. URLs must be `stratum+tcp://` or
-/// Stratum V2 `stratum2+tcp://host:port/<authority_key>`; `stratum+ssl://` is
-/// refused (there is no TLS client). The V2 authority key's Base58Check
+/// Stratum V2 `stratum2+tcp://host:port/<authority_key>`; `stratum+ssl://host:port` is
+/// Stratum V1 over TLS. The V2 authority key's Base58Check
 /// checksum is verified here, so a typo is a 400 rather than a failed
 /// handshake later. Omitting `password` keeps the stored password when the
 /// url and user are unchanged.
@@ -2325,8 +2326,8 @@ async fn get_pools(State(state): State<SharedState>) -> Json<PoolsResponse> {
     responses(
         (status = OK, description = "Pools saved and applied", body = PoolsResponse),
         (status = BAD_REQUEST, description = "More than 4 pools, weights do not sum to 100, \
-            a URL is not stratum+tcp:// or stratum2+tcp://host:port/key (stratum+ssl:// \
-            is not supported), or a Stratum V2 authority key fails its checksum"),
+            a URL is not stratum+tcp:// or stratum2+tcp://host:port/key stratum+ssl://host:port \
+            or a Stratum V2 authority key fails its checksum"),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to write the config file"),
     ),
 )]
