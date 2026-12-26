@@ -50,6 +50,9 @@ use crate::types::HashRate;
 
 use super::error::{StratumV2Error, StratumV2Result};
 
+/// How long a pool may stay completely silent while shares are being sent.
+const POOL_SILENCE_LIMIT: Duration = Duration::from_secs(120);
+
 /// Protocol constants for the Stratum V2 Extended Channel client.
 pub mod constants {
     /// Minimum total extranonce size (in bytes) requested from the pool.
@@ -550,12 +553,27 @@ impl StratumV2Client {
         mut write_half: NoiseTcpWriteHalf,
     ) -> StratumV2Result<ClientOutcome> {
         let mut next_seq: u32 = 0;
+        // When the oldest share sent since the pool last said anything went out.
+        let mut unanswered_since: Option<tokio::time::Instant> = None;
 
         loop {
+            let silent_at = unanswered_since.map(|t| t + POOL_SILENCE_LIMIT);
             tokio::select! {
+                // Shares go out but nothing comes back, not even new jobs: the
+                // link is dead even though the socket looks open.
+                () = async {
+                    match silent_at {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    return Err(StratumV2Error::Timeout("any message from the pool".to_string()));
+                }
+
                 reader_msg = reader_rx.recv() => {
                     match reader_msg {
                         Some(ReaderMessage::Message(msg)) => {
+                            unanswered_since = None;
                             if let ControlFlow::Break(outcome) = self.handle_message(msg).await? {
                                 return Ok(outcome);
                             }
@@ -597,6 +615,7 @@ impl StratumV2Client {
                                 &mut write_half,
                                 AnyMessageOwned::Mining(MiningOwned::SubmitSharesExtended(submit)),
                             ).await?;
+                            unanswered_since.get_or_insert_with(tokio::time::Instant::now);
                         }
                         Some(ClientCommand::UpdateChannel { channel_id, nominal_hash_rate }) => {
                             debug!(channel_id, %nominal_hash_rate, "Updating channel");

@@ -1874,4 +1874,37 @@ mod tests {
         shutdown.cancel();
         source_handle.await.unwrap().unwrap();
     }
+
+    /// Contract: a pool that stops answering shares is dropped, even when it
+    /// never closes the socket.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_pool_is_dropped() {
+        let (source, mut event_rx, command_tx, mock_tx, shutdown) = source_with_mock_transports();
+        let (transport, mut handle) = MockTransport::pair();
+        mock_tx.send(transport).await.unwrap();
+        let task = tokio::spawn(source.run());
+        command_tx.send(SourceCommand::UpdateHashRate(HashRate::from_gigahashes(500.0))).await.unwrap();
+        do_handshake(&mut handle).await;
+        handle.send(job_notification("job"));
+        assert!(matches!(event_rx.recv().await, Some(SourceEvent::ReplaceJob(_))));
+        let start = Instant::now();
+        let feeder = tokio::spawn(async move {
+            loop {
+                let _ = command_tx.send(SourceCommand::SubmitShare(Share {
+                    job_id: "job".into(), nonce: 1, time: 1,
+                    version: Version::from_consensus(0x20000000), extranonce: None,
+                })).await;
+                time::sleep(Duration::from_secs(20)).await;
+            }
+        });
+        // ClearJobs is what makes the scheduler fail over to the backup pool.
+        let got = time::timeout(Duration::from_secs(600), async {
+            loop {
+                match event_rx.recv().await { Some(SourceEvent::ClearJobs) | None => break, _ => {} }
+            }
+        }).await;
+        let waited = start.elapsed();
+        feeder.abort(); shutdown.cancel(); drop(handle); let _ = task.await;
+        assert!(got.is_ok(), "no failover after {waited:?} of silence");
+    }
 }
