@@ -760,6 +760,10 @@ impl StratumV1Client {
                             debug!(pool = %self.config.url, job_id = %params.job_id, "Submitting share");
                             if let Err(e) = self.submit(&mut conn, params).await {
                                 warn!(pool = %self.config.url, error = %e, "Failed to submit share");
+                                // No reply in 30 s: the link is dead, let the source fail over.
+                                if matches!(e, StratumError::Timeout) {
+                                    return Err(e);
+                                }
                             }
                             // Acceptance/rejection emitted via ShareAccepted/ShareRejected events
                         }
