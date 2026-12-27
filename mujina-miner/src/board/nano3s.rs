@@ -3446,6 +3446,7 @@ fn run_worker(
     // resuming from idle needs the harness to re-power the chain (and
     // settle) before rtos_core.elf can accept a fresh job.
     let mut is_idle = false;
+    let mut next_overheat_check = std::time::Instant::now();
     // Set only by MUJINA_CONTROL_FILE (manual/external pause), never by the
     // scheduler's own GoIdle. Distinguishes "stay idle even though a new
     // task just arrived" (manual) from "a task just arrived, auto-resume"
@@ -4868,6 +4869,42 @@ fn run_worker(
                 manual_fan_prev_duty = None;
                 manual_fan_last_sent = None;
             } else {
+                let mining = !is_idle && !manual_pause && st.paused == 0;
+                if mining
+                    && status_age_ms <= 60_000
+                    && std::time::Instant::now() >= next_overheat_check
+                    && let Some(action) = super::nano3s_overheat::check(st.temp_max, last_applied_pll_freq)
+                {
+                    // Status arrives about every 15 s; act once on each.
+                    next_overheat_check = std::time::Instant::now() + Duration::from_secs(15);
+                    match action {
+                        super::nano3s_overheat::Action::Slow(f) => {
+                            eprintln!("[nano3s] overheat: {:.1}C, clocks {last_applied_pll_freq:?} -> {f:?}", st.temp_max);
+                            if unsafe { nano3s_ipc_set_mode(f.as_ptr(), 0) } == 0 {
+                                last_applied_pll_freq = f;
+                                // Keep both ceilings down so nothing climbs
+                                // straight back. Not saved: setting the clocks
+                                // again or a restart restores them.
+                                temp_throttle_base_freq = f;
+                                psu_ceiling_freq = f;
+                            }
+                        }
+                        super::nano3s_overheat::Action::Stop => {
+                            eprintln!("[nano3s] overheat: {:.1}C, mining stopped until resumed", st.temp_max);
+                            if unsafe { nano3s_ipc_pause() } == 0 {
+                                write_harness_control("pause");
+                                is_idle = true;
+                                manual_pause = true;
+                                // The control file holds one command and the
+                                // harness reads it once a second: a fan speed
+                                // written now would replace the order to cut
+                                // the power.
+                                std::thread::sleep(Duration::from_millis(2200));
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let cur_manual_fan = *MANUAL_FAN_DUTY.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(d) = cur_manual_fan {
                     if manual_fan_prev_duty != Some(d) {
